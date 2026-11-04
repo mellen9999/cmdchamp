@@ -60,6 +60,10 @@ c_tools() {
 	return 0
 }
 
+# c_rows -- how many rows a lesson page on stdin takes on the 80-column floor:
+# reflowed and wrapped exactly as say draws it, backticks costing nothing.
+c_rows() { c_reflow | fence | wrap 76 | awk 'END { print NR }'; }
+
 # c_fn FILE -- the shell name a case calls the program by: hello.c -> hello.
 c_fn() { echo "${1%.c}"; }
 
@@ -738,7 +742,7 @@ c_find() {
 		FNR == 1 { flush(); id = FILENAME; sub(/.*\//, "", id); n = id; sub(/-.*/, "", n); sub(/^0/, "", n)
 		           head = "unit " n; c = 0; body = "" }
 		/^name: / && FNR < 3 { head = head "  " substr($0, 7) }
-		/^(intro|spec|q): / && index(tolower($0), tolower(w)) {
+		/^(intro|lesson|spec|q): / && index(tolower($0), tolower(w)) {
 			t = $0; sub(/^[a-z]+: */, "", t); gsub(/`/, "", t)
 			if (++c <= 2) body = body "    " substr(t, 1, cut) "\n"
 		}
@@ -764,7 +768,8 @@ c_help() {
 	}
 	{
 		_ch "how it goes"
-		printf '    %s\n' "each unit is a lesson, then programs to write." \
+		printf '    %s\n' "each unit is a short page, then programs to write;" \
+			"each program has its own page of lesson first." \
 			"a program opens in vi with its task as a comment" \
 			"at the top. write it, save and quit (:wq) and it" \
 			"compiles and runs against hidden cases at once." \
@@ -772,7 +777,7 @@ c_help() {
 		_ch "on a program"
 		_ck e "write it in vi" r "check it again"
 		_ck t "try it by hand" h "a hint"
-		_ck s "the task again" l "the lesson again"
+		_ck s "the task again" l "its lesson again"
 		_ck d "full diff"      a "the answer"
 		_ck n "restart it"     q "back, code kept"
 		_ch "vi"
@@ -805,18 +810,29 @@ c_unit() {
 # c_lint -- what holds for every unit without a compiler: run by selftest
 # (G25), whose PATH is the image and has none.
 c_lint() {
-	local pid path nq i bad=0 lbl fn seen=""
+	local pid path nq i bad=0 lbl fn seen="" rows
 	c_enter
 	for pid in $(project_ids); do
 		path=$(prj_path "$pid"); nq=$(prj_nq "$pid")
 		[ "$(prj_field "$pid" name)" ]  || { echo "FAIL c/$pid: no name:" >&2; bad=$((bad + 1)); }
 		[ "$(prj_field "$pid" intro)" ] || { echo "FAIL c/$pid: no intro: -- the lesson is the point" >&2; bad=$((bad + 1)); }
+		# one screen a page: the opening page and every program's lesson: are
+		# each read on a 80x24 serial screen before anything scrolls (G50's
+		# budget for the shell briefs). five pages of everything up front was
+		# the wall; a page, then the program it is for, is the ramp.
+		rows=$(prj_field "$pid" intro | c_rows)
+		[ "$rows" -le 19 ] || { echo "FAIL c/$pid: intro: is $rows lines, 19 fit a screen -- move the rest into the lesson: of the program that uses it" >&2; bad=$((bad + 1)); }
 		[ "${nq:-0}" -gt 0 ] || { echo "FAIL c/$pid: no programs" >&2; bad=$((bad + 1)); continue; }
 		i=1
 		while [ "$i" -le "$nq" ]; do
 			lbl="c/$pid#$i"
 			if ! q_load "$path" "$i"; then
 				echo "FAIL $lbl: will not load" >&2; bad=$((bad + 1)); i=$((i + 1)); continue
+			fi
+			if [ -n "$Q_LESSON" ]; then
+				rows=$(printf '%s\n' "$Q_LESSON" | c_rows)
+				[ "$rows" -le 19 ] || { echo "FAIL $lbl: lesson: is $rows lines, 19 fit a screen" >&2; bad=$((bad + 1)); }
+				case "$Q_LESSON" in *@*@*) echo "FAIL $lbl: lesson: holds an @token@ -- a lesson is never rolled" >&2; bad=$((bad + 1)) ;; esac
 			fi
 			[ -n "$Q_SPEC" ]  || { echo "FAIL $lbl: no spec:" >&2; bad=$((bad + 1)); }
 			[ -n "$Q_PROG" ]  || { echo "FAIL $lbl: no prog:" >&2; bad=$((bad + 1)); }
@@ -957,7 +973,7 @@ c_taught() {
 		}
 		FNR == 1 { flush(); unit = FILENAME; sub(/.*\//, "", unit); idx = 0 }
 		/^---/ { flush(); idx++; next }
-		/^(intro|spec|hint|q|start):/ { t = $0; sub(/^[a-z]+:/, "", t); words(t); next }
+		/^(intro|lesson|need|spec|hint|q|start):/ { t = $0; sub(/^[a-z]+:/, "", t); words(t); next }
 		/^prog:/ { t = $0; sub(/^prog: ?/, "", t); prog = prog t "\n"; next }
 		END { flush() }
 	' "$CUNITS"/* | while read -r at name; do

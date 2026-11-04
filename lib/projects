@@ -174,7 +174,7 @@ prj_need() {
 }
 _pk() { printf '%s%s%s %-8s' "$C$B" "$1" "$N" "$2"; }
 ask_program() {
-	local path=$1 idx=$2 pid=$3 name work k rc missed guide
+	local path=$1 idx=$2 pid=$3 name work k rc missed guide bite
 	q_load "$path" "$idx" || return 1
 	name=${Q_FILE:-answer.sh}
 	# keyed by file too: a bare index handed unit 02's first program the code
@@ -243,7 +243,10 @@ ask_program() {
 			     return 1 ;;
 			shr) # grading the untouched starter only says "wrong"
 			     if cmp -s "$work" "$TMP/prj.start"; then rule; no "nothing written yet -- e to write it"; continue; fi ;;
-			cl)  cls; prj_field "$pid" intro | c_reflow | say | c_page
+			# this program's own lesson page; a unit without them, its intro
+			cl)  cls; bite=$(prj_bite "$pid" "$idx")
+			     [ -n "$bite" ] || bite=$(prj_field "$pid" intro)
+			     printf '%s\n' "$bite" | c_reflow | say | c_page
 			     [ $? = 3 ] || pause_card; cls; continue ;;
 			cd)  [ "$missed" = 1 ] && { cls; c_full; cls; c_miss; }; continue ;;
 			ct)  rule; c_try "$work" work; continue ;;
@@ -336,20 +339,35 @@ prj_edit() {
 	cls
 }
 
+# prj_bite PID IDX -- program IDX's own lesson: lines, raw. no render: a lesson
+# is prose and code, never a rolled @token@ (c_lint holds that).
+prj_bite() {
+	awk -v n="$2" '/^---$/ { c++; next } c == n && sub(/^lesson: ?/, "")' "$(prj_path "$1")"
+}
+
+# prj_lesson PID IDX -- program IDX's lesson on a page of its own, read right
+# before its task: a little to read, then the thing to write with it. nothing
+# when it has none. 1 when the reader quit.
+prj_lesson() {
+	local t
+	t=$(prj_bite "$1" "$2")
+	[ -n "$t" ] || return 0
+	cls
+	hdr "$(prj_field "$1" name)" "lesson  before program $2 of $(prj_nq "$1")"
+	printf '%s\n' "$t" | prj_flow | say | c_page
+	case $? in
+		2) return 1 ;;
+		3) ;;
+		*) pause_card || return 1 ;;
+	esac
+	return 0
+}
+
 # a project file: every program in it, in the order it was written.
 run_project() {
 	local pid=$1 nq i rc done_ all
 	nq=$(prj_nq "$pid")
 	[ "${nq:-0}" -gt 0 ] || { note "project '$pid' is empty"; return 0; }
-
-	cls
-	hdr "$(prj_field "$pid" name)" "$([ "$PRJ_LANG" = c ] && echo lesson || echo project)  ${nq} program(s)"
-	prj_field "$pid" intro | prj_flow | say | c_page
-	case $? in
-		2) return 2 ;;
-		3) ;;
-		*) pause_card || return 2 ;;
-	esac
 
 	MODE=learn
 	# pick up at the first program not yet written, and step over the written
@@ -359,7 +377,22 @@ run_project() {
 	i=1; all=0
 	while [ "$i" -le "$nq" ] && prj_is_done "$pid" "$i"; do i=$((i + 1)); done
 	[ "$i" -le "$nq" ] || { i=1; all=1; }
+
+	# the unit's opening page is for starting it. coming back mid-unit goes
+	# straight to the program you were on, whose own lesson page says what it
+	# needs -- the whole unit again was a wall in front of one line of work.
+	if [ "$i" = 1 ]; then
+		cls
+		hdr "$(prj_field "$pid" name)" "$([ "$PRJ_LANG" = c ] && echo lesson || echo project)  ${nq} program(s)"
+		prj_field "$pid" intro | prj_flow | say | c_page
+		case $? in
+			2) return 2 ;;
+			3) ;;
+			*) pause_card || return 2 ;;
+		esac
+	fi
 	while [ "$i" -le "$nq" ]; do
+		prj_lesson "$pid" "$i" || return 2
 		cls
 		statusbar "$(prj_field "$pid" name)" "$([ "$PRJ_LANG" = c ] && echo c || echo project)" "$i" "$nq" ""
 		ask_program "$(prj_path "$pid")" "$i" "$pid"; rc=$?
