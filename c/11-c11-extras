@@ -2,74 +2,35 @@ name: c11 extras
 intro: C11 added a handful of features that are small but earn their keep.
 intro: Each solves a real problem you have already met.
 intro:
-intro: `_Static_assert(cond, "msg")` checks at compile time. Use it when two
-intro: things must stay in step, so a mistake is a build error, not a bug:
-intro:
-intro:     _Static_assert(sizeof names / sizeof *names == N, "out of step");
-intro:
-intro: `_Generic(x, int: a, double: b, default: c)` picks an expression by
-intro: the type of `x` -- at compile time, nothing is tested at run time. It
-intro: is how a macro can print any type. Note `'x'` is an int in C, and a
-intro: `const char *` is not a `char *`.
-intro:
-intro: A macro with a parameter is written `#define NAME(x) body`. A long
-intro: body continues on the next line if the line ends with `\`. Each
-intro: `type: result` pair is one row; the first row whose type matches wins,
-intro: and `default` catches the rest. Here is a different job -- picking a
-intro: printf code for a number type:
-intro:
-intro:     #define CODE(x) _Generic((x), \
-intro:         float: "%f", unsigned: "%u", \
-intro:         default: "%d")
-intro:
-intro: Worked: with `unsigned n`, `CODE(n)` is "%u"; with `short s`, no row
-intro: names short, so it falls to `default` and gives "%d". Your task has its
-intro: own types and its own results: read it, then write your own rows.
-intro:
-intro: `(x)` is in parentheses so any expression works. The starter's
-intro: `((void)(x), "?")` is a placeholder: `(void)(x)` uses x and
-intro: drops it (so the compiler does not warn), and a comma gives its
-intro: right side, here "?". Replace it whole.
-intro:
-intro: A flexible array member is a last, unsized array in a struct. One
-intro: malloc holds the header and the data together:
-intro:
-intro:     struct msg { size_t len; char data[]; };
-intro:     struct msg *m = malloc(sizeof *m + n + 1);
-intro:
-intro: Free it once with one free. Only the last member can be like this.
-intro:
-intro: An anonymous struct or union has no name of its own, so its members
-intro: read as the outer struct's: `v.i` instead of `v.u.i`. A tagged value
-intro: is an enum saying which member of an anonymous union is live.
-intro:
-intro: A union's members share one piece of memory, so it holds only one
-intro: of them at a time -- the one written last. Read another and you get
-intro: its bytes reinterpreted, usually nonsense:
-intro:
-intro:     struct num { enum { F, S } tag; union { float f; short s; }; };
-intro:     struct num n = { .tag = S, .s = 4 };   /* n.f: invalid now */
-intro:
-intro: `_Noreturn` marks a function that never comes back (it exits). The
-intro: compiler then knows nothing runs after the call. `exit(status)`
-intro: (<stdlib.h>) ends the program at once from anywhere, with that exit
-intro: status; `exit(2)` is like `return 2` from main.
-intro: `static inline` hints that a small function should be pasted into its
-intro: caller; the compiler decides.
-intro:
-intro: `restrict` on a pointer promises that nothing else reaches that
-intro: memory in this function -- you may then not pass overlapping
-intro: arrays, and the compiler may reorder loads and stores freely. Break
-intro: the promise and the behaviour is undefined. `memcpy` has it,
-intro: `memmove` does not. It goes after the star:
-intro:
-intro:     static void scale(double *restrict out, const double *restrict in,
-intro:                       size_t n);
+intro: Four tools wait in this unit: `_Generic` (pick code by type),
+intro: flexible array members (header and data in one block), anonymous
+intro: unions with a tag (one slot, many kinds of value), and `restrict`
+intro: (a promise about pointers).
 intro:
 intro: C23 exists now and adds `nullptr`, `constexpr`, `#embed` and `bool`
 intro: as a keyword. This compiler is C11, so this track stops at C11.
 ---
 q: kind.c -- name the type
+lesson: `_Generic(x, int: a, double: b, default: c)` picks an expression by
+lesson: the type of `x` -- at compile time, nothing is tested at run time. It
+lesson: is how a macro can print any type. Note `'x'` is an int in C, and a
+lesson: `const char *` is not a `char *`.
+lesson:
+lesson: A macro with a parameter is written `#define NAME(x) body`. A long body
+lesson: continues on the next line if the line ends with `\`. Each
+lesson: `type: result` pair is one row; the first row whose type matches wins,
+lesson: and `default` catches the rest. Here is a different job -- picking a
+lesson: printf code for a number type:
+lesson:
+lesson:     #define CODE(x) _Generic((x), \
+lesson:         float: "%f", unsigned: "%u", \
+lesson:         default: "%d")
+lesson:
+lesson: Worked: `unsigned n` gives "%u"; a `short` matches no row, so `default`
+lesson: gives "%d". Your task has its own types: write your own rows.
+lesson: `(x)` is in parentheses so any expression works. The starter's
+lesson: `((void)(x), "?")` is a placeholder: `(void)(x)` uses x and drops
+lesson: it (no warning), and a comma gives its right side, "?". Replace it whole.
 spec: The file starts with five variables and five printf calls; you write
 spec: the macro `KIND(x)` with `_Generic` so each call prints the type name.
 spec: Print exactly these six lines, in this order, and exit 0:
@@ -136,6 +97,13 @@ case: kind | grep -c 'string'
 hint: _Generic((x), int: "int", ...) -- list const char * for the string, and remember 'x' is an int
 ---
 q: revmsg.c -- one allocation, header and data
+lesson: A flexible array member is a last, unsized array in a struct. One
+lesson: malloc holds the header and the data together:
+lesson:
+lesson:     struct msg { size_t len; char data[]; };
+lesson:     struct msg *m = malloc(sizeof *m + n + 1);
+lesson:
+lesson: Free it once with one free. Only the last member can be like this.
 spec: Take exactly one argument. Build a `struct msg` holding its length
 spec: and a reversed copy of the text, using a flexible array member and
 spec: ONE malloc for the whole thing. Print the length, a colon and the
@@ -211,6 +179,26 @@ case: revmsg a b; echo $?
 hint: malloc(sizeof *m + n + 1) holds the header plus the characters plus the NUL; write data[n] = 0 yourself
 ---
 q: tagged.c -- numbers and words in one array
+lesson: `_Static_assert(cond, "msg")` checks at compile time. Use it when two
+lesson: things must stay in step, so a mistake is a build error, not a bug:
+lesson:
+lesson:     _Static_assert(sizeof names / sizeof *names == N, "out of step");
+lesson:
+lesson: An anonymous struct or union has no name of its own, so its members
+lesson: read as the outer struct's: `v.i` instead of `v.u.i`. A tagged value
+lesson: is an enum saying which member of an anonymous union is live.
+lesson:
+lesson: A union's members share one piece of memory, so it holds only one
+lesson: of them at a time -- the one written last. Read another and you get
+lesson: its bytes reinterpreted, usually nonsense:
+lesson:
+lesson:     struct num { enum { F, S } tag; union { float f; short s; }; };
+lesson:     struct num n = { .tag = S, .s = 4 };   /* n.f: invalid now */
+lesson:
+lesson: `_Noreturn` marks a function that never comes back (it exits), so the
+lesson: compiler knows nothing runs after the call. `exit(status)`
+lesson: (<stdlib.h>) ends the program at once from anywhere; `exit(2)` is
+lesson: like `return 2` from main.
 spec: Take one or more arguments. Each is an int if the whole argument is
 spec: a plain decimal whole number (optional sign, no junk, fits a long) and
 spec: text otherwise -- an empty argument is text. Store them in one
@@ -325,6 +313,17 @@ case: tagged; echo $?
 hint: strtol with an end pointer and errno tells int from text; the union members are v.i and v.s, no inner name
 ---
 q: addv.c -- add two vectors
+lesson: `static inline` hints that a small function should be pasted into its
+lesson: caller; the compiler decides.
+lesson:
+lesson: `restrict` on a pointer promises that nothing else reaches that
+lesson: memory in this function -- you may then not pass overlapping
+lesson: arrays, and the compiler may reorder loads and stores freely. Break
+lesson: the promise and the behaviour is undefined. `memcpy` has it,
+lesson: `memmove` does not. It goes after the star:
+lesson:
+lesson:     static void scale(double *restrict out, const double *restrict in,
+lesson:                       size_t n);
 spec: Take an even number of arguments, at least two, all whole numbers that
 spec: fit an int. The first half is vector A, the second half is vector B.
 spec: Print the element-wise sums as one line, separated by single spaces,

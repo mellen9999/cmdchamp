@@ -12,48 +12,18 @@ intro: deal is that each keeps the end it uses and closes the other:
 intro:
 intro:     child:   close(fd[0]);  write(fd[1], ...);  close(fd[1]);
 intro:     parent:  close(fd[1]);  read(fd[0], ...);   close(fd[0]);
-intro:
-intro: This is the rule that bites everyone. `read` on a pipe returns 0 --
-intro: end of file -- only when every copy of the write end is closed, in
-intro: every process. A parent that forgets `close(fd[1])` holds a write
-intro: end itself, so its own `read` waits forever for bytes it will never
-intro: send. Close what you do not use, in every process, always.
-intro:
-intro: Both calls move fewer bytes than you ask for when they like: a pipe
-intro: holds about 64 KB, and `read` gives what is there now. Loop until
-intro: you have it all, and keep a growing buffer if you do not know the
-intro: size.
-intro:
-intro: To make a program's stdin or stdout the pipe, use `dup2(old, new)`:
-intro: afterwards descriptor `new` is another name for what `old` points
-intro: at. 0 is stdin and 1 is stdout (`STDIN_FILENO`, `STDOUT_FILENO`).
-intro:
-intro:     dup2(fd[1], STDOUT_FILENO);  /* printf now goes into the pipe */
-intro:     close(fd[0]);                /* the originals are not needed */
-intro:     close(fd[1]);
-intro:     execlp("ls", "ls", (char *)NULL);
-intro:
-intro: `execlp(file, arg0, arg1, ..., (char *)NULL)` takes its arguments as
-intro: a list instead of an array. `file` is looked up on PATH; then comes
-intro: argv[0], the program's own name (usually `file` again); then the real
-intro: arguments, ended by NULL. The cast matters: a bare NULL may be
-intro: a plain int to the variadic call, and the end marker must be a
-intro: pointer. To run a shell line `echo hi; echo bye`:
-intro:
-intro:     execlp("sh", "sh", "-c", "echo hi; echo bye", (char *)NULL);
-intro:
-intro: `fdopen(fd, "w")` (in <stdio.h>) wraps a descriptor in a `FILE *`,
-intro: so `fprintf` works on it. Finish with `fclose(f)`, not `close(fd)`:
-intro: fclose flushes the buffered text into the pipe and closes the fd.
-intro: close alone drops whatever text was still in the buffer.
-intro:
-intro: An exec'd program keeps descriptors 0, 1 and 2, and never knows they
-intro: are a pipe. That is all `a | b` is: two forks, one pipe, one `dup2`
-intro: on each side, and every spare end closed. Last warning: writing to a
-intro: pipe nobody reads kills you with SIGPIPE. The next unit is about
-intro: that.
 ---
 q: pipemsg.c -- send bytes through a pipe
+lesson: This is the rule that bites everyone. `read` on a pipe returns 0 --
+lesson: end of file -- only when every copy of the write end is closed, in
+lesson: every process. A parent that forgets `close(fd[1])` holds a write
+lesson: end itself, so its own `read` waits forever for bytes it will never
+lesson: send. Close what you do not use, in every process, always.
+lesson:
+lesson: Both calls move fewer bytes than you ask for when they like: a pipe
+lesson: holds about 64 KB, and `read` gives what is there now. Loop until
+lesson: you have it all, and keep a growing buffer if you do not know the
+lesson: size.
 spec: Take at most one argument, TEXT (none means empty text). Make a
 spec: pipe and fork. The child writes the bytes of TEXT, nothing added,
 spec: into the pipe and exits 0. The parent reads from the pipe until end
@@ -168,6 +138,26 @@ case: pipemsg a b; echo $?
 hint: child closes fd[0] then loops on write; parent closes fd[1] then loops on read until it returns 0, adding up the counts
 ---
 q: feedtr.c -- feed a child through its stdin
+lesson: To make a program's stdin or stdout the pipe, use `dup2(old, new)`:
+lesson: afterwards descriptor `new` is another name for what `old` points
+lesson: at. 0 is stdin and 1 is stdout (`STDIN_FILENO`, `STDOUT_FILENO`).
+lesson:
+lesson:     dup2(fd[1], STDOUT_FILENO);  /* printf now goes into the pipe */
+lesson:     close(fd[0]);                /* the originals are not needed */
+lesson:     close(fd[1]);
+lesson:     execlp("ls", "ls", (char *)NULL);
+lesson:
+lesson: `execlp(file, arg0, arg1, ..., (char *)NULL)` takes its arguments as
+lesson: a list instead of an array. `file` is looked up on PATH; then comes
+lesson: argv[0], the program's own name (usually `file` again); then the real
+lesson: arguments, ended by NULL. The cast matters: a bare NULL may be
+lesson: a plain int to the variadic call, and the end marker must be a
+lesson: pointer.
+lesson:
+lesson: `fdopen(fd, "w")` (in <stdio.h>) wraps a descriptor in a `FILE *`,
+lesson: so `fprintf` works on it. Finish with `fclose(f)`, not `close(fd)`:
+lesson: fclose flushes the buffered text into the pipe and closes the fd.
+lesson: close alone drops whatever text was still in the buffer.
 spec: Start the program `tr a-z A-Z` (found through PATH, so use
 spec: `execlp` or `execvp`) as a child whose standard input is a pipe from
 spec: you. Write each command-line argument to that pipe followed by a
@@ -262,6 +252,15 @@ case: feedtr x; echo $?
 hint: child: dup2(fd[0], STDIN_FILENO), close both fd, execlp("tr", "tr", "a-z", "A-Z", (char *)NULL); parent: close fd[0], write the lines, close fd[1] so tr can finish
 ---
 q: twostage.c -- build a pipe by hand
+lesson: To run a shell line `echo hi; echo bye`:
+lesson:
+lesson:     execlp("sh", "sh", "-c", "echo hi; echo bye", (char *)NULL);
+lesson:
+lesson: An exec'd program keeps descriptors 0, 1 and 2, and never knows they
+lesson: are a pipe. That is all `a | b` is: two forks, one pipe, one `dup2`
+lesson: on each side, and every spare end closed. Last warning: writing to a
+lesson: pipe nobody reads kills you with SIGPIPE. The next unit is about
+lesson: that.
 spec: Do by hand what a shell does for a two-command pipeline. Take
 spec: exactly two arguments, each a shell command line. Make one pipe and
 spec: start two children, each running its argument with `sh -c` (via

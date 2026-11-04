@@ -11,62 +11,32 @@ intro: varies between systems. It, `struct sigaction`, `sigset_t` (a
 intro: variable that holds a set of signals) and the SIG names are in
 intro: <signal.h>; also put the POSIX line first.
 intro:
-intro:     static volatile sig_atomic_t hit;
-intro:     static void on_int(int sig) { (void)sig; hit = 1; }
-intro:
-intro:     struct sigaction sa;
-intro:     memset(&sa, 0, sizeof sa);
-intro:     sa.sa_handler = on_int;      /* or SIG_IGN, or SIG_DFL */
-intro:     sigemptyset(&sa.sa_mask);
-intro:     if (sigaction(SIGINT, &sa, NULL) != 0) { ...fail... }
-intro:
-intro: `memset(&sa, 0, sizeof sa)` (<string.h>) sets every byte of `sa` to 0,
-intro: so no field starts as garbage. `(void)sig;` uses the unused argument
-intro: so -Werror does not stop the build over it. `volatile` tells the
-intro: compiler the variable can change behind its back, so it must re-read
-intro: it each time instead of remembering an old value.
-intro:
 intro: A handler runs in the middle of whatever your program was doing,
 intro: between any two instructions. So it may only set a flag of type
 intro: `sig_atomic_t` (declared `volatile`) and call async-signal-safe
 intro: functions such as `write` and `_exit` -- never `printf`, `malloc` or
 intro: `exit`, which may be half-finished underneath it. Set a flag; let
 intro: `main` do the real work.
-intro:
-intro: Standard signals do not queue: five SIGUSR1 sent while it is blocked
-intro: arrive as one. `sigprocmask` blocks signals so they wait as pending.
-intro: That closes a classic race: you test a flag, then sleep, and the
-intro: signal lands between the two -- you sleep forever. Block the signal
-intro: first, then `sigsuspend(&old)`, which unblocks and sleeps in one
-intro: step. The whole wait, with `old` filled in by the block:
-intro:
-intro:     sigprocmask(SIG_BLOCK, &set, &old);
-intro:     while (!flag) sigsuspend(&old);
-intro:     sigprocmask(SIG_SETMASK, &old, NULL);  /* put the old mask back */
-intro:
-intro: The last line undoes the block; a signal that was pending runs its
-intro: handler right then. Loop, don't `if`: sigsuspend can return for
-intro: another signal.
-intro:
-intro: A handler that interrupts a slow call such as `read` makes it fail
-intro: with `EINTR` (with `sa_flags` 0, as above; `SA_RESTART` makes it
-intro: retry instead): check your flag, or retry.
-intro:
-intro: `kill(pid, SIGTERM)` sends a signal to another process. Build a set
-intro: with `sigemptyset(&s); sigaddset(&s, SIGUSR1);` and block it with
-intro: `sigprocmask(SIG_BLOCK, &s, &old)`. `sigpending(&p)` plus
-intro: `sigismember(&p, SIGUSR1)` ask what is waiting.
-intro:
-intro: SIGPIPE kills a writer silently. A tool that wants to report the
-intro: error itself sets it to SIG_IGN, and `write` then fails with
-intro: `EPIPE`.
-intro:
-intro: Never order things with `sleep`. To know a child is ready, have it
-intro: write a byte down a pipe, and wait for that byte. To make a child
-intro: wait with nothing to do, use a second pipe nobody writes to: its
-intro: `read` blocks until something happens (like a signal).
 ---
 q: sigcount.c -- catch a signal N times
+lesson:     static volatile sig_atomic_t hit;
+lesson:     static void on_int(int sig) { (void)sig; hit = 1; }
+lesson:
+lesson:     struct sigaction sa;
+lesson:     memset(&sa, 0, sizeof sa);
+lesson:     sa.sa_handler = on_int;      /* or SIG_IGN, or SIG_DFL */
+lesson:     sigemptyset(&sa.sa_mask);
+lesson:     if (sigaction(SIGINT, &sa, NULL) != 0) { ...fail... }
+lesson:
+lesson: `memset(&sa, 0, sizeof sa)` (<string.h>) sets every byte of `sa` to 0,
+lesson: so no field starts as garbage. `(void)sig;` uses the unused argument
+lesson: so -Werror does not stop the build over it. `volatile` tells the
+lesson: compiler the variable can change behind its back, so it must re-read
+lesson: it each time instead of remembering an old value.
+lesson:
+lesson: A handler that interrupts a slow call such as `read` makes it fail
+lesson: with `EINTR` (with `sa_flags` 0, as above; `SA_RESTART` makes it
+lesson: retry instead): check your flag, or retry.
 spec: Take two arguments: a signal NAME, one of `INT`, `TERM`, `HUP`,
 spec: `USR1`, `USR2`, `CHLD` (meaning SIGINT and so on), and a count N from
 spec: 0 to 100. Install a handler for that signal with `sigaction`, send
@@ -185,6 +155,16 @@ case: sigcount USR1; echo $?
 hint: a static volatile sig_atomic_t counter, a handler that adds one, sigaction to install it for the chosen signal, then raise(sig) in a loop
 ---
 q: sigcoalesce.c -- signals that arrive together
+lesson: Standard signals do not queue: five SIGUSR1 sent while it is blocked
+lesson: arrive as one. `sigprocmask` blocks signals so they wait as pending.
+lesson:
+lesson: `kill(pid, SIGTERM)` sends a signal to another process. Build a set
+lesson: with `sigemptyset(&s); sigaddset(&s, SIGUSR1);` and block it with
+lesson: `sigprocmask(SIG_BLOCK, &s, &old)`. `sigpending(&p)` plus
+lesson: `sigismember(&p, SIGUSR1)` ask what is waiting.
+lesson:
+lesson: `sigprocmask(SIG_SETMASK, &old, NULL)` undoes the block; a signal that
+lesson: was pending runs its handler right then.
 spec: Take one argument N, a whole number from 0 to 100. Install a
 spec: `sigaction` handler for SIGUSR1 that counts its runs in a
 spec: `volatile sig_atomic_t`. Then block SIGUSR1 with `sigprocmask`
@@ -296,6 +276,21 @@ case: sigcoalesce; echo $?
 hint: sigprocmask(SIG_BLOCK, &set, &old) before the raises; ask sigpending while blocked; sigprocmask(SIG_SETMASK, &old, NULL) afterwards lets it through
 ---
 q: killkid.c -- kill your own child
+lesson: `sigprocmask` closes a classic race: you test a flag, then sleep, and
+lesson: the signal lands between the two -- you sleep forever. Block the
+lesson: signal first, then `sigsuspend(&old)`, which unblocks and sleeps in
+lesson: one step. The whole wait, with `old` filled in by the block:
+lesson:
+lesson:     sigprocmask(SIG_BLOCK, &set, &old);
+lesson:     while (!flag) sigsuspend(&old);
+lesson:     sigprocmask(SIG_SETMASK, &old, NULL);  /* put the old mask back */
+lesson:
+lesson: Loop, don't `if`: sigsuspend can return for another signal.
+lesson:
+lesson: Never order things with `sleep`. To know a child is ready, have it
+lesson: write a byte down a pipe, and wait for that byte. To make a child
+lesson: wait with nothing to do, use a second pipe nobody writes to: its
+lesson: `read` blocks until something happens (like a signal).
 spec: Take one argument, MODE: `default`, `handled` or `ignored`. Make two
 spec: pipes, READY and HOLD, and fork a child. The child sets itself up
 spec: for its MODE, then writes one byte to READY to say it is set up,
@@ -476,6 +471,9 @@ case: killkid other; echo $?
 hint: child writes its ready byte only after its signal setup is done; in handled mode block SIGTERM, install the handler, then loop on sigsuspend(&old) until the flag is set
 ---
 q: sigpipe.c -- write to a pipe nobody reads
+lesson: SIGPIPE kills a writer silently. A tool that wants to report the
+lesson: error itself sets it to SIG_IGN, and `write` then fails with
+lesson: `EPIPE`.
 spec: Take one argument, MODE: `ignore` or `handle`. Set up SIGPIPE with
 spec: `sigaction` -- `SIG_IGN` for ignore, a handler that sets a
 spec: `volatile sig_atomic_t` flag for handle. Make a pipe, close its read

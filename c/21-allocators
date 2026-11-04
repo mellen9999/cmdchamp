@@ -17,45 +17,28 @@ intro: bytes and move the counter:
 intro:
 intro:     struct arena { unsigned char *mem; size_t used; };
 intro:
-intro:     start = (a->used + align - 1) & ~(align - 1);
-intro:     if (start > cap || size > cap - start) return NULL;
-intro:     a->used = start + size;
-intro:     return a->mem + start;
-intro:
-intro: Alignment matters: a `long` must sit at an address that is a multiple
-intro: of its alignment (`_Alignof(long)`), or the access is undefined and on
-intro: some hardware crashes. Round `used` up to a power-of-two multiple with
-intro: the mask above before handing out. To test that `a` is a power of
-intro: two (and not 0): `a != 0 && (a & (a - 1)) == 0`. A power of two has
-intro: one bit set; minus 1 turns it into all ones below that bit, so the
-intro: two share no bit: 100000 & 011111 is 0, while 101000 & 100111 is not.
-intro: Write the fit test as `size > cap - start`, never
-intro: `start + size > cap` -- the sum can wrap.
-intro:
-intro: There is no per-object free. You release the whole arena with one
-intro: `free`. That is the point: no leaks to track, no use-after-free of one
-intro: node while another lives. The price: nothing is reclaimed early.
-intro:
-intro: A pool is the other small tool: many blocks of one size. Keep the free
-intro: ones in a list -- inside the free blocks themselves, a `union` of the
-intro: payload and a "next free" link (a union shares one spot between its
-intro: members; see unit 11) -- so alloc and free are one step each.
-intro: Freeing a block twice corrupts that list, so check before you push.
-intro:
 intro: Always ask who owns each thing, and when it ends.
-intro:
-intro: Memory you hand out must suit any type that is put in it. A static array
-intro: of bytes promises only byte alignment; `_Alignas(16)` on its declaration
-intro: puts it on a 16-byte boundary, enough for every basic type here:
-intro:
-intro:     _Alignas(16) static unsigned char mem[4096];
-intro:
-intro: Put it at file scope (outside every function) or inside a function.
-intro: Inside a function `static` means the array is made once, keeps its
-intro: contents between calls and lives as long as the program; without
-intro: `static` it would be a normal local, gone when the function returns.
 ---
 q: bumpoff.c -- hand out aligned bytes from a fixed arena
+lesson: Allocating is these four lines (`cap` is the block's size):
+lesson:
+lesson:     start = (a->used + align - 1) & ~(align - 1);
+lesson:     if (start > cap || size > cap - start) return NULL;
+lesson:     a->used = start + size;
+lesson:     return a->mem + start;
+lesson:
+lesson: Alignment matters: a `long` must sit at an address that is a multiple
+lesson: of its alignment (`_Alignof(long)`), or the access is undefined and on
+lesson: some hardware crashes. Round `used` up with the mask above. A power of
+lesson: two (and not 0) is `a != 0 && (a & (a - 1)) == 0`. Write the fit test
+lesson: as `size > cap - start`, never `start + size > cap` -- the sum can wrap.
+lesson:
+lesson: A static byte array promises only byte alignment; `_Alignas(16)` puts
+lesson: it on a 16-byte boundary, enough for every basic type here:
+lesson:
+lesson:     _Alignas(16) static unsigned char mem[4096];
+lesson:
+lesson: At file scope or inside a function; inside, `static` makes it once.
 spec: Keep an arena of 256 bytes, starting empty and 16-byte aligned. Read
 spec: lines of the form `SIZE ALIGN` from standard input. SIZE is a whole
 spec: decimal number 0 to 1000000, ALIGN a power of two from 1 to 16.
@@ -175,6 +158,11 @@ case: printf '' | bumpoff
 hint: start = round used up to ALIGN; refuse if start is past 256 or SIZE is more than 256 - start, and only then move used
 ---
 q: poolfree.c -- a four-slot pool with a free list
+lesson: A pool is the other small tool: many blocks of one size. Keep the free
+lesson: ones in a list -- inside the free blocks themselves, a `union` of the
+lesson: payload and a "next free" link (a union shares one spot between its
+lesson: members; see unit 11) -- so alloc and free are one step each.
+lesson: Freeing a block twice corrupts that list, so check before you push.
 spec: Keep a pool of 4 slots, numbered 0 to 3, and a free list threaded
 spec: through the free slots (initially 0, 1, 2, 3 in that order). Read
 spec: commands from standard input, one per line:
@@ -324,6 +312,9 @@ case: printf 'alloc\nfree 0\nfree 0\nfree 9\nfree 1\nfree x\nbogus\nalloc\n' | p
 hint: new head = the freed slot; its link points at the old head -- last freed is first reused, not the lowest number
 ---
 q: arenarec.c -- parse records into an arena, free once
+lesson: There is no per-object free. You release the whole arena with one
+lesson: `free`. That is the point: no leaks to track, no use-after-free of one
+lesson: node while another lives. The price: nothing is reclaimed early.
 spec: Read lines of the form `NAME SCORE` from standard input: NAME up to 31
 spec: characters with no spaces, SCORE a whole decimal number (-1000000000
 spec: to 1000000000). Store each record, and its own copy of the name, in a

@@ -4,55 +4,10 @@ intro: loop:
 intro:
 intro:     read a line, split it into words, run it, keep the status
 intro:
-intro: Reading: `getline(&line, &cap, stdin)` returns the length (or -1 at
-intro: the end) and grows `line` as needed with `malloc` underneath, so no
-intro: line is too long for it. Free the buffer once, at the end.
-intro:
-intro: Splitting is where the care goes. Blanks separate words, quotes
-intro: group them, and `|`, `<`, `>` are operators even without blanks
-intro: around them. Write it as one pass over the characters with a few
-intro: flags, not as a pile of special cases.
-intro:
-intro: Running is what you learned in the last three units. `fork`, then
-intro: `execvp(argv[0], argv)` in the child, then `waitpid`. The status the
-intro: shell keeps is the exit code, or 128 plus the signal number: that is
-intro: why a killed command shows 137, and why a missing command is 127
-intro: (and one that exists but cannot run, 126). `$?` is that number.
-intro: When `execvp` returns it failed, and `errno` (<errno.h>) says why:
-intro: `ENOENT` is "no such file", so 127; anything else, such as `EACCES`
-intro: ("permission denied", the file is not executable), is 126.
-intro:
-intro: Some commands cannot be run by a child. `cd` changes the directory
-intro: of the process that calls `chdir`; a child's `cd` would vanish with
-intro: the child. So the shell handles `cd` and `exit` itself.
-intro:
 intro: A pipeline `a | b | c` is two pipes and three children, all started
 intro: before any is waited for. In each child `dup2` puts the pipe on 0 or
 intro: 1, then every pipe descriptor is closed: a spare write end anywhere
-intro: keeps the reader waiting forever. A redirection is the same move
-intro: with a file: in the child, `open` it, `dup2` it onto 0 or 1, `close`
-intro: it.
-intro:
-intro: For N commands, loop once per command and carry the read end of
-intro: the previous pipe along. There is one pipe per gap, so N - 1:
-intro:
-intro:     int prev = -1;                    /* no input pipe yet */
-intro:     for (i = 0; i < n; i++) {
-intro:         int p[2] = {-1, -1};
-intro:         if (i + 1 < n) pipe(p);       /* not after the last one */
-intro:         pid = fork();
-intro:         if (pid == 0) {
-intro:             if (prev != -1) dup2(prev, 0);
-intro:             if (p[1] != -1) dup2(p[1], 1);
-intro:             ...close prev, p[0], p[1] where not -1, then exec...
-intro:         }
-intro:         if (prev != -1) close(prev);  /* parent: done with these */
-intro:         if (p[1] != -1) close(p[1]);
-intro:         prev = p[0];                  /* the next child reads this */
-intro:     }
-intro:
-intro: Then `waitpid` for every child you started. Check each `pipe` and
-intro: `fork` for failure, and still wait for the ones already running.
+intro: keeps the reader waiting forever.
 intro:
 intro: Four programs, each a complete shell a little bigger than the last.
 intro: Each starts in vi as the previous one, so you grow it instead of
@@ -62,6 +17,14 @@ intro: `old` in the file -- use it for the message prefix. Keep all four;
 intro: the next unit builds an interpreter the same way.
 ---
 q: shtok.c -- split command lines into words
+lesson: Reading: `getline(&line, &cap, stdin)` returns the length (or -1 at
+lesson: the end) and grows `line` as needed with `malloc` underneath, so no
+lesson: line is too long for it. Free the buffer once, at the end.
+lesson:
+lesson: Splitting is where the care goes. Blanks separate words, quotes
+lesson: group them, and `|`, `<`, `>` are operators even without blanks
+lesson: around them. Write it as one pass over the characters with a few
+lesson: flags, not as a pile of special cases.
 spec: Read standard input a line at a time and split each line into
 spec: tokens the way a shell does. For each line print the number of
 spec: tokens, a colon, then every token preceded by one space. A word
@@ -243,6 +206,18 @@ case: printf 'a b' | shtok
 hint: one pass over the characters: skip blanks, a lone bar, < or > is its own token, otherwise build a word and flip a quoted flag at each double quote; getline reads a line of any length
 ---
 q: shrun.c -- a shell that runs commands
+lesson: Running is what you learned in the last three units. `fork`, then
+lesson: `execvp(argv[0], argv)` in the child, then `waitpid`. The status the
+lesson: shell keeps is the exit code, or 128 plus the signal number: that is
+lesson: why a killed command shows 137, and why a missing command is 127
+lesson: (and one that exists but cannot run, 126). `$?` is that number.
+lesson: When `execvp` returns it failed, and `errno` (<errno.h>) says why:
+lesson: `ENOENT` is "no such file", so 127; anything else, such as `EACCES`
+lesson: ("permission denied", the file is not executable), is 126.
+lesson:
+lesson: Some commands cannot be run by a child. `cd` changes the directory
+lesson: of the process that calls `chdir`; a child's `cd` would vanish with
+lesson: the child. So the shell handles `cd` and `exit` itself.
 spec: Grow `shtok.c` into a shell. Read standard input a line at a time,
 spec: split each line into tokens by the same rules as `shtok` (the
 spec: tokenizer is the same code), and run it. Print no prompt. A command's
@@ -591,6 +566,25 @@ case: printf 'false\nexit\n' | shrun; echo $?; printf 'exit x\necho $?\n' | shru
 hint: start from shtok: replace the printing with a command function; cd and exit are handled by the shell itself, everything else is fork, execvp, waitpid; a signal death is 128 plus WTERMSIG
 ---
 q: shpipe.c -- add pipelines
+lesson: For N commands, loop once per command, carrying the read end (N - 1 pipes):
+lesson:
+lesson:     int prev = -1;                    /* no input pipe yet */
+lesson:     for (i = 0; i < n; i++) {
+lesson:         int p[2] = {-1, -1};
+lesson:         if (i + 1 < n) pipe(p);       /* not after the last one */
+lesson:         pid = fork();
+lesson:         if (pid == 0) {
+lesson:             if (prev != -1) dup2(prev, 0);
+lesson:             if (p[1] != -1) dup2(p[1], 1);
+lesson:             ...close prev, p[0], p[1] where not -1, then exec...
+lesson:         }
+lesson:         if (prev != -1) close(prev);  /* parent: done with these */
+lesson:         if (p[1] != -1) close(p[1]);
+lesson:         prev = p[0];                  /* the next child reads this */
+lesson:     }
+lesson:
+lesson: Then `waitpid` every child you started. Check each `pipe` and
+lesson: `fork`; on failure still wait for the ones already running.
 spec: Grow `shrun.c` so a line can be a pipeline: any number of commands,
 spec: each joined to the next by the vertical bar (blanks around it or
 spec: not). Everything from `shrun` still holds, with the prefix `shpipe:`
@@ -1098,6 +1092,8 @@ case: printf 'echo "a | b" | cat\necho cd | cat\nexit 4\n' | shpipe; echo $?
 hint: parse the tokens into one command per vertical bar; pipe once between each neighbouring pair, dup2 in the child, close the spare ends in both, then waitpid for every child and keep the last one's status
 ---
 q: minish.c -- add redirection, finish the shell
+lesson: A redirection is the same move as a pipe, with a file: in the child,
+lesson: `open` it, `dup2` it onto 0 or 1, `close` it.
 spec: Grow `shpipe.c` into the last shell. Everything from `shpipe` still
 spec: holds, with the prefix `minish:` in its messages. Add the two
 spec: redirections: `< FILE` makes a command's standard input come from

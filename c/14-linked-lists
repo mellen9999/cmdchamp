@@ -13,60 +13,29 @@ intro: The list is a pointer to the first node, `head`; NULL is the empty
 intro: list. Each node is its own malloc, so check each one and free each
 intro: one. Read `next` BEFORE you free. Once a node is freed it is gone,
 intro: and so is the pointer to the rest of the list that lived inside it.
-intro: Say the list is 10 -> 20 -> 30 and the job is "throw away the first
-intro: node, keep the rest":
 intro:
-intro:     free(head);                  /* WRONG: node 10 is gone... */
-intro:     head = head->next;           /* ...so this reads freed memory */
-intro:
-intro:     struct node *rest = head->next;   /* RIGHT: save 20 first */
-intro:     free(head);                       /* now 10 can go */
-intro:     head = rest;                      /* the list is 20 -> 30 */
-intro:
-intro: Save the next link, then free, then move on. The same order is how
-intro: you free a whole list: one node at a time, saving before each free.
-intro:
-intro: A function that may change the head (push, delete the first node)
-intro: cannot do it through a copy, so it takes `struct node **head`, the
-intro: address of the caller's pointer. Better: walk with a pointer to the
-intro: LINK you stand on, not to the node:
-intro:
-intro:     struct node **pp = head;
-intro:     while (*pp != NULL && (*pp)->val < val)
-intro:         pp = &(*pp)->next;
-intro:     n->next = *pp;      /* new node points at what was there */
-intro:     *pp = n;            /* and the link now points at it */
-intro:
-intro: `*pp` is whichever pointer holds the current node -- `head` itself
-intro: or some node's `next` -- so insert and delete are the same code at
-intro: the front, the middle and the end. No head special case.
-intro: To delete: `struct node *gone = *pp; *pp = gone->next; free(gone);`
-intro: and do NOT advance pp: the next node has slid into `*pp`.
-intro:
-intro: Reverse in place by turning each `next` around: keep prev, cur, and
-intro: the next you saved before overwriting:
-intro:
-intro:     struct node *prev = NULL, *cur = head;
-intro:     while (cur != NULL) {
-intro:         struct node *next = cur->next;   /* save it first */
-intro:         cur->next = prev;                /* turn the link round */
-intro:         prev = cur;  cur = next;         /* step forward */
-intro:     }
-intro:     head = prev;                         /* old last is first */
-intro:
-intro: To append at the end in O(1), keep `struct node **tail`, the link
-intro: where the next node goes. It starts as `&head`:
-intro:
-intro:     struct node **tail = &head;
-intro:     /* for each new node n (n->next already NULL): */
-intro:     *tail = n;          /* fill the empty link */
-intro:     tail = &n->next;    /* the new empty link is n's next */
-intro:
-intro: A list costs a malloc per
-intro: item and a cache miss per step; use one when you insert and remove
-intro: a lot, not as plain storage.
+intro: A list costs a malloc per item and a cache miss per step; use one
+intro: when you insert and remove a lot, not as plain storage.
 ---
 q: listcmd.c -- a list you drive by commands
+lesson: A function that may change the head takes `struct node **head`, the
+lesson: address of the caller's pointer. Walk with a pointer to the LINK you
+lesson: stand on, and the front, middle and end are the same code:
+lesson:
+lesson:     struct node **pp = head;
+lesson:     while (*pp != NULL && (*pp)->val < val)
+lesson:         pp = &(*pp)->next;
+lesson:     n->next = *pp;  *pp = n;    /* insert where pp stands */
+lesson:
+lesson: Delete: `gone = *pp; *pp = gone->next; free(gone);` -- and do not
+lesson: advance pp. Reverse by turning each `next` round, saving it first:
+lesson:
+lesson:     struct node *prev = NULL, *cur = head;
+lesson:     while (cur != NULL) {
+lesson:         struct node *next = cur->next;
+lesson:         cur->next = prev;  prev = cur;  cur = next;
+lesson:     }
+lesson:     head = prev;                /* old last is first */
 spec: Keeps a singly linked list of `long` values, one malloc per node,
 spec: and runs commands from standard input, one per line. Empty lines are
 spec: skipped (they still count in line numbers). Spaces after a command
@@ -282,6 +251,18 @@ case: for p in push 'push x' 'push 9999999999999999999999' 'show 1' jump; do pri
 hint: append walks a pointer to the link, starting at head, until the link holds NULL, then stores the new node there
 ---
 q: sortins.c -- sorted insertion, with counts
+lesson: Say the list is 10 -> 20 -> 30 and the job is "throw away the first
+lesson: node, keep the rest":
+lesson:
+lesson:     free(head);                  /* WRONG: node 10 is gone... */
+lesson:     head = head->next;           /* ...so this reads freed memory */
+lesson:
+lesson:     struct node *rest = head->next;   /* RIGHT: save 20 first */
+lesson:     free(head);                       /* now 10 can go */
+lesson:     head = rest;                      /* the list is 20 -> 30 */
+lesson:
+lesson: Save the next link, then free, then move on. The same order is how
+lesson: you free a whole list: one node at a time, saving before each free.
 spec: Reads whole numbers from standard input, one per line, and keeps
 spec: them in a sorted singly linked list: each new number is inserted at
 spec: its place, not sorted afterwards. A number already in the list does
@@ -413,6 +394,13 @@ case: sortins </dev/null; echo $?; sortins -x 2>&1; echo $?; printf '1\nx\n' | s
 hint: walk with a pointer to the link while the node's value is smaller; if the node there is equal bump its count, else link a new node in front of it
 ---
 q: lprune.c -- delete nodes by rule
+lesson: To append at the end in O(1), keep `struct node **tail`, the link
+lesson: where the next node goes. It starts as `&head`:
+lesson:
+lesson:     struct node **tail = &head;
+lesson:     /* for each new node n (n->next already NULL): */
+lesson:     *tail = n;          /* fill the empty link */
+lesson:     tail = &n->next;    /* the new empty link is n's next */
 spec: Takes one argument, RULE. Reads whole numbers from standard input,
 spec: one per line, into a linked list in input order, deletes the nodes
 spec: the rule names, and prints what is left, one per line.
@@ -595,7 +583,7 @@ spec: Build each list as a linked list, then merge by RELINKING the
 spec: existing nodes into one ascending list, with no new allocation.
 spec: (Merge: repeatedly take the smaller of the two front nodes and move
 spec: it onto the end of the result; when one list runs out, attach the
-spec: other. The `tail` idiom in the intro does the appending.) Print the
+spec: other. The `tail` idiom from lprune does the appending.) Print the
 spec: result one number per line,
 spec: and free the nodes before you exit. Empty input prints nothing.
 spec:

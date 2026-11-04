@@ -10,46 +10,32 @@ intro: Headers: <dirent.h> for `opendir`, `readdir`, `closedir`, `DIR` and
 intro: `struct dirent`; <sys/stat.h> for `lstat` and `S_ISDIR`; <string.h>
 intro: for `strcmp` and `strdup`; <errno.h> for `errno`.
 intro:
-intro:     DIR *d = opendir(path);          /* NULL on failure */
-intro:     struct dirent *e;
-intro:     for (;;) {
-intro:         errno = 0;
-intro:         e = readdir(d);
-intro:         if (e == NULL) break;
-intro:         /* e->d_name is the name, nothing more */
-intro:     }
-intro:     if (errno != 0) { ...readdir failed... }
-intro:     closedir(d);
-intro:
 intro: `readdir` returns NULL at the end and on error; setting errno to 0
 intro: first is how you tell which. Two entries are always there, `.` (this
 intro: directory) and `..` (its parent). Skip both with `strcmp`, or a walk
 intro: goes in circles.
-intro:
-intro: The order is whatever the filesystem likes -- it can differ between
-intro: two machines. Never print in that order. Collect the names (`strdup`
-intro: each, grow the array with `realloc`), `qsort` them with a comparator
-intro: that calls `strcmp`, then print. Same input, same output, every
-intro: time. `strdup(s)` (needs the define above) returns a copy of `s` in
-intro: fresh `malloc`ed memory, or NULL if there is no memory left -- check
-intro: it, and `free` the copy when done.
-intro:
-intro: An entry has a name, not a path. To ask about it, build the path
-intro: with `snprintf(buf, sizeof buf, "%s/%s", dir, name)` and check the
-intro: result was not truncated. `lstat(path, &st)` fills a `struct stat`;
-intro: test `st.st_mode` with `S_ISREG`, `S_ISDIR`, `S_ISLNK`. `st.st_size`
-intro: is an `off_t`; cast it to `long long` for `%lld`. Use `lstat`, not
-intro: `stat`: `stat` follows a symlink to what it points at, `lstat`
-intro: reports the link itself -- and a walk that follows links can loop
-intro: forever.
-intro:
-intro: To walk a tree, write a function that lists one directory and calls
-intro: itself on each subdirectory. Collect and `closedir` before you
-intro: recurse, so you hold one open directory at a time, not one per level
-intro: of depth. To indent by depth, `printf("%*s", n, "")` prints n spaces
-intro: (unit 16: the `*` takes the width from the next argument).
 ---
 q: dircount.c -- count what is in a directory
+lesson: Reading a directory is this loop:
+lesson:
+lesson:     DIR *d = opendir(path);          /* NULL on failure */
+lesson:     struct dirent *e;
+lesson:     for (;;) {
+lesson:         errno = 0;
+lesson:         e = readdir(d);
+lesson:         if (e == NULL) break;
+lesson:         /* e->d_name is the name, nothing more */
+lesson:     }
+lesson:     if (errno != 0) { ...readdir failed... }
+lesson:     closedir(d);
+lesson:
+lesson: An entry has a name, not a path. To ask about it, build the path
+lesson: with `snprintf(buf, sizeof buf, "%s/%s", dir, name)` and check the
+lesson: result was not truncated. `lstat(path, &st)` fills a `struct stat`;
+lesson: test `st.st_mode` with `S_ISREG`, `S_ISDIR`, `S_ISLNK`. Use `lstat`, not
+lesson: `stat`: `stat` follows a symlink to what it points at, `lstat`
+lesson: reports the link itself -- and a walk that follows links can loop
+lesson: forever.
 spec: Take exactly one argument, a directory. Count its entries by kind,
 spec: not counting `.` or `..`, and print one line:
 spec: `files=F dirs=D other=O`, then exit 0.
@@ -160,6 +146,13 @@ case: dircount; echo $?
 hint: opendir, then readdir until NULL; skip names equal to "." or ".."; lstat "dir/name" and test st_mode with S_ISREG and S_ISDIR
 ---
 q: dirsort.c -- list a directory in order
+lesson: The order is whatever the filesystem likes -- it can differ between
+lesson: two machines. Never print in that order. Collect the names (`strdup`
+lesson: each, grow the array with `realloc`), `qsort` them with a comparator
+lesson: that calls `strcmp`, then print. Same input, same output, every
+lesson: time. `strdup(s)` (needs the define above) returns a copy of `s` in
+lesson: fresh `malloc`ed memory, or NULL if there is no memory left -- check
+lesson: it, and `free` the copy when done.
 spec: Take exactly one argument, a directory. Print its entries one per
 spec: line, sorted by name in plain byte order (`strcmp`, so `B` comes
 spec: before `a`), not counting `.` or `..`. Names starting with a dot are
@@ -325,6 +318,7 @@ case: dirsort a b; echo $?
 hint: store a name and a mark per entry in a growing array, qsort it with a comparator that calls strcmp on the names, then print
 ---
 q: dirsize.c -- sizes of a directory's files
+lesson: `st.st_size` is an `off_t`; cast it to `long long` for `%lld`.
 spec: Take exactly one argument, a directory. Print one line per entry
 spec: (not `.` or `..`), sorted by name in byte order: a kind letter, the
 spec: size, the name, separated by single spaces.
@@ -502,6 +496,11 @@ case: dirsize; echo $?
 hint: fill an entry per name (kind, size, name) with lstat, qsort by name, then print and add up the sizes of regular files only
 ---
 q: treewalk.c -- walk a directory tree
+lesson: To walk a tree, write a function that lists one directory and calls
+lesson: itself on each subdirectory. Collect and `closedir` before you
+lesson: recurse, so you hold one open directory at a time, not one per level
+lesson: of depth. To indent by depth, `printf("%*s", n, "")` prints n spaces
+lesson: (unit 16: the `*` takes the width from the next argument).
 spec: Take a directory and an optional maximum depth: `treewalk DIR` or
 spec: `treewalk DIR N`. Print DIR exactly as given, then everything under
 spec: it, one name per line, each directory's entries sorted by name in byte

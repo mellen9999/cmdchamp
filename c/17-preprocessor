@@ -9,52 +9,27 @@ intro: `enum { MAX = 8 };`; `static const` is for typed values that need
 intro: no constant expression. An `enum` is scoped and visible in a
 intro: debugger. `#define MAX 8` is for what only the preprocessor can do.
 intro:
-intro: A function-like macro is substitution, so parenthesise every
-intro: argument and the whole body. Take a macro that halves a number:
-intro:
-intro:     #define HALF(x) x / 2
-intro:
-intro: HALF(8 + 4) becomes 8 + 4 / 2, which is 8 + 2 = 10, not 6. Wrapping
-intro: the argument, `(x) / 2`, fixes that; wrapping the whole body fixes
-intro: the mirror problem, 100 / HALF(10) becoming 100 / 10 / 2 = 5 not 20.
-intro: An argument with a side effect runs once per appearance: SQUARE(i++)
-intro: is undefined behaviour and MAX(f(), 0) calls f twice when f() is the larger. A
-intro: `static inline` function has none of these problems; use one.
-intro:
 intro: A macro is one line; end a line with `\` to continue it.
-intro: A macro of several statements has a trap. Say CLEAR(p, q) expands to
-intro: `p = 0; q = 0;` and you write `if (ok) CLEAR(a, b); else x = 1;`.
-intro: Only `p = 0;` is under the `if`, `q = 0;` always runs, and the `else`
-intro: has lost its `if`: a compile error. The fix is to wrap the body in
-intro: `do { ... } while (0)`. That is ONE statement, runs once, and takes
-intro: the caller's `;` as its own, so it survives an unbraced `if`/`else`.
-intro: A variable declared inside those braces is private to the macro (end
-intro: its name in `_` so it cannot clash with the caller's).
-intro: `#x` turns an argument into a string literal; `a##b` glues two
-intro: tokens into one name:
-intro:
-intro:     #define SHOW(e) printf("%s = %d\n", #e, (e))
-intro:     #define GET(T) T get_##T(void) { return T##_val; }
-intro:
-intro: `__FILE__` and `__LINE__` are the file and line where they are
-intro: written. Inside a macro they report the CALLER: how `assert` says
-intro: where it failed. An X-macro writes a list once and expands it twice:
-intro:
-intro:     #define COLORS(X) X(RED) X(GREEN) X(BLUE)
-intro:     #define AS_ENUM(c) COLOR_##c,
-intro:     #define AS_NAME(c) #c,
-intro:     enum { COLORS(AS_ENUM) COLOR_N };
-intro:     static const char *name[] = { COLORS(AS_NAME) };
-intro:
-intro: Add a colour in one place and enum and names cannot drift apart.
-intro: `#ifdef X`, `#ifndef X`, `#if EXPR`, `#else`, `#endif` choose code
-intro: at compile time (`#ifdef NDEBUG` is how `assert` switches off);
-intro: `#error "msg"` stops the build. Real programs are many `.c` files
-intro: plus headers of declarations, each opened with an include guard
-intro: (`#ifndef STACK_H` / `#define STACK_H` ... `#endif`) so a second
-intro: include pastes nothing. Here every program is one file.
 ---
 q: macrolab.c -- make the macros safe
+lesson: A function-like macro is substitution, so parenthesise every
+lesson: argument and the whole body. Take a macro that halves a number:
+lesson:
+lesson:     #define HALF(x) x / 2
+lesson:
+lesson: HALF(8 + 4) becomes 8 + 4 / 2, which is 8 + 2 = 10, not 6. Wrapping
+lesson: the argument, `(x) / 2`, fixes that; wrapping the whole body fixes
+lesson: the mirror problem, 100 / HALF(10) becoming 100 / 10 / 2 = 5 not 20.
+lesson: An argument with a side effect runs once per appearance: SQUARE(i++)
+lesson: is undefined behaviour and MAX(f(), 0) calls f twice when f() is the
+lesson: larger. A `static inline` function has none of these problems; use one.
+lesson:
+lesson: A macro of several statements has a trap: `if (ok) CLEAR(a, b); else`
+lesson: runs only the first statement under the `if`, and the `else` has lost
+lesson: its `if`. Wrap the body in `do { ... } while (0)`: ONE statement, runs
+lesson: once, takes the caller's `;`, survives an unbraced `if`/`else`. A
+lesson: variable declared inside is private to the macro (end its name in `_`
+lesson: so it cannot clash with the caller's).
 spec: The file is given: `main` uses four macros, and the file starts them
 spec: off as naive one-liners that compile and are wrong. Rewrite the
 spec: macros and leave `main` alone. It must print exactly these lines and
@@ -170,6 +145,9 @@ case: macrolab | tail -n 3
 hint: wrap each use of the argument in parentheses, wrap the whole body too, and put the swap inside do with a while of zero
 ---
 q: statgen.c -- one macro, many functions
+lesson: `a##b` glues two tokens into one name:
+lesson:
+lesson:     #define GET(T) T get_##T(void) { return T##_val; }
 spec: The file is given: four lines `DEFINE_STATS(int)`, `long`, `double`
 spec: and `byte` stamp out functions, and `main` calls `min_int`, `max_int`
 spec: and so on for each. The macro is a stub with the right names and
@@ -271,6 +249,19 @@ case: statgen | tail -n 2
 hint: keep the best so far, starting at v[0], and loop from index 1; min keeps the smaller, max the larger
 ---
 q: xenum.c -- an enum and its names from one list
+lesson: `#x` turns an argument into a string literal:
+lesson:
+lesson:     #define SHOW(e) printf("%s = %d\n", #e, (e))
+lesson:
+lesson: An X-macro writes a list once and expands it twice:
+lesson:
+lesson:     #define COLORS(X) X(RED) X(GREEN) X(BLUE)
+lesson:     #define AS_ENUM(c) COLOR_##c,
+lesson:     #define AS_NAME(c) #c,
+lesson:     enum { COLORS(AS_ENUM) COLOR_N };
+lesson:     static const char *name[] = { COLORS(AS_NAME) };
+lesson:
+lesson: Add a colour in one place and enum and names cannot drift apart.
 spec: The file is given with the list `LEVELS(X)`. Build from it, with no
 spec: second copy of the names, an enum of levels (TRACE is 0 and they
 spec: count up in list order) and an array of their names as strings. Add a
@@ -367,6 +358,16 @@ case: xenum a b 2>&1; echo $?
 hint: one macro makes LV_ names with ##, another makes strings with #, and each is passed to LEVELS as its X
 ---
 q: chkmac.c -- an assert that says where it failed
+lesson: `__FILE__` and `__LINE__` are the file and line where they are
+lesson: written. Inside a macro they report the CALLER: how `assert` says
+lesson: where it failed.
+lesson:
+lesson: `#ifdef X`, `#ifndef X`, `#if EXPR`, `#else`, `#endif` choose code
+lesson: at compile time (`#ifdef NDEBUG` is how `assert` switches off);
+lesson: `#error "msg"` stops the build. Real programs are many `.c` files
+lesson: plus headers of declarations, each opened with an include guard
+lesson: (`#ifndef STACK_H` / `#define STACK_H` ... `#endif`) so a second
+lesson: include pastes nothing. Here every program is one file.
 spec: The file is given: it runs a list of checks in `main`, each written
 spec: `CHECK(expression);`, and the stub `CHECK` above it counts but never
 spec: reports. Rewrite the macro; do not add or remove lines inside `main`.

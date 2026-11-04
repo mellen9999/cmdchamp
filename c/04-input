@@ -2,15 +2,6 @@ name: input and exit status
 intro: Real programs take input: arguments from the command line, bytes from
 intro: standard input. Both arrive unchecked, so you check them.
 intro:
-intro:     int main(int argc, char **argv)
-intro:
-intro: `argc` counts the words on the command line, the program's own name
-intro: included. `argv[i]` is word i as text; argv[0] is the name it was run
-intro: by -- often a whole path, like ./sum -- so your arguments are argv[1]
-intro: up to argv[argc - 1]. When a message has to read `sum: ...`, write
-intro: the name into the text rather than printing argv[0]. A program that
-intro: takes no arguments keeps `int main(void)`.
-intro:
 intro: Turn text into a number with `strtol`, never `atoi`. atoi returns 0 for
 intro: "abc" and for "0", so you cannot tell them apart, and it has no way to
 intro: report overflow.
@@ -21,58 +12,31 @@ intro: and walks away. Give it "" or "abc" and it returns 0. The number it
 intro: hands back looks fine every time. The only way to catch bad input is
 intro: to ask where it stopped:
 intro:
-intro:     char *end;
-intro:     errno = 0;
-intro:     long n = strtol(s, &end, 10);
-intro:
 intro: `char *end` is a marker strtol moves (pointers are unit 06), `&end`
 intro: hands it the marker to move, and `*end` reads the character the marker
 intro: stopped on. A string ends with a zero byte written `'\0'`. The `10`
 intro: is the base: 10 means ordinary decimal digits. `||` means "or", `&&`
 intro: means "and".
-intro:
-intro: `end` is left pointing at the first character it could not use. Three
-intro: things make the input bad, and you test each one:
-intro:
-intro:     1. the marker never moved off the start (no digits at all --
-intro:        the empty string would otherwise sneak through as 0)
-intro:     2. the marker did not stop on the end-of-string zero byte (junk
-intro:        after the digits, like the "abc" in "12abc")
-intro:     3. errno says ERANGE (the number does not fit a long)
-intro:
-intro: Zero errno before the call, because nothing else clears it. Needs
-intro: <errno.h> and <stdlib.h>. Join the three tests with `||`.
-intro:
-intro: `LONG_MAX`/`LONG_MIN` come from <limits.h>. Test before adding:
-intro:
-intro:     if ((n > 0 && sum > LONG_MAX - n) ||
-intro:         (n < 0 && sum < LONG_MIN - n))
-intro:         /* would overflow */
-intro:
-intro: Exit status is the program's whole answer to the shell: 0 means it
-intro: worked, 1 means it failed at its job, 2 means you called it wrong (a
-intro: usage error). Errors and usage go to stderr; only results go to stdout.
-intro:
-intro: Reading standard input byte by byte is `getchar`, which returns the
-intro: next byte or the constant EOF. EOF is a negative int (-1 on every libc
-intro: here), outside any byte's range, so the variable must be an `int`.
-intro: Store it in a `char` and it breaks: where char is signed (x86) a real
-intro: 0xFF byte looks like EOF; where char is unsigned (ARM, a phone) EOF
-intro: becomes 255 and the loop never ends:
-intro:
-intro:     int c;
-intro:     while ((c = getchar()) != EOF)
-intro:         count++;
-intro:
-intro: A line at a time is `fgets(buf, sizeof buf, stdin)`. It keeps the
-intro: newline when the line fits, and returns NULL at end of input.
-intro: `char buf[64];` is room for 64 bytes in a row (arrays are unit 5):
-intro: as text, 63 characters and the zero byte that ends them. `sizeof
-intro: buf` is its size in bytes, 64; on a variable, sizeof
-intro: needs no parentheses. NULL counts as false, so
-intro: `while (fgets(buf, sizeof buf, stdin))` loops until input ends.
 ---
 q: addup.c -- add the numbers you are given
+lesson:     int main(int argc, char **argv)
+lesson:
+lesson: `argc` counts the words on the command line, the program's own name
+lesson: included. `argv[i]` is word i as text; argv[0] is the name it was run
+lesson: by -- often a whole path, like ./sum -- so your arguments are argv[1]
+lesson: up to argv[argc - 1]. When a message has to read `sum: ...`, write
+lesson: the name into the text rather than printing argv[0]. A program that
+lesson: takes no arguments keeps `int main(void)`.
+lesson:
+lesson:     char *end;
+lesson:     errno = 0;
+lesson:     long n = strtol(s, &end, 10);
+lesson:
+lesson: `LONG_MAX`/`LONG_MIN` come from <limits.h>. Test before adding:
+lesson:
+lesson:     if ((n > 0 && sum > LONG_MAX - n) ||
+lesson:         (n < 0 && sum < LONG_MIN - n))
+lesson:         /* would overflow */
 spec: Add up the integer arguments and print the total and a newline.
 spec:
 spec: No arguments: print `usage: addup N...` to stderr, exit 2.
@@ -100,9 +64,19 @@ start: int main(int argc, char **argv)
 start: {
 start: 	long sum = 0;
 start: 
-start: 	(void)argc;
-start: 	(void)argv;
-start: 	/* usage check, then every argument: argv[1] .. argv[argc - 1] */
+start: 	if (argc < 2) {
+start: 		fprintf(stderr, "usage: addup N...\n");
+start: 		return 2;
+start: 	}
+start: 	for (int i = 1; i < argc; i++) {
+start: 		char *end;
+start: 		long n;
+start: 
+start: 		/* zero errno, then ask strtol */
+start: 		n = strtol(argv[i], &end, 10);
+start: 		/* bad number? would the sum overflow? say so on stderr, return 1 */
+start: 		sum += n;
+start: 	}
 start: 	printf("%ld\n", sum);
 start: 	return 0;
 start: }
@@ -148,6 +122,20 @@ case: addup 9223372036854775807 1 2>&1; echo $?
 hint: strtol with an end pointer: bad if end never moved, if *end is not the terminating zero, or if errno says ERANGE
 ---
 q: tally.c -- count what comes in on stdin
+lesson: Exit status is the program's whole answer to the shell: 0 means it
+lesson: worked, 1 means it failed at its job, 2 means you called it wrong (a
+lesson: usage error). Errors and usage go to stderr; only results go to stdout.
+lesson:
+lesson: Reading standard input byte by byte is `getchar`, which returns the
+lesson: next byte or the constant EOF. EOF is a negative int (-1 on every libc
+lesson: here), outside any byte's range, so the variable must be an `int`.
+lesson: Store it in a `char` and it breaks: where char is signed (x86) a real
+lesson: 0xFF byte looks like EOF; where char is unsigned (ARM, a phone) EOF
+lesson: becomes 255 and the loop never ends:
+lesson:
+lesson:     int c;
+lesson:     while ((c = getchar()) != EOF)
+lesson:         count++;
 spec: Read all of standard input with `getchar`. Print, with a newline after
 spec: each:
 spec:
@@ -203,6 +191,25 @@ case: printf 'no newline' | tally
 hint: the variable getchar fills must be an int -- in a char, EOF is either confused with byte 0xFF or never seen at all
 ---
 q: figures.c -- numbers from stdin, one per line
+lesson: `end` is left pointing at the first character it could not use. Three
+lesson: things make the input bad, and you test each one:
+lesson:
+lesson:     1. the marker never moved off the start (no digits at all --
+lesson:        the empty string would otherwise sneak through as 0)
+lesson:     2. the marker did not stop on the end-of-string zero byte (junk
+lesson:        after the digits, like the "abc" in "12abc")
+lesson:     3. errno says ERANGE (the number does not fit a long)
+lesson:
+lesson: Zero errno before the call, because nothing else clears it. Needs
+lesson: <errno.h> and <stdlib.h>. Join the three tests with `||`.
+lesson:
+lesson: A line at a time is `fgets(buf, sizeof buf, stdin)`. It keeps the
+lesson: newline when the line fits, and returns NULL at end of input.
+lesson: `char buf[64];` is room for 64 bytes in a row (arrays are unit 5):
+lesson: as text, 63 characters and the zero byte that ends them. `sizeof
+lesson: buf` is its size in bytes, 64; on a variable, sizeof
+lesson: needs no parentheses. NULL counts as false, so
+lesson: `while (fgets(buf, sizeof buf, stdin))` loops until input ends.
 spec: Read integers from standard input, one per line (lines are under 60
 spec: characters). Print, with a newline after each:
 spec:
