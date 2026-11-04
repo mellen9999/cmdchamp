@@ -296,3 +296,137 @@ rescue_note() {
 		"$RESCUE_ANSWER") echo "not it -- ? now shows the answer" ;;
 	esac
 }
+
+# ---- the words ---------------------------------------------------------------
+#
+# every school here uses words nobody is born knowing -- directory, flag,
+# stdout, pointer, port -- and a beginner who meets one cold has nowhere to
+# ask. the glossary is that place: one plain line a word, said the way you
+# would say it to a nine-year-old. the ? panel shows the ones a card's own
+# question uses, `what WORD` at a card or `learn what WORD` looks one up.
+# shared by both schools, byte for byte, so a word means one thing everywhere.
+#
+# a row is `word<TAB>meaning`; a word may be two words. kept to 72 columns so
+# a row fits the panel with its label. selftest holds the shape.
+gloss_table() {
+	cat <<-'EOF'
+	terminal	the window you type commands into
+	shell	the program that reads what you type and runs it
+	command	a word you type to make the computer do one thing
+	prompt	the mark ($ or #) that says the shell is waiting for you
+	directory	a folder: a place that holds files and other folders
+	path	a file's address, folder by folder: /home/you/notes.txt
+	home	your own directory, where you start: ~ is short for it
+	parent	the directory one level up from where you are: ..
+	flag	a dash and a letter after a command that changes what it does: -l
+	option	another word for a flag
+	argument	a word you hand a command to work on, like a file name
+	output	what a command prints
+	stdout	standard output: where a command prints its results
+	stderr	standard error: where a command prints its complaints
+	stdin	standard input: where a command reads what you feed it
+	pipe	| -- sends one command's output into the next command
+	redirect	> or < -- sends output to a file, or reads input from one
+	exit status	the number a command leaves: 0 worked, else it did not
+	variable	a name that holds a value: $HOME holds your home's path
+	expansion	the shell swapping $NAME or *.txt for what it stands for
+	glob	a pattern like *.txt that the shell turns into matching names
+	wildcard	* or ? in a name: matches any letters, or any one letter
+	pattern	a description of text to search for, like err.*
+	regex	a pattern language for matching text: grep and sed speak it
+	quote	'single' or "double" marks that keep the shell off your text
+	script	a file full of commands the shell runs one after another
+	loop	doing the same steps again for each thing, or until done
+	process	a program while it is running
+	pid	a process id: the number that names one running program
+	signal	a nudge sent to a process: stop, go on, or end
+	job	a command you started from this shell, running or paused
+	permission	who may read, write or run a file
+	owner	the user a file belongs to
+	root	the all-powerful user; also the top folder, /
+	user	an account on the machine, with its own name and files
+	mount	attaching a disk's files so they show up in a folder
+	filesystem	the way a disk keeps its files and folders in order
+	device	a piece of hardware the system can talk to, like a disk
+	partition	a slice of a disk that acts like a disk of its own
+	archive	many files packed into one, like a .tar
+	compress	squeeze a file smaller; decompress makes it whole again
+	checksum	a short number worked out from a file: change it, it changes
+	hash	a checksum built so nobody can fake a match
+	byte	the smallest piece of a file: one letter is usually one byte
+	hex	numbers written in base 16, digits 0-9 then a-f
+	binary	a program the computer runs directly, not text you read
+	interface	a network connection on the machine, like eth0 or wlan0
+	ip address	a computer's number on a network, like 192.168.1.5
+	loopback	127.0.0.1: an address that always means this computer
+	localhost	the name for 127.0.0.1: this computer itself
+	port	a numbered door on a computer that one program listens at
+	protocol	the agreed rules two programs use to talk
+	dns	the phone book that turns names like example.com into addresses
+	tls	the lock that encrypts a connection so nobody can read it
+	encrypt	scramble data so only someone with the key can read it
+	decrypt	unscramble encrypted data with the key
+	key	the secret that locks or unlocks encrypted data
+	signature	proof made with a key that a file came from you, unchanged
+	session	a shell that keeps running even if you walk away from it
+	pane	one box of a split screen, each running its own program
+	sandbox	a closed-off space where a program cannot touch anything real
+	wordlist	a file of words, one a line, for a tool to try in turn
+	fuzzing	throwing lots of inputs at a program to see what breaks
+	scan	knocking on a computer's ports to see which ones answer
+	source code	the text a programmer writes, before it becomes a program
+	compile	turn source code into a program the computer can run
+	compiler	the program that compiles: cc, gcc or tcc
+	header	a file like stdio.h that tells c what a library offers
+	function	a named piece of code you can call to do one job
+	return value	the answer a function hands back when it finishes
+	type	what kind of value something is: an int, a char, a double
+	int	a whole number, like 7 or -3
+	string	text in double quotes: a row of chars ending in a 0 byte
+	array	a row of values of one type, numbered from 0
+	pointer	a value that holds where another value lives in memory
+	struct	several values bundled under one name
+	memory	where a running program keeps its values
+	heap	memory you ask for with malloc and give back with free
+	undefined behaviour	code c makes no promise about: it may do anything
+	file descriptor	a number for an open file: 0 1 2 are the std ones
+	fork	one process splitting into two copies of itself
+	recursion	a function that calls itself on a smaller piece of the job
+	EOF
+}
+
+# gloss WORD -- what WORD means, or nothing. any case; a trailing s is let go.
+gloss() {
+	gloss_table | awk -F'\t' -v w="$1" '
+		BEGIN { w = tolower(w); s = w; if (!sub(/ies$/, "y", s)) sub(/s$/, "", s) }
+		$1 == w || $1 == s { print $2; exit }'
+}
+
+# gloss_rows TEXT [MAX] -- `word: meaning` for each glossary word TEXT says, in
+# the order it says them, at most MAX (2). whole words only, plurals too. the
+# everyday ones -- command, output, type, home, key, user, option -- are in the
+# table for `what`, but a card says them too often for the panel to spend a
+# row on them.
+gloss_rows() {
+	gloss_table | awk -F'\t' -v t="$1" -v max="${2:-2}" '
+		BEGIN { t = " " tolower(t) " "; gsub(/[^a-z0-9]+/, " ", t) }
+		$1 ~ /^(command|output|type|home|key|user|option)$/ { next }
+		{ w = $1; at = index(t, " " w " "); if (!at) at = index(t, " " w "s ")
+		  if (at) { pos[NR] = at; row[NR] = w ": " $2 } }
+		END { n = 0
+		  while (n < max) { b = 0
+		    for (i in pos) if (!b || pos[i] < pos[b]) b = i
+		    if (!b) break
+		    print row[b]; delete pos[b]; n++ } }'
+}
+
+# what_says WORD... -- the glossary line for WORD, said as a sentence, or what
+# to try instead. `what WORD` at a card and `learn what WORD` both land here.
+what_says() {
+	local w m
+	w=$(printf '%s' "$*" | tr 'A-Z' 'a-z')
+	[ -n "$w" ] || { echo "what which word? e.g. what directory"; return 1; }
+	m=$(gloss "$w")
+	if [ -n "$m" ]; then echo "$w: $m"
+	else echo "no plain meaning for '$w' yet"; return 1; fi
+}

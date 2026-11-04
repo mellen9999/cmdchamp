@@ -517,6 +517,10 @@ ask() {   # ask LEVEL INDEX ; returns 0 right, 1 wrong, 2 quit, 3 show the brief
 					rescue_text "$Q_MISSES" | while IFS= read -r _m; do note "$_m"; done
 				fi
 				continue ;;
+			# a word in the question nobody explained: one plain line, here
+			'what '*)
+				note "$(what_says "${input#what }")"
+				continue ;;
 			brief)
 				if [ "$MODE" = learn ] && [ -n "${ASK_BRIEF:-}" ]; then
 					ASK_AGAIN="$1/$2" ASK_TRIES=$tries
@@ -868,6 +872,16 @@ selftest_graded() {
 			fi
 			[ -n "$Q_ANSWERS" ] || { echo "FAIL $id/$i: no answer"; bad=$((bad + 1)); }
 			[ -n "$Q_HINT" ]    || { echo "FAIL $id/$i: no hint"; bad=$((bad + 1)); }
+			# a card graded on its text alone says why, from lib/lint's closed
+			# list -- the fort's rule (learn/lib/corpus). no field and no reason
+			# means nobody decided whether it could have been run instead.
+			if ! grep -qE '^(out|state|cmp|status):' "$TMP/blk"; then
+				case "$(sed -n 's/^why: \{0,1\}//p' "$TMP/blk" | head -1)" in
+					live-net|live-hw|root|interactive|conceptual|fixture-cost|primitive-cost) ;;
+					'') echo "FAIL $id/$i: ungraded and unexplained -- add out:/state:/status:/cmp: or a why:"; bad=$((bad + 1)) ;;
+					*)  echo "FAIL $id/$i: why: is not a reason lib/lint lists"; bad=$((bad + 1)) ;;
+				esac
+			fi
 			first=$(printf '%s\n' "$Q_ANSWERS" | head -1)
 			# self-consistency: the listed answer must grade correct (tier 1 path
 			# + the anti-cheat: proves ref: names a command the answer invokes).
@@ -1095,6 +1109,7 @@ usage() {
 	printf '  ?      hint -- each miss adds more: the shape, then the answer\n'
 	printf '  Tab    the tool'"'"'s reference, Tab again to close\n'
 	printf '  brief  the mission'"'"'s lesson again\n'
+	printf '  what WORD  a word the question uses, in plain words\n'
 	printf '  quit   leave -- your place is kept\n\n'
 	printf 'usage: arsenal learn [mission|verb]   (learn arsenal from the base school)\n'
 	printf '  (no arg)   the menu (piped: pick up where you left off)\n'
@@ -1103,6 +1118,7 @@ usage() {
 	printf '  daily      one card a day, under the clock\n'
 	printf '  stats      mastery, what is due, the streak, the leeches\n'
 	printf '  ref TOOL   the reference page for a carried tool (Tab opens it mid-drill)\n'
+	printf '  what WORD  a word the missions use, in one plain line\n'
 	printf '  brief N    reprint a mission brief\n'
 	printf '  reset      erase all progress (--yes skips the question)\n'
 }
@@ -1310,6 +1326,7 @@ main() {
 		lint)     lint_report; exit 0 ;;
 		order)    order; exit $? ;;
 		ref)      shift; show_ref "${1:-}"; exit $? ;;
+		what)     shift; what_says "$@"; exit $? ;;
 		brief)    shift; lvl=$(resolve_level "${1:-}")
 		          [ -n "$lvl" ] || die "usage: arsenal learn brief N"
 		          hdr "$(level_field "$lvl" name)" "level $(level_no "$lvl")"
