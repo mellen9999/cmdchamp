@@ -28,6 +28,11 @@ CUNITS="$ROOT/c"
 C_DONE="$STATE/c"
 C_WORK="$STATE/c-work"
 C_INDEX="$TMP/c.index"
+# review order: unit<TAB>epoch of its last re-write. a program never decays the
+# way an SRS card does -- code you wrote is a thing you did -- so review is not
+# a due-date queue; it just walks the finished units oldest-practiced first, so
+# you circle the whole track instead of re-drilling the one unit.
+C_REVIEW="$STATE/c-review"
 # c11, -Wall is fatal: the track teaches warning-clean c, and the reference for
 # every program is held to stricter than this at build time (c_check). the bar
 # is the same on every compiler -- tcc knows little past -Wall, so a gcc or a
@@ -685,6 +690,7 @@ c_home() {
 		else _mi c continue "$(printf 'unit %s %s' "$(level_no "$nx")" "$(prj_field "$nx" name)" \
 			| cut -c1-$(( COLS - 22 )))"; fi
 		_mi u units    "any unit, any order"
+		[ "${ud:-0}" -gt 0 ] && _mi r review "re-write a unit you finished"
 		_mi p scratch  "a .c to try anything in"
 		_mi f find     "which lesson says a word"
 		_mi h help     "the keys, and vi"
@@ -696,6 +702,7 @@ c_home() {
 		case "$k" in
 			c|'') c_confirm ;;
 			u) c_units ;;
+			r) [ "${ud:-0}" -gt 0 ] && c_review ;;
 			p) c_scratch ;;
 			f) cls; printf '  %sfind which word?%s ' "$W" "$N"
 			   IFS= read -r k 2>/dev/null || continue
@@ -793,7 +800,8 @@ c_help() {
 		_ck :q! "quit, dropping changes"
 		printf '    %s\n' "pasting? :set noai first, or each line indents more."
 		echo
-		printf '  %slearn c N opens unit N. learn c -k WORD finds one.%s\n' "$D" "$N"
+		printf '  %slearn c N opens unit N. learn c review re-writes a finished one.%s\n' "$D" "$N"
+		printf '  %slearn c -k WORD finds the lesson that taught a word.%s\n' "$D" "$N"
 	} | c_page
 	[ $? = 3 ] || pause_card
 }
@@ -805,6 +813,52 @@ c_unit() {
 	[ -n "$id" ] || id=$(c_ids | grep -xF -- "$1")
 	[ -n "$id" ] || die "no c unit $1"
 	c_enter; run_project "$id"; c_leave
+}
+
+# c_done_units -- the units whose every program is written. review only ever
+# re-opens one of these: you re-write what you finished, and never meet a unit
+# here that the ladder has not taught you yet. runs inside c_enter.
+c_done_units() {
+	local pid nq
+	prj_index
+	for pid in $(c_ids); do
+		nq=$(prj_nq "$pid"); [ "${nq:-0}" -gt 0 ] || continue
+		[ "$(prj_ndone "$pid")" -ge "$nq" ] && printf '%s\n' "$pid"
+	done
+}
+
+# c_review -- re-write a finished unit, oldest-practiced first (a unit never
+# reviewed sorts first). run_project re-opens a fully-written unit as practice
+# already; this picks which one and stamps when. a miss cannot un-write a
+# program (prj_mark only adds), so review never costs you progress. runs inside
+# c_enter -- the home menu already is; the verb wrapper enters for it.
+c_review() {
+	local done_ pick now
+	done_=$(c_done_units)
+	if [ -z "$done_" ]; then
+		cls; no "review re-writes a unit you have finished -- you have none yet."
+		note "write one from 'units' first, then come back."
+		pause_card; return 0
+	fi
+	pick=$(printf '%s\n' "$done_" | awk -v rf="$C_REVIEW" '
+		BEGIN { FS = "\t"; while ((getline l < rf) > 0) { n = split(l, a, "\t"); if (n >= 2) t[a[1]] = a[2] } }
+		{ print (($0 in t) ? t[$0] : 0) "\t" NR "\t" $0 }' \
+		| sort -n -k1,1 -k2,2n | head -1 | cut -f3)
+	[ -n "$pick" ] || return 0
+	run_project "$pick"
+	now=$(date +%s 2>/dev/null || echo 0)
+	mkdir -p "$STATE" 2>/dev/null || return 0
+	if [ -f "$C_REVIEW" ]; then
+		awk -F'\t' -v p="$pick" '$1 != p' "$C_REVIEW" > "$C_REVIEW.t" 2>/dev/null && mv "$C_REVIEW.t" "$C_REVIEW"
+	fi
+	printf '%s\t%s\n' "$pick" "$now" >> "$C_REVIEW"
+}
+
+# c_review_cmd -- `learn c review`, the way c_unit wraps run_project for `learn
+# c N`: the compiler check, then the context around the picker.
+c_review_cmd() {
+	c_tools || { no "$CC_WHY"; return 1; }
+	c_enter; c_review; c_leave
 }
 
 # c_lint -- what holds for every unit without a compiler: run by selftest
