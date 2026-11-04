@@ -457,6 +457,43 @@ show_ref() {
 	ref_page "$REF/$_c"
 }
 
+# ref_summary TOOL -- the one description line of a tool's page: the first
+# non-empty line after the Usage line (line 1 is the name, line 2 the usage).
+ref_summary() {
+	awk 'NR == 1 { next } /^Usage:/ { u = 1; next } u && NF { print; exit }' \
+		"$REF/$1" 2>/dev/null
+}
+
+# explain LINE -- break a tool line into its pieces, the mirror of the fort's
+# `learn explain`: each carried tool it names with the one-line summary from its
+# page, the fort words it leans on in plain language, and any bash-only
+# construct that would stop it running in this ash. a tool with no page here is
+# not named (the school lists what it drills); a line of pure shell says so.
+explain() {
+	[ $# -ge 1 ] || die "usage: arsenal learn explain 'TOOL LINE'"
+	local line="$*" c cmds pad gl bs
+	cmds=$(printf '%s\n' "$line" | answer_cmds | awk 'NF' | sort -u \
+		| while read -r c; do [ -f "$REF/$c" ] && printf '%s\n' "$c"; done)
+	hdr "explain" "what each piece is"
+	if [ -n "$cmds" ]; then
+		pad=$(printf '%s\n' "$cmds" | awk '{ if (length > m) m = length } END { print m + 0 }')
+		printf '%s\n' "$cmds" | while read -r c; do
+			printf "  %s%-${pad}s%s %s\n" "$W" "$c" "$N" "$(ref_summary "$c")"
+		done
+	else
+		printf '  %sno carried tool with a page here -- this is plain shell%s\n' "$D" "$N"
+		note "arsenal learn list shows every tool the school drills"
+	fi
+	gl=$(gloss_rows "$line" 6)
+	[ -n "$gl" ] && { echo; printf '  %swords%s\n' "$U" "$N"
+		printf '%s\n' "$gl" | while IFS= read -r _r; do printf '  %s%s%s\n' "$D" "$_r" "$N"; done; }
+	bs=$(bashism_scan "$line")
+	[ -n "$bs" ] && { echo; printf '  %snot in this shell%s\n' "$U" "$N"
+		printf '%s\n' "$bs" | while IFS="$(printf '\t')" read -r _l _g; do
+			printf '  %s%-10s%s %s\n' "$D" "$_l" "$N" "$_g"; done; }
+	return 0
+}
+
 ask() {   # ask LEVEL INDEX ; returns 0 right, 1 wrong, 2 quit, 3 show the brief
 	local key input rc _m _said _lim tries=0
 	blk_load "$(level_path "$1")" "$2" || return 1
@@ -1127,6 +1164,7 @@ usage() {
 	printf '  stats      mastery, what is due, the streak, the leeches\n'
 	printf '  ref TOOL   the reference page for a carried tool (Tab opens it mid-drill)\n'
 	printf '  what WORD  a word the missions use, in one plain line\n'
+	printf '  explain '"'"'LINE'"'"'  name each tool in a line, plus the words and shellisms\n'
 	printf '  brief N    reprint a mission brief\n'
 	printf '  reset      erase all progress (--yes skips the question)\n'
 }
@@ -1335,6 +1373,7 @@ main() {
 		order)    order; exit $? ;;
 		ref)      shift; show_ref "${1:-}"; exit $? ;;
 		what)     shift; what_says "$@"; exit $? ;;
+		explain)  shift; explain "$@"; exit $? ;;
 		brief)    shift; lvl=$(resolve_level "${1:-}")
 		          [ -n "$lvl" ] || die "usage: arsenal learn brief N"
 		          hdr "$(level_field "$lvl" name)" "level $(level_no "$lvl")"
