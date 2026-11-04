@@ -1021,10 +1021,106 @@ daily() {
 	pause_card || return 0
 }
 
+# ---- the whole mountain ---------------------------------------------------
+# learn is three ladders -- the fort levels, the c track, the arsenal school --
+# and until these they read as three apps that did not know about each other. a
+# learner needs one answer to "how far have i come, and up which?". these count
+# each ladder from the ledger it already keeps; nothing new is written.
+
+# c_progress -- "units_done units_total" for the c track. c_tally reads the
+# ambient projects index, so it only sees the c units inside the track's own
+# context (c_enter swaps the index to the c one, like the track itself does).
+# the name is c_progress, not c_units -- ctrack already owns c_units (its
+# interactive unit menu), and shadowing it would break the track.
+c_progress() {
+	local d t ud u nx
+	c_enter
+	read -r d t ud u nx <<-EOF
+	$(c_tally)
+	EOF
+	c_leave
+	printf '%s %s\n' "${ud:-0}" "${u:-0}"
+}
+
+# arsenal_count -- "passed total" for the arsenal school, or nothing when it is
+# not set up here. the arsenal is the authority on its own missions, so ask it
+# to list them; its ledger lives under its own state dir, p3-side. it is a
+# subprocess, so a caller in a redraw loop asks once, not per keypress.
+arsenal_count() {
+	local at="${XOS_TOOLS:-$HOME/tools}" abin="" list an am
+	if [ -f "$at/arsenal" ]; then abin="sh $at/arsenal"
+	elif command -v arsenal >/dev/null 2>&1; then abin="arsenal"
+	else return 1; fi
+	list=$($abin learn list 2>/dev/null); [ -n "$list" ] || return 1
+	an=$(printf '%s\n' "$list" | grep -c .); [ "${an:-0}" -gt 0 ] || return 1
+	am=$(printf '%s\n' "$list" | awk 'NR == FNR { m[$0] = 1; next }
+		($0 in m) { c++ } END { print c + 0 }' \
+		- "${XDG_STATE_HOME:-$HOME/.local/state}/arsenal-learn/passed" 2>/dev/null)
+	printf '%s %s\n' "${am:-0}" "$an"
+}
+
+# journey_also ARS -- the other two ladders on one line, for the fort menu
+# header. ARS is arsenal_count's output (cached by the caller), empty when the
+# arsenal is not set up here. a track with nothing in it still prints, at 0, so
+# the mountain's shape is visible from the first boot.
+journey_also() {
+	local ars="$1" cud cut am an
+	read -r cud cut <<-EOF
+	$(c_progress)
+	EOF
+	printf '  %sc track%s %s%s/%s%s units' "$D" "$N" \
+		"$([ "${cud:-0}" -gt 0 ] && [ "$cud" = "$cut" ] && echo "$G" || echo "$D")" \
+		"${cud:-0}" "${cut:-0}" "$N"
+	if [ -n "$ars" ]; then
+		am=${ars%% *}; an=${ars##* }
+		printf '   %sarsenal%s %s%s/%s%s missions' "$D" "$N" \
+			"$([ "$am" = "$an" ] && echo "$G" || echo "$D")" "$am" "$an" "$N"
+	else
+		printf '   %sarsenal%s %sset up p3 to unlock%s' "$D" "$N" "$D" "$N"
+	fi
+	echo
+}
+
+# journey_summary -- the three ladders stacked, at the top of stats: the one
+# screen that sums the whole mountain, with the single next step across all of
+# it. the per-level detail follows below.
+journey_summary() {
+	local ft fh cud cut ars am an nx=""
+	ft=$(level_ids | grep -c .)
+	held_ids > "$TMP/j.held" 2>/dev/null
+	fh=$(grep -c . "$TMP/j.held" 2>/dev/null); fh=${fh:-0}
+	read -r cud cut <<-EOF
+	$(c_progress)
+	EOF
+	printf '  %sfort%s     %s%s/%s%s levels held\n' "$W" "$N" \
+		"$([ "$fh" = "$ft" ] && echo "$G" || echo "$D")" "$fh" "$ft" "$N"
+	printf '  %sc track%s  %s%s/%s%s units written\n' "$W" "$N" \
+		"$([ "${cud:-0}" -gt 0 ] && [ "$cud" = "$cut" ] && echo "$G" || echo "$D")" \
+		"${cud:-0}" "${cut:-0}" "$N"
+	if ars=$(arsenal_count); then
+		am=${ars%% *}; an=${ars##* }
+		printf '  %sarsenal%s  %s%s/%s%s missions\n' "$W" "$N" \
+			"$([ "$am" = "$an" ] && echo "$G" || echo "$D")" "$am" "$an" "$N"
+	else
+		printf '  %sarsenal%s  %snot set up here -- set up p3, then learn arsenal%s\n' \
+			"$W" "$N" "$D" "$N"
+	fi
+	# one next step across all three: finish the fort, then the c track, then the
+	# arsenal. the fort's own resume knows which level; the others just name the
+	# track, which is where its own menu picks the card up.
+	if [ "$fh" != "$ft" ]; then nx="learn -- the fort has levels left"
+	elif [ "${cut:-0}" -gt 0 ] && [ "${cud:-0}" != "${cut:-0}" ]; then nx="learn c -- the c track has units left"
+	elif [ -n "$ars" ] && [ "${am:-0}" != "${an:-0}" ]; then nx="learn arsenal -- the toolkit has missions left"
+	fi
+	[ -n "$nx" ] && note "next: $nx"
+}
+
 # ---- stats ----------------------------------------------------------------
 
 stats() {
 	hdr "mastery" "$(grep -c . "$CARDS" 2>/dev/null || echo 0) cards"
+	journey_summary
+	rule
 	printf '  %s%-28s %s%s\n' "$D" level "held / cards" "$N"
 	local id n m sn sm pn pm lk ln lkey lid lrest ltpl lname
 	# one pass, and the same one held_ids uses: counting by key prefix here
@@ -1395,9 +1491,13 @@ _mi_off() { printf '   %s%s   %-10s %s%s\n' "$D" "$1" "$2" "$3" "$N"; }
 # here rather than to the shell, so a session is a place you are in, not a
 # series of commands you retype. non-interactive callers never reach it.
 menu() {
-	local k p t h id due unlocked=1
+	local k p t h id due unlocked=1 j_ars
 	level_ids > "$TMP/ids"
 	t=$(grep -c . "$TMP/ids")
+	# the arsenal's count, asked once: this menu exec's into the arsenal, so it
+	# cannot change while the menu is up, and asking it is a subprocess too dear
+	# to run on every keypress. empty when the arsenal is not set up here.
+	j_ars=$(arsenal_count 2>/dev/null) || j_ars=""
 	while :; do
 		# recount each loop: a boss fought from the menu can unlock the gauntlet.
 		# one awk, not a grep per level on every keypress.
@@ -1419,6 +1519,9 @@ menu() {
 		hdr "learn" "the shell, one card at a time"
 		printf '  '; bar "$h" "$t" 20
 		printf ' %s%s/%s held%s  %s(%s beaten)%s\n' "$D" "$h" "$t" "$N" "$D" "$p" "$N"
+		# the other two ladders, so the front door is the whole mountain and not
+		# just the fort's own levels.
+		journey_also "$j_ars"
 		# what to press first, so the menu is never twelve equal letters
 		if progress_any; then
 			_nx=$(resume_target) && note "next: c continues level $(level_no "$_nx") $(level_field "$_nx" name)" || :
