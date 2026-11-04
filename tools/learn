@@ -104,12 +104,20 @@ level_jail() {
 	# absence that is not a card bug. see selftest_graded's tier-2 block.
 	JAIL_MISSING=""
 	for t in $(level_field "$1" tools); do
-		if p=$(tool_path "$t") && [ -n "$p" ]; then paths="$paths $p"
+		spec=$(tree_spec "$t")
+		# a tree tool (python, cc) only runs from its staged tree -- a DIRECTORY.
+		# tool_path's host fallback can return a lone file (/usr/bin/python): that
+		# stages as a single binary under the wrong name, with no python3 shim, so
+		# the jail cannot run the card and the run-grade FAILs on a dev host that
+		# never carried the tree. count a tree present only when its path is the
+		# real dir; otherwise it is missing and its card is noted+skipped.
+		if p=$(tool_path "$t") && [ -n "$p" ] && { [ -z "$spec" ] || [ -d "$p" ]; }; then
+			paths="$paths $p"
 		else
 			# a missing tree tool is invoked in cards by its shim name(s), not the
 			# tools: name (python -> python3), so record those too or selftest's
 			# absent-tool skip would miss them and FAIL on a host without the tree.
-			spec=$(tree_spec "$t"); [ -n "$spec" ] && t="$t ${spec#*|}"
+			[ -n "$spec" ] && t="$t ${spec#*|}"
 			JAIL_MISSING="$JAIL_MISSING $t"
 		fi
 	done
