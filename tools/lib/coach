@@ -226,3 +226,73 @@ $_anorm"
 	[ -n "$_also" ] && note "also: $_also"
 	return 0
 }
+# ---- the way out -------------------------------------------------------------
+#
+# nobody is ever stuck on a card. a miss in learn mode is quiet and retries are
+# unlimited, and every miss earns the ? panel a little more: the hint first,
+# then after RESCUE_SHAPE misses the answer's shape -- its commands and its
+# punctuation kept, every other letter a blank -- and after RESCUE_ANSWER the
+# answer itself. it is still yours to type: a card clears only on a line you
+# wrote, and the first miss already graded it, so review brings it back. the
+# boss, the daily and placement never open the panel and never get here.
+#
+# it was retry-forever with nothing past the one-line hint, and a learner who
+# could not see it had the reference and nothing else: the wall a beginner
+# quits at. shared by both schools, byte for byte (arsenal/PARITY).
+RESCUE_SHAPE=2
+RESCUE_ANSWER=4
+
+# answer_shape LINE [all] -- LINE with every letter and digit blanked to _
+# except the commands (the first word, and the word after | || && ; or a shell
+# keyword), so `ls -lh /etc | wc -l` reads `ls -__ /___ | wc -_`. a lone word
+# is blanked whole -- kept, its shape would be the answer. `all` blanks
+# the commands too -- a predict card's answer is output, not a command line.
+answer_shape() {
+	printf '%s\n' "$1" | awk -v all="${2:-}" '
+		BEGIN { split("if then else elif fi for while until do done case esac ! { } (", k, " ")
+		        for (i in k) kw[k[i]] = 1 }
+		# one bare word is all command: kept, the shape would be the answer
+		{ n = split($0, t, /[ \t]+/); cmd = (n > 1); out = ""
+		  for (i = 1; i <= n; i++) {
+			w = t[i]
+			if (w == "") continue
+			o = w
+			if (all == "" && (w ~ /^(\||\|\||&&|;|&)$/ || (w in kw))) cmd = 1
+			# X=1 cmd: the value is blanked, the command after it is still one
+			else if (all == "" && cmd && w ~ /^[A-Za-z_][A-Za-z0-9_]*=/) gsub(/[A-Za-z0-9]/, "_", w)
+			else if (all == "" && (cmd || w ~ /^"?\$\(/)) cmd = 0
+			else { gsub(/[A-Za-z0-9]/, "_", w); cmd = 0 }
+			# `wc -l f;` and `$(date)` -- a word that ends a command starts one
+			if (all == "" && o ~ /[;|&]$/) cmd = 1
+			out = out (out == "" ? "" : " ") w
+		  }
+		  print out }'
+}
+
+# rescue_text MISSES -- the rows the ? panel adds for a learner MISSES misses
+# into a card: nothing yet, then the shape, then the answer. reads Q_ANSWERS
+# and Q_PREDICT, as the card loader left them.
+rescue_text() {
+	local a
+	[ "${1:-0}" -ge "$RESCUE_SHAPE" ] || return 0
+	a=$(printf '%s\n' "${Q_ANSWERS:-}" | head -1)
+	[ -n "$a" ] || return 0
+	if [ "$1" -ge "$RESCUE_ANSWER" ]; then
+		printf 'answer:  %s\n' "$a"
+		printf 'now type it yourself -- it comes back in review.\n'
+	else
+		printf 'shape:   %s\n' "$(answer_shape "$a" "${Q_PREDICT:+all}")"
+		printf 'each _ hides one letter. %s more miss%s and ? shows the answer.\n' \
+			"$(( RESCUE_ANSWER - $1 ))" "$([ $(( RESCUE_ANSWER - $1 )) = 1 ] || echo es)"
+	fi
+}
+
+# rescue_note MISSES -- the one line said at the miss that unlocks a rung, so
+# the learner knows ? has more in it now. nothing on any other miss.
+rescue_note() {
+	case "${1:-0}" in
+		1) echo "not it -- try again, or ? for why" ;;
+		"$RESCUE_SHAPE") echo "not it -- ? now shows the answer's shape" ;;
+		"$RESCUE_ANSWER") echo "not it -- ? now shows the answer" ;;
+	esac
+}

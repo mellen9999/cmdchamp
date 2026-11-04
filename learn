@@ -433,7 +433,12 @@ q_load() {
 ask() {                      # ask LEVEL INDEX ; returns 0 right, 1 wrong, 2 quit
 	local key tier input tries=0 _said _crc
 	q_load "$1" "$2" || return 1
-	ED_OPEN= Q_WHY=           # every question starts with no panel open, no miss
+	# back from the brief (return 3, below) it is the same card, still owed:
+	# its misses carry over, so the first miss is not graded a second time
+	# and the ? panel keeps the rungs already earned
+	[ "${ASK_AGAIN:-}" = "$1/$2" ] && tries=${ASK_TRIES:-0}
+	ASK_AGAIN= ASK_TRIES=
+	ED_OPEN= Q_WHY= Q_MISSES=$tries  # no panel open; no miss unless carried
 	# a meta reply (?, blank, the man/tab words) re-asks the same line: wipe its
 	# echo first so the prompt keeps its place instead of walking down the screen
 	# one row per press. only on a real terminal, and only for the vi editor's
@@ -481,11 +486,13 @@ ask() {                      # ask LEVEL INDEX ; returns 0 right, 1 wrong, 2 qui
 	# the two panels you can open at a card: ? for the hint, Tab for the
 	# reference, either key again closes it. there is no skip and no try
 	# limit -- a wrong line is wiped and you type another, for as long as it
-	# takes, because the card is only learned once you have written it.
+	# takes, because the card is only learned once you have written it. and
+	# nobody is left stuck at it: each miss earns the ? panel more, up to the
+	# answer itself, which you then type (rescue_text, lib/coach).
 	# leaving is the typed word `quit` or Ctrl-C / Ctrl-D -- in help, not here.
 	if [ "$MODE" = learn ]; then
 		note "type the command, enter checks it"
-		note "? enter: hint${SEP}tab: ref${SEP}quit: leave"
+		note "? enter: hint${SEP}tab: ref${ASK_BRIEF:+${SEP}brief: the lesson}${SEP}quit: leave"
 		Q_ROWS=$(( Q_ROWS + 2 ))
 	fi
 
@@ -530,18 +537,30 @@ ask() {                      # ask LEVEL INDEX ; returns 0 right, 1 wrong, 2 qui
 		case "$input" in
 			quit)     return 2 ;;
 			'')       _meta_clear; continue ;;
-			'?'|hint)
+			# `help` is what a lost beginner types: never an answer here, so
+			# it opens the same panel instead of costing them a miss
+			'?'|hint|help)
 				if [ "$MODE" != learn ]; then
 					note "$([ "$MODE" = daily ] && echo 'no hints in placement.' || echo 'no hints under the clock.')"
 				elif [ -t 0 ]; then
 					# toggle the hint panel under the answer line, in place
 					if [ "$ED_OPEN" = hint ]; then ED_OPEN=; else ED_OPEN=hint; fi
 					_meta_clear
-				elif [ -n "$Q_HINT" ]; then
-					note "$(printf '%s' "$Q_HINT" | hi_expand "$D")"
 				else
-					note "no hint. try: learn ref $Q_REF"
+					if [ -n "$Q_HINT" ]; then note "$(printf '%s' "$Q_HINT" | hi_expand "$D")"
+					else note "no hint. try: learn ref $Q_REF"; fi
+					rescue_text "$Q_MISSES" | while IFS= read -r _l; do note "$_l"; done
 				fi
+				continue ;;
+			# the level's teaching page again, from the card: the brief is
+			# shown once and was the only lesson, so a learner who forgot it
+			# had to quit to `learn brief N`. only where a level owns the card.
+			brief)
+				if [ "$MODE" = learn ] && [ -n "${ASK_BRIEF:-}" ]; then
+					ASK_AGAIN="$1/$2" ASK_TRIES=$tries
+					return 3
+				fi
+				note "no brief here${SEP}try: learn brief N"
 				continue ;;
 			man|tab)
 				if [ "$MODE" != learn ]; then
@@ -580,7 +599,7 @@ ask() {                      # ask LEVEL INDEX ; returns 0 right, 1 wrong, 2 qui
 			card_grade "$key" 0
 			S_WRONG=$((S_WRONG + 1)); S_STREAK=0
 		fi
-		tries=$((tries + 1))
+		tries=$((tries + 1)); Q_MISSES=$tries
 		if [ "$MODE" != learn ]; then
 			no "wrong"
 			reveal "$(printf '%s\n' "$Q_ANSWERS" | head -1)"
@@ -594,10 +613,12 @@ ask() {                      # ask LEVEL INDEX ; returns 0 right, 1 wrong, 2 qui
 		# interrupted. banked once per wrong line, at the line it describes.
 		Q_WHY=$(coach_miss "$input" 2>/dev/null)
 		_meta_clear
-		# the wiped line says nothing, so say once that it was a miss. one
-		# row, once: the prompt moves down by it and the panel budget with it.
-		if [ "$tries" = 1 ] && [ -t 0 ]; then
-			note "not it -- try again, or ? for why"
+		# the wiped line says nothing, so say that it was a miss -- on the
+		# first, and on each miss that gives ? something new to show. one
+		# row each: the prompt moves down by it and the panel budget with it.
+		_said=$(rescue_note "$tries")
+		if [ -n "$_said" ] && [ -t 0 ]; then
+			note "$_said"
 			Q_ROWS=$(( Q_ROWS + 1 ))
 		fi
 	done
@@ -700,8 +721,11 @@ run_level() {
 		pause_card || return 2
 	fi
 
-	# the order changes every run, so the level cannot be memorised as a
-	# sequence -- only as a set of things you can do. one card per screen.
+	# the first time through, the cards come in the order they are written:
+	# a level is authored easy to hard -- the bare command before its flags --
+	# and a shuffle handed a beginner the hardest card first. once the boss has
+	# fallen the order changes every run, so the level cannot be memorised as
+	# a sequence -- only as a set of things you can do. one card per screen.
 	# a level left unfinished keeps its order and its score: you come back to
 	# the cards you had not answered, not to the whole level again.
 	# the status bar carries the news -- "resumed  21/33" says it without
@@ -709,8 +733,10 @@ run_level() {
 	if inprog_load "$id" "$fp" "$nq"; then
 		order=$INPROG_LEFT; right=$INPROG_RIGHT; total=$INPROG_DONE; k=$total
 		lsub="$lsub  resumed"
-	else
+	elif level_is_passed "$id"; then
 		order=$(shuffle_n "$nq" "$nq")
+	else
+		order=$(seq 1 "$nq")
 	fi
 	inprog_save "$id" "$fp" "$right" "$total" $order
 	while :; do
@@ -720,7 +746,16 @@ run_level() {
 		k=$((k + 1))
 		cls
 		statusbar "$lname" "$lsub" "$k" "$nq" "$right"
-		ask "$id" "$i"; rc=$?
+		ASK_BRIEF=1 ask "$id" "$i"; rc=$?
+		# `brief` typed at the card: the teaching page, then the same card
+		if [ "$rc" = 3 ]; then
+			cls
+			hdr "$lname" "level $(level_no "$id")  the brief again"
+			level_field "$id" brief | say
+			pause_card || return 2
+			k=$((k - 1))
+			continue
+		fi
 		# quitting mid-card leaves that card owed: the place on disk still
 		# has it at the head, because it was never answered.
 		[ "$rc" = 2 ] && return 2
