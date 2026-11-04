@@ -428,10 +428,25 @@ q_load() {
 	esac
 }
 
+# school_arsenal ARGS -- `learn arsenal`: the toolkit's school, one word from
+# this one. on the stick it lives in ~/tools on p3, which is noexec, so it runs
+# through sh; off the stick it is the `arsenal` command arsenal/install.sh puts
+# on PATH. neither: say what sets it up -- the name used to fall through to the
+# usage text, and every page that pointed at the arsenal pointed at that.
+school_arsenal() {
+	local t="${XOS_TOOLS:-$HOME/tools}"
+	[ -f "$t/arsenal" ] && exec sh "$t/arsenal" learn "$@"
+	command -v arsenal >/dev/null 2>&1 && exec arsenal learn "$@"
+	no "the arsenal is not set up here yet"
+	note "on the stick it lives on the encrypted side: arsenal/provision.sh lays it down"
+	note "on a pc: arsenal/install.sh, from the xos source"
+	return 1
+}
+
 # ---- the question loop ----------------------------------------------------
 
 ask() {                      # ask LEVEL INDEX ; returns 0 right, 1 wrong, 2 quit
-	local key tier input tries=0 _said _crc
+	local key tier input tries=0 _said _crc _lim
 	q_load "$1" "$2" || return 1
 	# back from the brief (return 3, below) it is the same card, still owed:
 	# its misses carry over, so the first miss is not graded a second time
@@ -497,7 +512,7 @@ ask() {                      # ask LEVEL INDEX ; returns 0 right, 1 wrong, 2 qui
 	fi
 
 	case "$MODE" in
-		boss) ED_DEADLINE=$(( $(date +%s) + BOSS_LIMIT )) ;;
+		boss) _lim=$(card_clock "$BOSS_LIMIT"); ED_DEADLINE=$(( $(date +%s) + _lim )) ;;
 		*)    ED_DEADLINE= ;;
 	esac
 	while :; do
@@ -506,7 +521,7 @@ ask() {                      # ask LEVEL INDEX ; returns 0 right, 1 wrong, 2 qui
 			# what you know and far too short to go and look it up. the editor
 			# is here -- fixing a typo is not looking something up -- but the
 			# hint, the reference and the history are not.
-			clock_read "$BOSS_LIMIT"; _crc=$?
+			clock_read "$_lim"; _crc=$?
 			[ "$_crc" = 3 ] && return 2
 			if [ "$_crc" != 0 ]; then
 				# the editor's own exit printed the newline; only the
@@ -831,7 +846,7 @@ victory() {
 	  no reason to trust.
 
 	  The base is yours. The other half is the toolkit -- the arsenal on
-	  the encrypted side of the stick. When it is set up, `arsenal learn`
+	  the encrypted side of the stick. When it is set up, `learn arsenal`
 	  walks you through it the way this walked you through the shell.
 
 	    learn stats    what you kept, not what you passed once
@@ -1203,6 +1218,7 @@ usage() {
 	learn project [NAME]  write a program against a spec, or the list of them
 	learn c [N]           learn c: read a lesson, write it in vi, it compiles and runs
 	learn c -k WORD       which c lesson says a word  (learn c help: keys, vi)
+	learn arsenal         the carried toolkit's school, once the arsenal is set up
 	learn shell [SEED]    a shell in the tree the cards run against
 	learn autopsy [FILE]  your own shell history, held up to the curriculum
 	learn explain LINE    every command's summary plus the shell syntax in it
@@ -1212,7 +1228,8 @@ usage() {
 
 	at a question: type your answer with full vi editing -- Esc for normal
 	mode, then h l w b e x dd i a, and the up-arrow recalls what you typed.
-	?  hint    Tab  the reference, Tab again to close
+	?  hint -- each miss adds more: the answer's shape, then the answer
+	Tab  the reference, Tab again to close     brief  the level's lesson again
 	type quit, or press Ctrl-C / Ctrl-D, to leave.
 	EOF
 }
@@ -1518,6 +1535,7 @@ case "${1:-}" in
 	          	*)     c_unit "$1" ;;
 	          esac ;;
 	shell)    shift; playground "${1:-}" ;;
+	arsenal)  shift; school_arsenal "$@" ;;
 	fumbles)  shift; fumbles "${1:-}" ;;
 	autopsy)  shift; autopsy "$@" ;;
 	explain)  shift; explain "$@" ;;

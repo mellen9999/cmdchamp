@@ -212,8 +212,9 @@ inprog_load() { # ID FP NQ
 # blk_load FILE INDEX -- ported from learn/learn:405 (blk_load). fills
 # Q_ANSWERS/Q_OUT/Q_STATE/Q_STATUS/Q_REF/Q_CMP/Q_HINT/Q_PROMPT the same way;
 # Q_TPL/Q_PROMPT_HI are the unrendered template and the marked-up render,
-# same roles as the fort. dropped: Q_REFS/Q_SETUP/Q_PREDICT and every
-# project: field -- nothing here uses them yet.
+# same roles as the fort, Q_SETUP too (the why-you-would line above the
+# prompt). dropped: Q_REFS/Q_PREDICT and every project: field -- nothing here
+# uses them yet.
 #
 # added: Q_SEED and the SEEDFN wiring (not in base learn -- base learn's
 # fixtures build one generic pool-driven tree for every question; arsenal's
@@ -248,6 +249,7 @@ blk_load() {
 	Q_REF=$(sed -n 's/^ref: \{0,1\}//p' "$blk" | head -1)
 	Q_CMP=$(sed -n 's/^cmp: \{0,1\}//p' "$blk" | head -1)
 	Q_HINT=$(sed -n 's/^hint: \{0,1\}//p' "$blk" | render_named "$seed" | head -1)
+	Q_SETUP=$(sed -n 's/^setup: \{0,1\}//p' "$blk" | render_named "$seed")
 
 	Q_SEED=$(sed -n 's/^seed: \{0,1\}//p' "$blk" | render_tokens)
 
@@ -262,6 +264,7 @@ blk_load() {
 	Q_ANSWERS=$(printf '%s\n' "$Q_ANSWERS" | sed "$_ls")
 	Q_OUT=$(printf '%s' "$Q_OUT" | sed "$_ls")
 	Q_HINT=$(printf '%s' "$Q_HINT" | sed "$_ls")
+	Q_SETUP=$(printf '%s' "$Q_SETUP" | sed "$_ls")
 	Q_SEED=$(printf '%s' "$Q_SEED" | sed "$_ls")
 
 	if [ -n "$Q_SEED" ]; then
@@ -277,11 +280,12 @@ $Q_SEED
 }
 
 # ---- the question loop --------------------------------------------------
-# ported from learn/learn:481 (ask), cut down to one attempt per card: a miss is
-# graded, diagnosed and revealed immediately rather than held open for retries,
-# same as base learn's boss/daily modes already do. the vi editor (lib/edit) is
-# here now, so `?` opens the hint panel and Tab opens the reference page for the
-# card's tool, either key again closing it -- the same two panels the fort has.
+# ported from learn/learn (ask), and held to the same rules: a miss in learn
+# mode is quiet, graded once, and the card stays until you write it, with each
+# miss earning the ? panel more -- the hint, the shape, the answer (rescue_text,
+# lib/coach). it used to take one try and print the answer, the opposite of the
+# school it follows. `?` opens the hint panel and Tab the reference page for
+# the card's tool, either key again closing it -- the fort's two panels.
 # ref_panel_text ANSWER -- the Tab panel, held to the fort's contract
 # (learn/lib/explain): a card, not the page. the name and usage of every
 # command the answer runs (the card's ref: first) and its one-line summary;
@@ -445,30 +449,44 @@ show_ref() {
 	ref_page "$REF/$_c"
 }
 
-ask() {   # ask LEVEL INDEX ; returns 0 right, 1 wrong, 2 quit
-	local key input rc _m
+ask() {   # ask LEVEL INDEX ; returns 0 right, 1 wrong, 2 quit, 3 show the brief
+	local key input rc _m _said _lim tries=0
 	blk_load "$(level_path "$1")" "$2" || return 1
 	key=$(card_key "$1" "$2" "$Q_TPL")
+	# back from the brief it is the same card, still owed (the fort's ask)
+	[ "${ASK_AGAIN:-}" = "$1/$2" ] && tries=${ASK_TRIES:-0}
+	ASK_AGAIN= ASK_TRIES=
 
-	ED_OPEN=
-	printf '  %s\n' "$(printf '%s' "$Q_PROMPT_HI" | hi_expand | lit_expand)"
+	ED_OPEN= Q_WHY= Q_MISSES=$tries
 	# rows above the answer line, counted as printed, so the panel fits under it
-	Q_ROWS=$(( 3 + $(printf '%s\n' "$Q_PROMPT_HI" | hi_strip | lit_strip | _prows "${COLS:-80}") ))
-	[ "$MODE" = learn ] && { note "? hint${SEP}tab ref"; Q_ROWS=$(( Q_ROWS + 1 )); }
+	Q_ROWS=3
+	if [ -n "${Q_SETUP:-}" ]; then
+		_said=$(printf '%s\n' "$Q_SETUP" | say)
+		printf '%s\n' "$_said" | hi_expand; echo
+		Q_ROWS=$(( Q_ROWS + 1 + $(printf '%s\n' "$_said" | hi_strip | _prows "${COLS:-80}") ))
+	fi
+	printf '  %s\n' "$(printf '%s' "$Q_PROMPT_HI" | hi_expand | lit_expand)"
+	Q_ROWS=$(( Q_ROWS + $(printf '%s\n' "$Q_PROMPT_HI" | hi_strip | lit_strip | _prows "${COLS:-80}") ))
+	if [ "$MODE" = learn ]; then
+		if chord_card; then note "write the keys as words, like ctrl-x y -- enter checks it"
+		else note "type the command, enter checks it"; fi
+		note "? enter: hint${SEP}tab: ref${ASK_BRIEF:+${SEP}brief: the lesson}${SEP}quit: leave"
+		Q_ROWS=$(( Q_ROWS + 2 ))
+	fi
 	# a meta reply (?, blank, tab) re-asks the same line: wipe its echo so the
 	# prompt keeps its place. only on a real terminal, for the vi editor's line.
 	_meta_clear() { [ -t 0 ] && [ -t 1 ] && [ "${_csi:-1}" = 1 ] \
 		&& printf '\033[%dA\r\033[J' "${ED_ROWS_USED:-1}"; return 0; }
 
 	case "$MODE" in
-		boss) ED_DEADLINE=$(( $(date +%s) + BOSS_LIMIT )) ;;
+		boss) _lim=$(card_clock "$BOSS_LIMIT"); ED_DEADLINE=$(( $(date +%s) + _lim )) ;;
 		*)    ED_DEADLINE= ;;
 	esac
 	while :; do
 		if [ "$MODE" = boss ]; then
 			# thirty seconds: long enough to type what you know, too short to
 			# look it up -- the editor is here, but the hint and reference are not.
-			clock_read "$BOSS_LIMIT"; rc=$?
+			clock_read "$_lim"; rc=$?
 			[ "$rc" = 3 ] && return 2
 			if [ "$rc" != 0 ]; then
 				[ -t 0 ] || echo
@@ -488,13 +506,23 @@ ask() {   # ask LEVEL INDEX ; returns 0 right, 1 wrong, 2 quit
 		case "$input" in
 			quit) return 2 ;;
 			'')   _meta_clear; continue ;;
-			'?'|hint)
+			'?'|hint|help)
 				if [ "$MODE" != learn ]; then note "no hints under the clock."
 				elif [ -t 0 ]; then
 					if [ "$ED_OPEN" = hint ]; then ED_OPEN=; else ED_OPEN=hint; fi
 					_meta_clear
-				elif [ -n "${Q_HINT:-}" ]; then note "$(printf '%s' "$Q_HINT" | hi_expand "$D")"
-				else note "no hint. try: arsenal learn ref $Q_REF"; fi
+				else
+					if [ -n "${Q_HINT:-}" ]; then note "$(printf '%s' "$Q_HINT" | hi_expand "$D")"
+					else note "no hint. try: arsenal learn ref $Q_REF"; fi
+					rescue_text "$Q_MISSES" | while IFS= read -r _m; do note "$_m"; done
+				fi
+				continue ;;
+			brief)
+				if [ "$MODE" = learn ] && [ -n "${ASK_BRIEF:-}" ]; then
+					ASK_AGAIN="$1/$2" ASK_TRIES=$tries
+					return 3
+				fi
+				note "no brief here${SEP}try: arsenal learn brief N"
 				continue ;;
 			man|tab)
 				if [ "$MODE" != learn ]; then note "no reference under the clock."
@@ -504,28 +532,56 @@ ask() {   # ask LEVEL INDEX ; returns 0 right, 1 wrong, 2 quit
 				else show_ref "$Q_REF"; fi
 				continue ;;
 		esac
-		break
+		# a key chord has more than one spelling: ctrl+g, Ctrl-G and ^g are
+		# the same two keys as the card's ctrl-g.
+		chord_card && input=$(chord_norm "$input")
+
+		if correct "$input"; then
+			# right after a miss is still the miss it was -- the fort's rule
+			[ "$tries" -gt 0 ] && { ok "correct${SEP}${D}counted as a miss${N}"; return 1; }
+			card_grade "$key" 1
+			# the card's SRS mastery after this pass -- NOT which grading tier it took.
+			# 2 = mastered (held), 1 = learning, 0/unseen = just start.
+			case $(card_tier "$key") in
+				2) _m="  ${D}mastered${N}" ;;
+				1) _m="  ${D}learning${N}" ;;
+				*) _m= ;;
+			esac
+			ok "correct${_m}"
+			[ "$MODE" = learn ] && coach_right "$input" 2>/dev/null
+			return 0
+		fi
+
+		# graded once, on the first miss -- not once per try
+		[ "$tries" = 0 ] && card_grade "$key" 0
+		tries=$((tries + 1)); Q_MISSES=$tries
+		if [ "$MODE" != learn ]; then
+			no "wrong"
+			reveal "$(printf '%s\n' "$Q_ANSWERS" | head -1)"
+			return 1
+		fi
+		# learn mode: the miss is quiet and the card stays until you write it.
+		# the diagnosis waits under ? -- except on a chord, where the command
+		# walker would read ctrl-g as a program it "wants to run".
+		if chord_card; then Q_WHY=
+		else Q_WHY=$(coach_miss "$input" 2>/dev/null); fi
+		_meta_clear
+		_said=$(rescue_note "$tries")
+		if [ -n "$_said" ] && [ -t 0 ]; then
+			note "$_said"
+			Q_ROWS=$(( Q_ROWS + 1 ))
+		fi
 	done
+}
 
-	if correct "$input"; then
-		card_grade "$key" 1
-		# the card's SRS mastery after this pass -- NOT which grading tier it took.
-		# 2 = mastered (held), 1 = learning, 0/unseen = just start.
-		case $(card_tier "$key") in
-			2) _m="  ${D}mastered${N}" ;;
-			1) _m="  ${D}learning${N}" ;;
-			*) _m= ;;
-		esac
-		ok "correct${_m}"
-		[ "$MODE" = learn ] && coach_right "$input" 2>/dev/null
-		return 0
-	fi
+# chord_card -- the card's answer is keys to press (ctrl-g c), not a command.
+chord_card() { case "$(printf '%s\n' "$Q_ANSWERS" | head -1)" in ctrl-*) return 0 ;; esac; return 1; }
 
-	card_grade "$key" 0
-	no "wrong"
-	[ "$MODE" = learn ] && coach_miss "$input" 2>/dev/null
-	reveal "$(printf '%s\n' "$Q_ANSWERS" | head -1)"
-	return 1
+# chord_norm LINE -- a chord as the cards write it: lower case, ctrl- joined by
+# a dash. ctrl+g, Ctrl-G, CTRL g, ^g and C-g all come out ctrl-g.
+chord_norm() {
+	printf '%s\n' "$1" | tr 'A-Z' 'a-z' | sed -e 's/ctrl *[-+ ] *\(.\)/ctrl-\1/g' \
+		-e 's/\^\(.\)/ctrl-\1/g' -e 's/\(^\| \)c-\(.\)/\1ctrl-\2/g' -e 's/  */ /g' -e 's/^ //;s/ $//'
 }
 
 # pick COUNT distinct numbers from 1..MAX, in random order -- verbatim from
@@ -588,6 +644,19 @@ boss_round() {
 	return 1
 }
 
+# base_note ID -- every mission leans on the base course, and its `base: N`
+# header names the base level that teaches what its answers are built from
+# (01 drives abduco, which base level 16 introduces). when the base school's
+# own ledger has not seen that level fall, say so on the brief -- a note,
+# never a lock: someone who knows the shell already should not be held back.
+base_note() {
+	local b
+	b=$(level_field "$1" base)
+	[ -n "$b" ] || return 0
+	grep -q "^0*$b-" "${XDG_STATE_HOME:-$HOME/.local/state}/learn/passed" 2>/dev/null && return 0
+	note "best after base level $b -- learn $b teaches what this one uses"
+}
+
 # run_level ID -- ported from learn/learn:707, cut down: no act overlay, no
 # scenario/project unlocks (arsenal has none). the in-progress ledger and the
 # boss-fall -> passed write ARE kept: a half-finished mission resumes at the
@@ -609,16 +678,22 @@ run_level() {
 		cls
 		hdr "$lname" "$lsub  ${nq} questions"
 		level_field "$id" brief | say
+		echo
+		base_note "$id"
+		note "next: $nq cards, then a boss -- 4 of 5 under a $(boss_limit "$id")s clock"
 		level_briefed "$id"
 		pause_card || return 2
 	fi
 	# a resumed mission keeps its order and its score and goes straight to the
-	# cards still owed; a fresh one shuffles.
+	# cards still owed. the first time through they come as written, easy to
+	# hard; once the boss has fallen, shuffled -- the fort's rule.
 	if inprog_load "$id" "$fp" "$nq"; then
 		order=$INPROG_LEFT; right=$INPROG_RIGHT; total=$INPROG_DONE
 		lsub="$lsub  resumed"
-	else
+	elif level_is_passed "$id"; then
 		order=$(shuffle_n "$nq" "$nq")
+	else
+		order=$(seq 1 "$nq")
 	fi
 	k=$total
 	inprog_save "$id" "$fp" "$right" "$total" $order
@@ -630,7 +705,16 @@ run_level() {
 		k=$((k + 1))
 		cls
 		statusbar "$lname" "$lsub" "$k" "$nq" "$right"
-		ask "$id" "$i"; rc=$?
+		ASK_BRIEF=1 ask "$id" "$i"; rc=$?
+		# `brief` typed at the card: the teaching page, then the same card
+		if [ "$rc" = 3 ]; then
+			cls
+			hdr "$lname" "$lsub  the brief again"
+			level_field "$id" brief | say
+			pause_card || return 2
+			k=$((k - 1))
+			continue
+		fi
 		# quitting mid-card leaves it owed: the place on disk still has it at
 		# the head, because it was never answered.
 		[ "$rc" = 2 ] && return 2
@@ -648,7 +732,8 @@ run_level() {
 	cls
 	statusbar "$lname" "$lsub" "$total" "$nq" "$right"
 	printf '\n  %s%s/%s%s\n' "$B" "$right" "$total" "$N"
-	echo
+	note "next: the boss -- 4 of 5, no hints"
+	pause_card || return 2
 
 	while :; do
 		boss_round "$id"; rc=$?
@@ -883,7 +968,7 @@ selftest_graded() {
 		# review must ASK a marked-up card, not skip it as stale. the stored key
 		# is card_key's backtick-stripped form, so a raw-template compare would
 		# call every ``name``-marked card stale. seed a due row for a real
-		# backtick card and prove review renders it (the '? hint' line only
+		# backtick card and prove review renders it (the '? enter: hint' line only
 		# prints once a card is on screen).
 		_i=1
 		while [ "$_i" -le "$_nq" ]; do
@@ -894,7 +979,7 @@ selftest_graded() {
 			( STATE="$TMP/revst"; CARDS="$STATE/cards"; SESSION_SEEN="$TMP/revst.seen"; mkdir -p "$STATE"
 			  _k=$(card_key "$_first" "$_i" "$Q_TPL")
 			  printf '%s\t1\t%s\t%s\t1\t1\t0\n' "$_k" "$(now)" "$(( $(now) - 86400 ))" > "$CARDS"
-			  printf 'quit\n' | review 1 2>&1 | grep -q '? hint'
+			  printf 'quit\n' | review 1 2>&1 | grep -q '? enter: hint'
 			) || { echo "FAIL srs: review skips a backtick card (stale-check too strict)"; bad=$((bad + 1)); }
 		fi
 		# the brief is owed until it has been shown, whatever the place ledger
@@ -1005,7 +1090,13 @@ stats_report() {
 }
 
 usage() {
-	printf 'usage: arsenal learn [mission|verb]\n'
+	printf 'at the menu: press the letter beside a line.\n'
+	printf 'at a question: type the command, enter checks it.\n'
+	printf '  ?      hint -- each miss adds more: the shape, then the answer\n'
+	printf '  Tab    the tool'"'"'s reference, Tab again to close\n'
+	printf '  brief  the mission'"'"'s lesson again\n'
+	printf '  quit   leave -- your place is kept\n\n'
+	printf 'usage: arsenal learn [mission|verb]   (learn arsenal from the base school)\n'
 	printf '  (no arg)   the menu (piped: pick up where you left off)\n'
 	printf '  <name|n>   a mission by name or number\n'
 	printf '  review     the cards that are due, or the weakest\n'
@@ -1110,7 +1201,7 @@ _mi()     { printf '   %s%s%s   %s%-10s%s %s%s%s\n' "$C$B" "$1" "$N" "$W" "$2" "
 # a full-screen home steered with one key; every mode returns here, not to the
 # shell. only a bare `arsenal learn` on a terminal reaches it.
 menu() {
-	local k p t h id rc due
+	local k p t h id rc due _nx
 	level_ids > "$TMP/ids"
 	t=$(grep -c . "$TMP/ids")
 	while :; do
@@ -1126,7 +1217,14 @@ menu() {
 		cls
 		hdr "arsenal learn" "the carried tools, one card at a time"
 		printf '  '; bar "$h" "$t" 20
-		printf ' %s%s/%s held%s  %s(%s beaten)%s\n\n' "$D" "$h" "$t" "$N" "$D" "$p" "$N"
+		printf ' %s%s/%s held%s  %s(%s beaten)%s\n' "$D" "$h" "$t" "$N" "$D" "$p" "$N"
+		# what to press first, so the menu is never eight equal letters (the fort's)
+		if progress_any; then
+			_nx=$(resume_target 2>/dev/null) && note "next: c continues mission $(level_no "$_nx") $(level_field "$_nx" name)" || :
+		else
+			printf '  %sstart here:%s c\n' "$Y$B" "$N"
+		fi
+		echo
 
 		if progress_any; then _mi c continue "where you left off"
 		else _mi c "new game" "start at mission 1"; fi
