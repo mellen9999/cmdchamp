@@ -92,6 +92,21 @@ jail_init() {
 	# tmpfs size is a LIMIT, not a reservation -- only the bytes actually copied
 	# cost RAM. 32MB floor + margin; a tree is measured whole with du.
 	_sz=32
+	# `file` is nothing without its magic db, and libmagic looks for that in
+	# $HOME -- which jail_run points at the scratch. so inside the jail the
+	# carried `file` found no magic at all ("could not find any valid magic
+	# files") and the first cards of the files mission could not be answered
+	# right, on the stick itself. the db is staged with the tool -- beside it in
+	# a dev staging, ~/.magic.mgc where provision puts it on the stick -- and
+	# jail_run names it. a host's own `file` has neither and keeps its own db.
+	_mgc=""
+	for _t in "$@"; do
+		[ "$(basename "$_t")" = file ] || continue
+		for _m in "$(dirname "$_t")/file.mgc" "$(dirname "$_t")/../.magic.mgc"; do
+			[ -f "$_m" ] && { _mgc=$_m; break; }
+		done
+	done
+	[ -z "$_mgc" ] || _sz=$(( _sz + ( $(wc -c < "$_mgc" 2>/dev/null || echo 0) / 1048576 ) + 1 ))
 	for _t in "$@"; do
 		if   [ -f "$_t" ]; then _sz=$(( _sz + ( $(wc -c < "$_t" 2>/dev/null || echo 0) / 1048576 ) + 1 ))
 		elif [ -d "$_t" ]; then _sz=$(( _sz + ( $(du -sk "$_t" 2>/dev/null | cut -f1 || echo 0) / 1024 ) + 8 ))
@@ -134,6 +149,10 @@ jail_init() {
 			fi
 		fi
 	done
+	if [ -n "$_mgc" ]; then
+		cp "$_mgc" "$JAIL_EXEC/.magic.mgc" 2>/dev/null && chmod 644 "$JAIL_EXEC/.magic.mgc" \
+			|| echo "jail: failed to stage the magic db" >&2
+	fi
 	# write-once -> W^X: the exec surface is read-only for the rest of the session.
 	# a hard failure, not a warning -- a surface that stayed writable is not the
 	# guarantee this jail claims, so a failed remount aborts jail_init instead of
@@ -164,6 +183,7 @@ jail_run() {
 	  # answer's PATH (the applet ones), not the host's.
 	  _cae=""
 	  [ -n "$JAIL_CA" ] && _cae="SSL_CERT_FILE=$JAIL_CA CURL_CA_BUNDLE=$JAIL_CA REQUESTS_CA_BUNDLE=$JAIL_CA"
+	  [ -f "$JAIL_EXEC/.magic.mgc" ] && _cae="$_cae MAGIC=$JAIL_EXEC/.magic.mgc"
 	  # shellcheck disable=SC2086
 	  env PATH="$JAIL_EXEC:${JAIL_PATH:-$PATH}" HOME="$JAIL_SCRATCH" TMPDIR="$JAIL_SCRATCH" $_cae \
 	    timeout 10 $JAIL_DROP "$_sh" -c "$_ans" </dev/null 2>&1 )
