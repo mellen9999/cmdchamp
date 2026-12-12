@@ -898,7 +898,7 @@ _boss_splash() {
 SANDBOX_MODE=1  # ON by default
 SANDBOX_PRISTINE="$DATA/sandbox.pristine"
 SANDBOX_DIR="$DATA/sandbox"
-_SANDBOX_GEN=5  # fixture generation - bump to force a pristine rebuild on existing installs
+_SANDBOX_GEN=6  # fixture generation - bump to force a pristine rebuild on existing installs
 _GEN_CHAINS_TMP=""  # live gen_chains temp dir, reaped by _cleanup if a signal interrupts it
 _GAUNTLET_DIR=""    # when set, the gauntlet owns a randomised fixture tree it also grades against
 _GAUNTLET_PRISTINE="" # the gauntlet tree's own pristine, so a reset restores THOSE fixtures
@@ -1400,6 +1400,18 @@ _gen_sandbox_files() {
     'exfil-mail: operator@evil.test' \
     'API_KEY=sk_live_deadbeefcafe1234' \
     'blob: c2VjcmV0Omh1bnRlcjI=' >> "$dir/samples/target.bin"
+
+  # samples/ crypto kit (L27) — hardcoded md5crypt ($1$) hashes so `john` cracks them for
+  # REAL in the sandbox (CPU, pure userland; hashcat needs a GPU backend the sandbox has
+  # none of, so hashcat questions stay recall). Hashes are `openssl passwd -1 -salt cmdchamp`
+  # of the first two wordlist entries → byte-identical on every machine, and the plaintexts
+  # live in rockyou.txt so a dictionary attack recovers them in <1s. secret.b64 decodes to
+  # "secret:hunter2" for the base64 question.
+  printf '%s\n' \
+    'alice:$1$cmdchamp$iY.5ohHLENYlXYu7ASTQd1' \
+    'bob:$1$cmdchamp$QsfmfcGFVC8q2CQddt/NE.' > "$dir/samples/creds.hash"
+  printf '%s\n' spring2024 letmein hunter2 password qwerty monkey dragon admin123 > "$dir/samples/rockyou.txt"
+  printf 'c2VjcmV0Omh1bnRlcjI=\n' > "$dir/samples/secret.b64"
 }
 
 # Randomised fixture overlay for the GAUNTLET only. Builds the full standard tree, then
@@ -2072,7 +2084,7 @@ _SANDBOX_DESTRUCTIVE=0
 _is_destructive() {
   local cmd="$1"
   # trailing ([[:space:]]|$) so pipeline tails like `xargs gzip` / `fd -X gzip` still match
-  [[ "$cmd" =~ (^|[[:space:];&|])(rm|mv|cp|dd|truncate|shred|unlink|tee|chmod|chown|mkfs|fdisk|parted|install|split|patch|ln|mkdir|touch|tar|gzip|gunzip|bzip2|xz|zip|unzip|rename)([[:space:]]|$) ]] && return 0
+  [[ "$cmd" =~ (^|[[:space:];&|])(rm|mv|cp|dd|truncate|shred|unlink|tee|chmod|chown|mkfs|fdisk|parted|install|split|patch|ln|mkdir|touch|tar|gzip|gunzip|bzip2|xz|zip|unzip|rename|john)([[:space:]]|$) ]] && return 0  # john caches cracks in ~/.john/john.pot — flag it so the sandbox resets before the next question, or a repeat run finds nothing left to crack and prints nothing
   [[ "$cmd" =~ ([^0-9\<\>]|^|[0-9])(\>\>|\>[^>]) ]] && return 0
   [[ "$cmd" =~ sed[[:space:]]+(-i|--in-place) ]] && return 0
   [[ "$cmd" =~ (^|[[:space:];&|])sort[[:space:]].*(-o|--output) ]] && return 0
@@ -4729,7 +4741,7 @@ gen_level27() {
   questions+=("Show already cracked MD5 hashes from ${W}${hash}${C}|hashcat -m 0 ${hash} --show|hashcat --show -m 0 ${hash}")
   questions+=("Resume interrupted hashcat session|hashcat --restore|hashcat --restore --session=default")
   questions+=("Crack ${W}${hash}${C} with john (auto-detect format)|john ${hash}")
-  questions+=("Crack ${W}${hash}${C} with john using ${W}${wordlist}${C}|john --wordlist=${wordlist} ${hash}|john --wordlist ${wordlist} ${hash}|john -w=${wordlist} ${hash}|john -w ${wordlist} ${hash}")
+  questions+=("Crack the hashes in ${W}samples/creds.hash${C} with the ${W}samples/rockyou.txt${C} wordlist (john)|john --wordlist=samples/rockyou.txt samples/creds.hash|john --wordlist samples/rockyou.txt samples/creds.hash|john -w=samples/rockyou.txt samples/creds.hash|john -w samples/rockyou.txt samples/creds.hash#require:creds.hash#output:~spring2024")
   questions+=("Show cracked passwords from john for ${W}${hash}${C}|john --show ${hash}")
   questions+=("List supported john formats|john --list=formats")
   questions+=("Extract hash from ${W}archive.zip${C} to ${W}hash.txt${C}|zip2john archive.zip > hash.txt|~^zip2john archive\.zip > .+$")
@@ -4742,10 +4754,10 @@ gen_level27() {
   questions+=("Hydra HTTP POST against ${ip} as ${user} with ${W}${wordlist}${C}: /login form user=^USER^&pass=^PASS^, fail 'Invalid'|hydra -l ${user} -P ${wordlist} ${ip} http-post-form '/login:user=^USER^&pass=^PASS^:Invalid'|hydra -l ${user} -P ${wordlist} http-post-form://${ip}/login:user=^USER^&pass=^PASS^:Invalid|hydra -P ${wordlist} -l ${user} ${ip} http-post-form '/login:user=^USER^&pass=^PASS^:Invalid'|hydra -P ${wordlist} -l ${user} http-post-form://${ip}/login:user=^USER^&pass=^PASS^:Invalid#boss-skip#chal-skip")
   questions+=("Brute force ssh on ${ip} with ${W}${wordlist}${C} and ${W}users.txt${C}|hydra -L users.txt -P ${wordlist} ${ip} ssh|hydra -L users.txt -P ${wordlist} ssh://${ip}|hydra -P ${wordlist} -L users.txt ${ip} ssh|hydra -P ${wordlist} -L users.txt ssh://${ip}")
   questions+=("Brute force ssh on ${ip} as ${user} with ${W}${wordlist}${C}, limit to 4 parallel tasks|hydra -t 4 -l ${user} -P ${wordlist} ${ip} ssh|hydra -t 4 -l ${user} -P ${wordlist} ssh://${ip}|hydra -t 4 -P ${wordlist} -l ${user} ${ip} ssh|hydra -t 4 -P ${wordlist} -l ${user} ssh://${ip}|hydra -l ${user} -P ${wordlist} -t 4 ${ip} ssh|hydra -P ${wordlist} -l ${user} -t 4 ${ip} ssh")
-  questions+=("Encode string 'secret' to base64§echo -n 'secret' | base64§echo -n \"secret\" | base64§echo -n secret | base64§printf 'secret' | base64§printf \"secret\" | base64§printf secret | base64§printf '%s' 'secret' | base64§printf '%s' secret | base64")
-  questions+=("Decode base64 file ${W}encoded.txt${C}§base64 -d encoded.txt§base64 --decode encoded.txt§base64 -d < encoded.txt§base64 --decode < encoded.txt§cat encoded.txt | base64 -d§cat encoded.txt | base64 --decode")
-  questions+=("Generate MD5 hash of string 'password'§echo -n 'password' | md5sum§echo -n \"password\" | md5sum§echo -n password | md5sum§printf 'password' | md5sum§printf password | md5sum§printf '%s' 'password' | md5sum§printf '%s' password | md5sum§printf '%s' \"password\" | md5sum§printf \"%s\" \"password\" | md5sum§printf \"%s\" password | md5sum§echo -n 'password' | openssl md5§echo -n password | openssl md5§printf 'password' | openssl md5§printf password | openssl md5")
-  questions+=("Generate SHA256 hash of string 'password'§echo -n 'password' | sha256sum§echo -n \"password\" | sha256sum§echo -n password | sha256sum§printf 'password' | sha256sum§printf password | sha256sum§printf '%s' 'password' | sha256sum§printf '%s' password | sha256sum§printf '%s' \"password\" | sha256sum§printf \"%s\" \"password\" | sha256sum§echo -n 'password' | openssl sha256§echo -n password | openssl sha256§printf 'password' | openssl sha256§printf password | openssl sha256§echo -n 'password' | openssl dgst -sha256§echo -n password | openssl dgst -sha256§printf 'password' | openssl dgst -sha256§printf password | openssl dgst -sha256")
+  questions+=("Encode string 'secret' to base64§echo -n 'secret' | base64§echo -n \"secret\" | base64§echo -n secret | base64§printf 'secret' | base64§printf \"secret\" | base64§printf secret | base64§printf '%s' 'secret' | base64§printf '%s' secret | base64#require:secret#output:c2VjcmV0")
+  questions+=("Decode base64 file ${W}samples/secret.b64${C}§base64 -d samples/secret.b64§base64 --decode samples/secret.b64§base64 -d < samples/secret.b64§base64 --decode < samples/secret.b64§cat samples/secret.b64 | base64 -d§cat samples/secret.b64 | base64 --decode#require:secret.b64#output:secret:hunter2")
+  questions+=("Generate MD5 hash of string 'password'§echo -n 'password' | md5sum§echo -n \"password\" | md5sum§echo -n password | md5sum§printf 'password' | md5sum§printf password | md5sum§printf '%s' 'password' | md5sum§printf '%s' password | md5sum§printf '%s' \"password\" | md5sum§printf \"%s\" \"password\" | md5sum§printf \"%s\" password | md5sum§echo -n 'password' | openssl md5§echo -n password | openssl md5§printf 'password' | openssl md5§printf password | openssl md5#require:password#output:~5f4dcc3b5aa765d61d8327deb882cf99")
+  questions+=("Generate SHA256 hash of string 'password'§echo -n 'password' | sha256sum§echo -n \"password\" | sha256sum§echo -n password | sha256sum§printf 'password' | sha256sum§printf password | sha256sum§printf '%s' 'password' | sha256sum§printf '%s' password | sha256sum§printf '%s' \"password\" | sha256sum§printf \"%s\" \"password\" | sha256sum§echo -n 'password' | openssl sha256§echo -n password | openssl sha256§printf 'password' | openssl sha256§printf password | openssl sha256§echo -n 'password' | openssl dgst -sha256§echo -n password | openssl dgst -sha256§printf 'password' | openssl dgst -sha256§printf password | openssl dgst -sha256#require:password#output:~5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8")
   questions+=("Generate SHA256 hash of file ${W}${hash}${C}|sha256sum ${hash}|sha256sum < ${hash}|shasum -a 256 ${hash}|openssl dgst -sha256 ${hash}|openssl sha256 ${hash}")
   questions+=("Convert 'hello' to hex§echo -n 'hello' | xxd -p§echo -n \"hello\" | xxd -p§echo -n hello | xxd -p§printf 'hello' | xxd -p§printf hello | xxd -p§printf '%s' 'hello' | xxd -p§printf '%s' hello | xxd -p§printf '%s' \"hello\" | xxd -p§printf \"%s\" \"hello\" | xxd -p§printf \"%s\" hello | xxd -p")
   questions+=("Convert hex ${W}68656c6c6f${C} back to ascii§echo '68656c6c6f' | xxd -r -p§echo -n '68656c6c6f' | xxd -r -p§echo 68656c6c6f | xxd -r -p§echo -n 68656c6c6f | xxd -r -p§printf '68656c6c6f' | xxd -r -p§printf 68656c6c6f | xxd -r -p§printf '%s' '68656c6c6f' | xxd -r -p§printf '%s' 68656c6c6f | xxd -r -p§printf '%s' \"68656c6c6f\" | xxd -r -p§printf \"%s\" \"68656c6c6f\" | xxd -r -p")
@@ -4760,8 +4772,8 @@ gen_level27() {
   questions+=("Crack sha512crypt (-m 1800) in ${W}${hash}${C} with ${W}${wordlist}${C}|hashcat -m 1800 ${hash} ${wordlist}|hashcat -a 0 -m 1800 ${hash} ${wordlist}|hashcat --hash-type 1800 ${hash} ${wordlist}")
   questions+=("Hybrid wordlist+mask attack (-a 6) on ${W}${hash}${C}: ${W}${wordlist}${C} + ?d?d?d?d|hashcat -m 0 -a 6 ${hash} ${wordlist} ?d?d?d?d|hashcat -a 6 -m 0 ${hash} ${wordlist} ?d?d?d?d")
   questions+=("Hybrid mask+wordlist attack (-a 7) on ${W}${hash}${C}: ?d?d?d?d + ${W}${wordlist}${C}|hashcat -m 0 -a 7 ${hash} ?d?d?d?d ${wordlist}|hashcat -a 7 -m 0 ${hash} ?d?d?d?d ${wordlist}")
-  questions+=("URL-encode 'hello world' with jq§printf 'hello world' | jq -sRr @uri§echo -n 'hello world' | jq -sRr @uri")
-  questions+=("ROT13 encode/decode 'hello'§echo hello | tr 'A-Za-z' 'N-ZA-Mn-za-m'§echo -n hello | tr 'A-Za-z' 'N-ZA-Mn-za-m'§printf hello | tr 'A-Za-z' 'N-ZA-Mn-za-m'")
+  questions+=("URL-encode 'hello world' with jq§printf 'hello world' | jq -sRr @uri§echo -n 'hello world' | jq -sRr @uri#require:hello#output:hello%20world")
+  questions+=("ROT13 encode/decode 'hello'§echo hello | tr 'A-Za-z' 'N-ZA-Mn-za-m'§echo -n hello | tr 'A-Za-z' 'N-ZA-Mn-za-m'§printf hello | tr 'A-Za-z' 'N-ZA-Mn-za-m'#require:hello#output:uryyb")
   questions+=("Max workload (-w 4) + optimized kernels (-O) NTLM crack of ${W}${hash}${C} with ${W}${wordlist}${C}|hashcat -m 1000 -a 0 -w 4 -O ${hash} ${wordlist}|hashcat -a 0 -m 1000 -w 4 -O ${hash} ${wordlist}|hashcat -m 1000 -w 4 -O ${hash} ${wordlist}")
   questions+=("Crack Kerberos TGS-REP / Kerberoast (-m 13100) in ${W}${hash}${C} with ${W}${wordlist}${C}|hashcat -m 13100 ${hash} ${wordlist}|hashcat -a 0 -m 13100 ${hash} ${wordlist}|hashcat --hash-type 13100 ${hash} ${wordlist}")
   questions+=("Crack KeePass database (-m 13400) in ${W}${hash}${C} using ${W}${wordlist}${C}|hashcat -m 13400 ${hash} ${wordlist}|hashcat -a 0 -m 13400 ${hash} ${wordlist}")
@@ -5936,11 +5948,19 @@ _can_sandbox() {
     # nothing on the other end, and grading a correct answer against "connection refused"
     # would be worse than not running it at all - so they stay text-matched.
     curl|wget|nc|ncat|nmap) [[ -n "${_qsvc:-}" ]] && return 0 || return 1 ;;
+    # Offline crackers/analysers that DO run in the sandbox (CPU/userland only), gated the
+    # same way curl is by #svc: allowed only when the question declares a planted fixture via
+    # #require. `john` cracks a weak md5crypt hash against a tiny wordlist in <1s; zip2john /
+    # unshadow emit a real hash from planted input; aircrack-ng / tshark read a planted
+    # capture offline. Without a #require there is no fixture to work on, so they fall back to
+    # text-match. hashcat is deliberately NOT here — it needs a GPU/OpenCL backend the
+    # sandbox has none of (rc=255), so it stays recall.
+    john|zip2john|unshadow|aircrack-ng|tshark) [[ -n "${_qrequire:-}" ]] && return 0 || return 1 ;;
     ssh|scp|sftp|rsync|ping|ping6|traceroute|tracepath|tracert|mtr|dig|nslookup|host|drill|whois|ftp|telnet|smbclient|masscan|enum4linux) return 1 ;;
     sudo|systemctl|service|useradd|userdel|usermod|passwd|groupadd|groupdel|groupmod|chown|chgrp|mount|umount|iptables|ip6tables|nft|ufw|fail2ban-client|crontab|systemd-run|at|atq|atrm|batch) return 1 ;;
-    hashcat|john|hydra|medusa|nikto|gobuster|wpscan|sqlmap|aircrack-ng|airodump-ng|aireplay-ng|reaver|wifite|wash|kismet|airmon-ng|airbase-ng|hostapd|bettercap|mdk4|gatttool|hcxdumptool|hcxpcapngtool|bully) return 1 ;;
-    foremost|scalpel|photorec|volatility|vol|vol3|vol.py|vol3.py|fls|mactime|tsk_recover|exiftool|tshark|tcpdump|tcpreplay|wireshark|binwalk|bulk_extractor|stegseek|stegoveritas|steghide) return 1 ;;
-    zip2john|pdf2john|rar2john|ssh2john|office2john|unshadow|keepass2john) return 1 ;;
+    hashcat|hydra|medusa|nikto|gobuster|wpscan|sqlmap|airodump-ng|aireplay-ng|reaver|wifite|wash|kismet|airmon-ng|airbase-ng|hostapd|bettercap|mdk4|gatttool|hcxdumptool|hcxpcapngtool|bully) return 1 ;;
+    foremost|scalpel|photorec|volatility|vol|vol3|vol.py|vol3.py|fls|mactime|tsk_recover|exiftool|tcpdump|tcpreplay|wireshark|binwalk|bulk_extractor|stegseek|stegoveritas|steghide) return 1 ;;
+    pdf2john|rar2john|ssh2john|office2john|keepass2john) return 1 ;;
     docker|podman|kubectl|virsh|lxc|qemu*|vagrant) return 1 ;;
     vi|vim|nvim|nano|emacs|joe|less|more|view|man|info|top|htop|btop|atop|iotop|watch|bashtop) return 1 ;;
     lsblk|blkid|sysctl|getent|getfacl|setfacl|getcap|setcap|who|w|last|lastb|renice|chattr|lsattr) return 1 ;;  # no /dev, no NSS, no utmp, no ACLs on a tmpfs
