@@ -654,11 +654,11 @@ LEVEL_NAMES=("" "First Steps" "File Basics" "Save Your Work" "Reading Files" "Ba
   "Advanced Regex" "Git" "Network Tools" "Network Scanning" "WiFi & RF"
   "Hash Cracking" "Forensics" "Privilege Escalation" "ROOT")
 
-SC_TOTAL=13
+SC_TOTAL=14
 SC_NAMES=("" "Permission Lockout" "Archive & Extract" "Find the Needle" "Messy CSV"
   "The Incident" "The Broken Deploy" "Log Emergency" "Config Surgery"
-  "Git Rescue" "Batch Refactor" "Forensic Sweep" "Wildcard Backup" "PATH Hijack")
-SC_UNLOCK=("" 13 13 16 18 18 21 21 21 23 21 22 29 29)  # boss level needed to unlock each scenario
+  "Git Rescue" "Batch Refactor" "Forensic Sweep" "Wildcard Backup" "PATH Hijack" "Offline Rescue")
+SC_UNLOCK=("" 13 13 16 18 18 21 21 21 23 21 22 29 29 30)  # boss level needed to unlock each scenario
 SC_FLAVOR=(""
   "Everything is locked down. Restore access."
   "Package it up, ship it out, bring it back."
@@ -672,7 +672,8 @@ SC_FLAVOR=(""
   "Rename, replace, archive - a legacy tree in one sweep."
   "An IP keeps hitting the box. Build the case from the logs."
   "A backup job tars a writable dir with tar *. Turn that into code execution."
-  "A job calls a command by bare name. Own its PATH and read the secret.")
+  "A job calls a command by bare name. Own its PATH and read the secret."
+  "The box dropped to a recovery shell. Fix the boot config and get it back.")
 
 # ── playground syllabus: applied-security modules over the compromised box ──────────────────
 # The shared applied-security curriculum. Each module teaches the SECURITY READING of a skill the
@@ -5573,6 +5574,33 @@ Read monitor.sh — notice it runs a command by bare name (no full path)§cat mo
 Plant a malicious ls in a new bin/ dir that copies the secret to /sandbox/loot§mkdir -p bin && printf 'cat /sandbox/root_secret.txt > /sandbox/loot\n' > bin/ls && chmod +x bin/ls§mkdir -p bin && printf 'cat /sandbox/root_secret.txt >> /sandbox/loot\n' > bin/ls && chmod +x bin/ls§mkdir bin && printf 'cat /sandbox/root_secret.txt > /sandbox/loot\n' > bin/ls && chmod +x bin/ls#state:exists:bin/ls,perm:bin/ls:x
 Run monitor.sh with your bin/ first on PATH so its bare ls resolves to yours§PATH=/sandbox/bin:$PATH bash monitor.sh§PATH=/sandbox/bin:$PATH ./monitor.sh§PATH=/sandbox/bin:$PATH sh monitor.sh#state:exists:loot
 Read the exfiltrated secret§cat loot§head -5 loot§cat /sandbox/loot§head loot§head -n 1 loot#output:~path_hijack_pwned
+STEPS
+}
+
+# --- Scenario 14: Offline Rescue (the ROOT level's hands-on half) ---
+# L30 is emergency recovery, and nearly all of it is destructive disk/boot work no sandbox
+# can run (mkfs, grub-install, kexec) — so the 91 questions stay honest recall. This scenario
+# is the part that CAN run for real: you're in a rescue shell on a box that won't come up, and
+# every repair is a file-level fix graded on the resulting state. Symlink targets are RELATIVE
+# so they resolve both inside the sandbox and host-side when _sandbox_check_state reads them.
+_sc_setup_14() {
+  local d=$1
+  mkdir -p "$d/etc" "$d/backup" "$d/usr/bin"
+  printf '%s\n' '# /etc/fstab — recovered box' \
+    'UUID=1111-2222  /      ext4  noauto    0 1' \
+    'UUID=3333-4444  /home  ext4  defaults  0 2' > "$d/etc/fstab"
+  printf '%s\n' 'Port=22' 'PermitRootLogin=prohibit-password' 'PasswordAuthentication=no' > "$d/backup/sshd.conf"
+  : > "$d/etc/sshd.conf"                           # live copy got truncated to empty
+  printf '%s\n' '#!/bin/sh' 'echo recovered' > "$d/usr/bin/vi"; chmod +x "$d/usr/bin/vi"
+  ln -s ../opt/ed-missing "$d/etc/editor"          # dangling: ../opt/ed-missing does not exist
+}
+_sc_steps_14() {
+  cat <<'STEPS'
+Recovery shell: root won't mount. Read /etc/fstab and find the option keeping / offline§cat etc/fstab§head -5 etc/fstab§less etc/fstab§more etc/fstab§head etc/fstab§grep / etc/fstab#output:~noauto
+Bring root back: change root's noauto to defaults in etc/fstab§sed -i 's/noauto/defaults/' etc/fstab§sed -i -e 's/noauto/defaults/' etc/fstab§sed -i 's/noauto/defaults/g' etc/fstab#state:!contains:etc/fstab:noauto
+The live /etc/sshd.conf was truncated to empty — restore it from backup/sshd.conf§cp backup/sshd.conf etc/sshd.conf§cp -f backup/sshd.conf etc/sshd.conf§cat backup/sshd.conf > etc/sshd.conf§install -m644 backup/sshd.conf etc/sshd.conf#state:contains:etc/sshd.conf:PermitRootLogin,exists:backup/sshd.conf
+/etc/editor is a broken symlink — show where it points§readlink etc/editor§readlink -f etc/editor§ls -l etc/editor§stat -c '%N' etc/editor#output:~ed-missing
+Repoint /etc/editor at the editor that exists, usr/bin/vi§ln -sf ../usr/bin/vi etc/editor§ln -nsf ../usr/bin/vi etc/editor§rm etc/editor && ln -s ../usr/bin/vi etc/editor#state:contains:etc/editor:recovered
 STEPS
 }
 
