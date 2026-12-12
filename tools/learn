@@ -77,15 +77,19 @@ cards_decay
 # ARSENAL_BIN overrides. tool_path resolves a tool name to a binary, searching
 # those and finally $PATH (so a busybox stand-in resolves in the sample level).
 ARSENAL_BIN="${ARSENAL_BIN:-$HOME/tools:$HOME/.local/share/xos-arsenal}"
-tool_path() {
+# tool_carried is the first half alone: the carried build or nothing. a tool
+# found only on $PATH is a NAMESAKE -- same name, the host's version -- fine to
+# practise on, never something a card's truth can be held against.
+tool_carried() {
 	local d
 	IFS=:
 	for d in $ARSENAL_BIN; do
 		[ -x "$d/$1" ] && { printf '%s\n' "$d/$1"; unset IFS; return 0; }
 	done
 	unset IFS
-	command -v "$1" 2>/dev/null
+	return 1
 }
+tool_path() { tool_carried "$1" || command -v "$1" 2>/dev/null; }
 
 # level_jail ID -- (re)build the jail for a level: tear the previous one down,
 # resolve the level's `tools:` names to binaries, stage them onto the read-only
@@ -102,7 +106,11 @@ level_jail() {
 	# every card for real; a dev host missing a carried tool cannot run-grade the
 	# cards that use it, so selftest notes+skips those rather than failing on an
 	# absence that is not a card bug. see selftest_graded's tier-2 block.
-	JAIL_MISSING=""
+	# JAIL_NAMESAKE names the ones this host has only as its own package. the
+	# learner still gets them staged, but selftest will not run-grade a card
+	# against them: a host upgrade (minisign 0.12 -> 2.0 began writing
+	# .minisig2) turned a correct card red on the one machine that upgraded.
+	JAIL_MISSING="" JAIL_NAMESAKE=""
 	for t in $(level_field "$1" tools); do
 		spec=$(tree_spec "$t")
 		# a tree tool (python, cc) only runs from its staged tree -- a DIRECTORY.
@@ -113,6 +121,7 @@ level_jail() {
 		# real dir; otherwise it is missing and its card is noted+skipped.
 		if p=$(tool_path "$t") && [ -n "$p" ] && { [ -z "$spec" ] || [ -d "$p" ]; }; then
 			paths="$paths $p"
+			tool_carried "$t" >/dev/null || JAIL_NAMESAKE="$JAIL_NAMESAKE $t${spec:+ ${spec#*|}}"
 		else
 			# a missing tree tool is invoked in cards by its shim name(s), not the
 			# tools: name (python -> python3), so record those too or selftest's
@@ -962,12 +971,15 @@ selftest_graded() {
 			# never exercises out:/state:/tools. run the answer for real and hold
 			# its observable against the assertion -- this is what proves the
 			# fixture seed, the staged tool and the regex are actually right.
-			_skip=""
+			_skip="" _why="not on this host"
 			for _m in ${JAIL_MISSING:-}; do
 				case " $first " in *" $_m "*|*"/$_m "*|*"$_m;"*|*"$_m|"*) _skip=$_m ;; esac
 			done
+			for _m in ${JAIL_NAMESAKE:-}; do
+				case " $first " in *" $_m "*|*"/$_m "*|*"$_m;"*|*"$_m|"*) _skip=$_m; _why="here only as the host's own build, not the carried one" ;; esac
+			done
 			if [ -n "${Q_OUT:-}${Q_STATE:-}${Q_STATUS:-}" ] && [ -n "$first" ] && [ -n "$_skip" ]; then
-				echo "note $id/$i: skip run-grade -- '$_skip' not on this host"
+				echo "note $id/$i: skip run-grade -- '$_skip' $_why"
 			elif [ -n "${Q_OUT:-}${Q_STATE:-}${Q_STATUS:-}" ] && [ -n "$first" ]; then
 				_g=$(run_answer "$first"); _rc=$?
 				[ -z "${Q_OUT:-}" ]    || printf '%s\n' "$_g" | grep -qE -- "$Q_OUT" \
