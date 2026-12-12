@@ -1049,13 +1049,13 @@ else
 fi
 
 # ─────────────────────────────────────────────────────────────────────────────
-section "Recall marker (not-run-here honesty)"
+section "Recall marker (text-matched honesty)"
 
-# The study loops derive _Q_RECALL: a security-tier (lv>=26) question with no live
-# grading (#output/#state) is checked on the text you type, not run — so it must say so.
-# A question we DID make live must NOT carry the marker. This proves the derivation the
-# loops at run()/drill() use, so a future live conversion silently drops the marker and a
-# regression that stops grading one silently re-adds it.
+# The study loops derive _Q_RECALL: a network/security-tier (lv>=24) question with no live
+# grading (#output/#state) is judged on the text you type, not run-and-output-checked — so
+# the header labels it text-matched. A question we DID make live must NOT carry the marker.
+# This proves the derivation the loops at run()/drill() use, so a future live conversion
+# silently drops the marker and a regression that stops grading one silently re-adds it.
 recall_count() {  # $1=level -> prints "live recall"
   _run "q=(); gen_level$1 q; live=0; rec=0
     for l in \"\${q[@]}\"; do _qparse \"\$l\"
@@ -1063,20 +1063,23 @@ recall_count() {  # $1=level -> prints "live recall"
     done
     printf '%s %s' \$live \$rec"
 }
+read -r l24_live l24_rec < <(recall_count 24)
 read -r l26_live l26_rec < <(recall_count 26)
 read -r l27_live l27_rec < <(recall_count 27)
-read -r l5_live  l5_rec  < <(recall_count 5)
 # L26 is pure hardware: nothing runs, so every question is recall and none is live.
 [[ "$l26_live" == 0 ]] && ok "L26 has no live-graded questions (all radio)" || fail "L26 live" "expected 0 live, got $l26_live"
-(( l26_rec > 0 )) && ok "L26 questions are all recall-marked ($l26_rec)" || fail "L26 recall" "expected >0 recall, got $l26_rec"
+(( l26_rec > 0 )) && ok "L26 questions are all text-matched ($l26_rec)" || fail "L26 recall" "expected >0 recall, got $l26_rec"
 # L27 was converted: it must now hold live-graded questions (real cracking/encoding).
 (( l27_live >= 7 )) && ok "L27 has live-graded questions ($l27_live, was 0)" || fail "L27 live" "expected >=7 live, got $l27_live"
-# The marker string only appears via hdr when _Q_RECALL is set, and only on lv>=26 — the
-# derivation itself is the lv>=26 guard in run()/drill(); here we assert hdr honours the flag.
+# L24 (the tier's low edge) must show BOTH kinds — live #svc/#output AND text-matched — so
+# the within-level contrast the marker exists for is real, not an all-or-nothing wash.
+(( l24_live > 0 && l24_rec > 0 )) && ok "L24 mixes live ($l24_live) and text-matched ($l24_rec)" || fail "L24 mix" "live=$l24_live rec=$l24_rec"
+# The marker string only appears via hdr when _Q_RECALL is set (the loops gate it on lv>=24);
+# here we assert hdr honours the flag and names the grading, not execution.
 marker=$(_run 'streak=0 FIRE_STREAK=5; _Q_RECALL=1; hdr 27 1 9' | sed -n 3p)
-[[ "$marker" == *"not run here"* ]] && ok "hdr shows 'not run here' when _Q_RECALL=1" || fail "hdr recall" "marker missing: $marker"
+[[ "$marker" == *"text-matched"* ]] && ok "hdr shows 'text-matched' when _Q_RECALL=1" || fail "hdr recall" "marker missing: $marker"
 nomarker=$(_run 'streak=0 FIRE_STREAK=5; _Q_RECALL=0; hdr 27 1 9' | sed -n 3p)
-[[ "$nomarker" != *"not run here"* ]] && ok "hdr hides the marker when _Q_RECALL=0" || fail "hdr no-recall" "marker leaked: $nomarker"
+[[ "$nomarker" != *"text-matched"* ]] && ok "hdr hides the marker when _Q_RECALL=0" || fail "hdr no-recall" "marker leaked: $nomarker"
 
 # ─────────────────────────────────────────────────────────────────────────────
 section "Boss Mechanics"
