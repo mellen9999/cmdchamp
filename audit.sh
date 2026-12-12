@@ -1080,6 +1080,7 @@ phase10_render_smoke() {
     "hint tier 3|for _i in 1 2 3; do _play_next_hint _flags; done; printf '%s\n' \"\$_PLAY_HINT_OUT\""
     "hint exhausted|for _t in \"\${_PLAY_FLAG_ORDER[@]}\"; do _flags[\$_t]=1; done; _play_next_hint _flags; printf '%s\n' \"\$_PLAY_HINT_OUT\""
     "question header|hdr 30 5 10"
+    "question header recall|_Q_RECALL=1 hdr 30 5 10"
     # The countdown in the timed modes: _rl_tick is the only thing that repaints the header
     # mid-question, and it does it by saving and restoring the cursor around a redraw, so a
     # stray newline or a \e[J in the header would eat the answer line under the player.
