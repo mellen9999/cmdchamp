@@ -402,9 +402,7 @@ _load_profile() {
       # deletes the session and overwrites the profile, and it was the one destructive
       # path that took no lock — a second instance mid-_sflush would have written its
       # merged scores back on top of the reset, or had its own write truncated under it.
-      local _vrfd1="" _vrfd2=""
-      { exec {_vrfd1}>"$DATA/scores.lock"; } 2>/dev/null && ((_HAVE_FLOCK)) && flock -x "$_vrfd1"
-      { exec {_vrfd2}>"$DATA/profile.lock"; } 2>/dev/null && ((_HAVE_FLOCK)) && flock -x "$_vrfd2"
+      _wlock
       [[ -f "$DATA/profile" ]] && cp "$DATA/profile" "$DATA/profile.bak"
       [[ -f "$DATA/scores" ]] && cp "$DATA/scores" "$DATA/scores.bak"
       printf '%s\n' "Profile version mismatch (got $_file_ver, want $_PROFILE_VER) - reset. Backup in profile.bak/scores.bak" >&2
@@ -416,9 +414,32 @@ _load_profile() {
       # overwrite the good backup with the already-emptied scores on next launch.
       # Raw write: merging would resurrect fields from the incompatible old profile.
       _write_profile
-      [[ -n "$_vrfd1" ]] && exec {_vrfd1}>&-; [[ -n "$_vrfd2" ]] && exec {_vrfd2}>&-
+      _wunlock
     fi
   fi
+}
+
+# Hold both writers' locks across a destructive path, so a concurrent instance can't
+# resurrect wiped scores/profile between our rm and its mv. The .lock files themselves
+# stay: unlinking one drops the inode a concurrent holder still has open, silently
+# breaking flock exclusion. The braces matter: a bare `exec {fd}>f 2>/dev/null` runs no
+# command, so bash applies the 2>/dev/null to the shell itself — every later read -p
+# prompt (they print on stderr) went invisible and New Game sat on a blank screen.
+_WL1="" _WL2=""
+_wlock() {
+  { exec {_WL1}>"$DATA/scores.lock"; } 2>/dev/null && ((_HAVE_FLOCK)) && flock -x "$_WL1"
+  { exec {_WL2}>"$DATA/profile.lock"; } 2>/dev/null && ((_HAVE_FLOCK)) && flock -x "$_WL2"
+  return 0
+}
+_wunlock() {
+  [[ -n "$_WL1" ]] && exec {_WL1}>&-; [[ -n "$_WL2" ]] && exec {_WL2}>&-
+  _WL1="" _WL2=""
+}
+# Wipe all progress: CLI reset and New Game.
+_wipe_save() {
+  _wlock
+  rm -f "$DATA"/*.json "$DATA/scores" "$DATA/profile" "$DATA/.bwrap_blocked"; rm -rf "$DATA/sandbox" "$DATA/sandbox.pristine" 2>/dev/null
+  _wunlock
 }
 
 # Raw write, no merge — only for paths that must overwrite disk (version reset).
@@ -8552,13 +8573,7 @@ _main_menu() {
           printf '\n'; read -rp "  ${R}Reset all progress? [y/N]${N} " yn
           [[ "$yn" =~ ^[Yy] ]] || continue
         fi
-        # Same lock discipline as the CLI reset: hold the writers' locks so a concurrent
-        # instance can't resurrect wiped scores/profile, and keep the .lock files.
-        local _nrfd1 _nrfd2
-        exec {_nrfd1}>"$DATA/scores.lock" 2>/dev/null && ((_HAVE_FLOCK)) && flock -x "$_nrfd1" 2>/dev/null
-        exec {_nrfd2}>"$DATA/profile.lock" 2>/dev/null && ((_HAVE_FLOCK)) && flock -x "$_nrfd2" 2>/dev/null
-        rm -f "$DATA"/*.json "$DATA/scores" "$DATA/profile" "$DATA/.bwrap_blocked"; rm -rf "$DATA/sandbox" "$DATA/sandbox.pristine" 2>/dev/null
-        [[ -n "${_nrfd1:-}" ]] && exec {_nrfd1}>&-; [[ -n "${_nrfd2:-}" ]] && exec {_nrfd2}>&-
+        _wipe_save
         # Reset position too: load() keeps the current globals when session.json is gone,
         # so an abandoned placement (Ctrl+D) would drop the fresh profile into the old level.
         LVL=1 QI=0
@@ -9796,13 +9811,7 @@ case "${1:-}" in
       read -rp "wipe all cmdchamp progress? [y/N] " _yn
       [[ "$_yn" =~ ^[Yy]$ ]] || { echo "cancelled"; exit 0; }
     fi
-    # Hold the writers' locks so a concurrent instance can't resurrect scores/profile
-    # between our rm and its mv. Keep the .lock files themselves — unlinking one drops
-    # the inode a concurrent holder still has open, silently breaking flock exclusion.
-    exec {_rfd1}>"$DATA/scores.lock" 2>/dev/null && ((_HAVE_FLOCK)) && flock -x "$_rfd1" 2>/dev/null
-    exec {_rfd2}>"$DATA/profile.lock" 2>/dev/null && ((_HAVE_FLOCK)) && flock -x "$_rfd2" 2>/dev/null
-    rm -f "$DATA"/*.json "$DATA/scores" "$DATA/profile" "$DATA/.bwrap_blocked"; rm -rf "$DATA/sandbox" "$DATA/sandbox.pristine" 2>/dev/null
-    [[ -n "${_rfd1:-}" ]] && exec {_rfd1}>&-; [[ -n "${_rfd2:-}" ]] && exec {_rfd2}>&-
+    _wipe_save
     echo "reset";;
   promptdump)
     # Dev-only: emit every prompt (levels + scenarios) through the real render pipeline

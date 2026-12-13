@@ -1647,6 +1647,24 @@ _nv_err=$(DATA="$_nv_dir/cmdchamp" bash -c "source '$SOURCE_FILE'; _load_profile
   && ok "and no backup was taken - nothing was destroyed to need one" \
   || fail "and no backup was taken" "profile.bak exists, so the reset branch ran"
 
+section "the wipe (reset / new game)"
+# A bare `exec {fd}>f 2>/dev/null` runs no command, so bash applies the 2>/dev/null to the
+# shell itself. The wipe did exactly that: every later read -p prompt (stderr) went
+# invisible, and New Game sat on a blank "Enter your handle" screen that read as a freeze.
+_wp="$TDIR/wipe"; mkdir -p "$_wp/sandbox"
+printf 'PLAYER_NAME=x\n' > "$_wp/profile"; printf '#v1\n' > "$_wp/scores"; printf '{}' > "$_wp/session.json"
+_wp_err=$(DATA="$_wp" bash -c "source '$SOURCE_FILE' 2>/dev/null; _wipe_save; printf STILL_VISIBLE >&2" 2>&1 >/dev/null)
+[[ "$_wp_err" == *STILL_VISIBLE* ]] && ok "stderr survives the wipe (prompts stay visible)" \
+  || fail "stderr survives the wipe (prompts stay visible)" "stderr after wipe: |${_wp_err:0:80}|"
+[[ ! -e "$_wp/profile" && ! -e "$_wp/scores" && ! -e "$_wp/session.json" && ! -e "$_wp/sandbox" ]] \
+  && ok "and it wipes the save" || fail "and it wipes the save" "$(ls -A "$_wp" | tr '\n' ' ')"
+[[ -e "$_wp/scores.lock" && -e "$_wp/profile.lock" ]] \
+  && ok "but keeps the .lock files (a holder's inode must stay)" || fail "but keeps the .lock files" "$(ls -A "$_wp" | tr '\n' ' ')"
+# Static guard: no bare `exec {fd}...` carrying a 2> redirect anywhere; scope it with { }.
+_bare=$(grep -nE '(^|[;&|(]|then|do)[[:space:]]*exec \{[A-Za-z_0-9]+\}[<>][^;]*2>' "$CMDCHAMP")
+[[ -z "$_bare" ]] && ok "no bare exec {fd} with a 2> redirect (it would leak onto the shell)" \
+  || fail "no bare exec {fd} with a 2> redirect" "$_bare"
+
 section "the save merge, and the loader's guards on a hand-edited file"
 # cc-sync reconciles ONE save across two devices, so _save_profile does not overwrite the
 # file, it merges: progress fields take max(disk, memory), CSV collections union, options
