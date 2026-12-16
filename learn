@@ -167,10 +167,10 @@ DAILY="$STATE/daily"
 # a half-written passed file re-locks the gauntlet with no message.
 _ledger_add() { # FILE ID
 	mkdir -p "$STATE" 2>/dev/null || return 0
-	{ cat "$1" 2>/dev/null; echo "$2"; } | sort -u > "$1.tmp.$$" 2>/dev/null \
-		&& mv "$1.tmp.$$" "$1" 2>/dev/null || rm -f "$1.tmp.$$" 2>/dev/null
+	ledger_put "$1" _ledger_with "$1" "$2"
 	return 0
 }
+_ledger_with() { { cat "$1" 2>/dev/null; echo "$2"; } | sort -u; }
 level_passed()    { _ledger_add "$PASSED" "$1"; inprog_clear "$1"; }
 level_is_passed() { grep -qxF -- "$1" "$PASSED" 2>/dev/null; }
 
@@ -227,6 +227,8 @@ migrate() {
 	case "$cur" in *[!0-9]*) cur=0 ;; esac
 	[ "$want" -gt "$cur" ] 2>/dev/null || return 0
 	mkdir -p "$STATE" 2>/dev/null || return 0
+	# a step that did not land (a full disk) returns before the schema moves,
+	# so the next start runs it again -- every step is safe to run twice.
 	while read -r v old new; do
 		case "$v" in ''|\#*) continue ;; *[!0-9]*) continue ;; esac
 		[ -n "$new" ] || continue
@@ -235,13 +237,10 @@ migrate() {
 		if [ "$new" = - ]; then
 			for f in "$PASSED" "$PLACED" "$BRIEFED"; do
 				[ -f "$f" ] || continue
-				{ grep -vxF -- "$old" "$f" || :; } > "$f.tmp.$$" 2>/dev/null \
-					&& mv "$f.tmp.$$" "$f" 2>/dev/null || rm -f "$f.tmp.$$" 2>/dev/null
+				ledger_put "$f" sed "/^$old\$/d" "$f" || return 0
 			done
 			if [ -f "$CARDS" ]; then
-				{ grep -v "^$old/" "$CARDS" || :; } > "$CARDS.tmp.$$" 2>/dev/null \
-					&& mv "$CARDS.tmp.$$" "$CARDS" 2>/dev/null \
-					|| rm -f "$CARDS.tmp.$$" 2>/dev/null
+				ledger_put "$CARDS" sed "\\|^$old/|d" "$CARDS" || return 0
 			fi
 			rm -f "$(_inprog_file "$old")" 2>/dev/null
 			continue
@@ -249,19 +248,14 @@ migrate() {
 		case "$new" in *[!0-9a-z-]*) continue ;; esac
 		for f in "$PASSED" "$PLACED" "$BRIEFED"; do
 			[ -f "$f" ] || continue
-			sed "s|^$old\$|$new|" "$f" > "$f.tmp.$$" 2>/dev/null \
-				&& mv "$f.tmp.$$" "$f" 2>/dev/null || rm -f "$f.tmp.$$" 2>/dev/null
+			ledger_put "$f" sed "s|^$old\$|$new|" "$f" || return 0
 		done
 		if [ -f "$CARDS" ]; then
-			sed "s|^$old/|$new/|" "$CARDS" > "$CARDS.tmp.$$" 2>/dev/null \
-				&& mv "$CARDS.tmp.$$" "$CARDS" 2>/dev/null \
-				|| rm -f "$CARDS.tmp.$$" 2>/dev/null
+			ledger_put "$CARDS" sed "s|^$old/|$new/|" "$CARDS" || return 0
 		fi
 		rm -f "$(_inprog_file "$old")" 2>/dev/null
 	done < "$ROOT/migrations"
-	printf '%s\n' "$want" > "$SCHEMA.tmp.$$" 2>/dev/null \
-		&& mv "$SCHEMA.tmp.$$" "$SCHEMA" 2>/dev/null \
-		|| rm -f "$SCHEMA.tmp.$$" 2>/dev/null
+	ledger_put "$SCHEMA" printf '%s\n' "$want"
 	return 0
 }
 
@@ -281,8 +275,7 @@ inprog_save() { # ID FP RIGHT ANSWERED REMAINING...
 	mkdir -p "$STATE" 2>/dev/null || return 0
 	# same-directory rename, like every other ledger: power can cut between a
 	# truncate and a write, and a half-written place is worse than none.
-	printf '%s\n' "$*" > "$f.tmp.$$" 2>/dev/null \
-		&& mv "$f.tmp.$$" "$f" 2>/dev/null || rm -f "$f.tmp.$$" 2>/dev/null
+	ledger_put "$f" printf '%s\n' "$*"
 	return 0
 }
 inprog_clear() { rm -f "$(_inprog_file "$1")" 2>/dev/null; return 0; }
@@ -1028,7 +1021,7 @@ daily() {
 		fi
 		[ "$dstreak" -gt "$dbest" ] && dbest=$dstreak
 		mkdir -p "$STATE" 2>/dev/null || true
-		printf '%s %s %s\n' "$dnum" "$dstreak" "$dbest" > "$DAILY.tmp.$$" 2>/dev/null 			&& mv "$DAILY.tmp.$$" "$DAILY" 2>/dev/null || rm -f "$DAILY.tmp.$$" 2>/dev/null
+		ledger_put "$DAILY" printf '%s %s %s\n' "$dnum" "$dstreak" "$dbest"
 	fi
 	rule
 	printf '  %sdaily %s%s  %s%s\n' "$B" "$day" "$N" \

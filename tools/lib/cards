@@ -63,6 +63,21 @@ cards_init() {
 _cards_lock()   { { exec 8>>"$CARDS.lock"; } 2>/dev/null && flock -x 8 2>/dev/null; :; }
 _cards_unlock() { flock -u 8 2>/dev/null; { exec 8>&-; } 2>/dev/null; :; }
 
+# ledger_put FILE CMD... -- CMD's output becomes FILE by a same-directory
+# rename, only when CMD succeeded and every byte of it reached the disk.
+# busybox awk, grep and printf exit 0 when a write fails, so on a full disk
+# `awk ... > tmp && mv tmp FILE` swapped the whole ledger for what fitted.
+# cat does report a short write, so the bytes go through it; both statuses
+# come back on fd 3 (no pipefail: /bin/sh may be dash). every ledger rewrite
+# in both schools comes through here, and the selftest holds that.
+ledger_put() {
+	local f="$1" r; shift
+	r=$( { { "$@" 2>/dev/null; echo "$?" >&3; } | cat > "$f.tmp.$$" 2>/dev/null || echo w >&3; } 3>&1 )
+	[ "$r" = 0 ] && mv "$f.tmp.$$" "$f" 2>/dev/null && return 0
+	rm -f "$f.tmp.$$" 2>/dev/null
+	return 1
+}
+
 # a card is keyed by the TEMPLATE, not the rendered prompt. the roll changes
 # the filenames every time; what you are learning is the shape of the question,
 # so `list %dir% in long format` is one card however it renders.
@@ -133,7 +148,7 @@ _CARD_FNS='
 # session. one awk pass under one lock: reading the row and writing it back
 # through two separate lock cycles is the race the lock was taken for.
 card_grade() {
-	local k=$1 right=$2 tmp="$CARDS.tmp.$$" n
+	local k=$1 right=$2 n
 	[ -f "$CARDS" ] || : > "$CARDS"
 	if [ "$right" = 1 ]; then
 		grep -qxF -- "$k" "$SESSION_SEEN" 2>/dev/null && return 0
@@ -141,7 +156,7 @@ card_grade() {
 	fi
 	n=$(now)
 	_cards_lock
-	awk -F'\t' -v OFS='\t' -v k="$k" -v right="$right" -v n="$n" "$_CARD_FNS"'
+	ledger_put "$CARDS" awk -F'\t' -v OFS='\t' -v k="$k" -v right="$right" -v n="$n" "$_CARD_FNS"'
 		$1 == k {
 			found = 1
 			norm()
@@ -157,7 +172,7 @@ card_grade() {
 		# a card missed the first time it is ever seen stays unseen -- that is
 		# what the old model did, and a row at tier 0 is a row about nothing.
 		END { if (!found && right == 1) print k, 1, n, n + 86400, 1, 1, 0 }
-	' "$CARDS" > "$tmp" 2>/dev/null && mv "$tmp" "$CARDS" 2>/dev/null || rm -f "$tmp" 2>/dev/null
+	' "$CARDS"
 	_cards_unlock
 }
 
@@ -172,10 +187,10 @@ card_grade() {
 # same way, and the reason this rewrites `due` rather than reading `stamp`.
 cards_decay() {
 	[ -s "$CARDS" ] || return 0
-	local tmp="$CARDS.tmp.$$" n
+	local n
 	n=$(now)
 	_cards_lock
-	awk -F'\t' -v OFS='\t' -v n="$n" -v grace="$(( GRACE_DAYS * 86400 ))" "$_CARD_FNS"'
+	ledger_put "$CARDS" awk -F'\t' -v OFS='\t' -v n="$n" -v grace="$(( GRACE_DAYS * 86400 ))" "$_CARD_FNS"'
 		{
 			norm()
 			stamp = $3
@@ -187,7 +202,7 @@ cards_decay() {
 			}
 			if (tier_for(reps) > 0) print $1, tier_for(reps), stamp, due, ivl, reps, lap
 		}
-	' "$CARDS" > "$tmp" 2>/dev/null && mv "$tmp" "$CARDS" 2>/dev/null || rm -f "$tmp" 2>/dev/null
+	' "$CARDS"
 	_cards_unlock
 }
 
@@ -291,7 +306,10 @@ held_keys() {
 cards_rehome() {
 	[ -s "$CARDS" ] || return 0
 	held_keys
-	awk -F'\t' -v OFS='\t' -v kf="$KEYS" -v rk="$ROOT/rekeys" -v cf="$CARDS" '
+	# under the lock for the whole pass: worked out first and renamed after,
+	# a card graded on another console in between was lost to the old copy.
+	_cards_lock
+	ledger_put "$CARDS" awk -F'\t' -v OFS='\t' -v kf="$KEYS" -v rk="$ROOT/rekeys" -v cf="$CARDS" '
 		function tpl(k) { return substr(k, index(k, "#") + 1) }
 		function lvl(k) { return substr(k, 1, index(k, "/") - 1) }
 		BEGIN {
@@ -320,9 +338,7 @@ cards_rehome() {
 				print row[i]
 			}
 			exit (moved ? 0 : 1)
-		}' "$CARDS" > "$CARDS.rehome.$$" 2>/dev/null || { rm -f "$CARDS.rehome.$$"; return 0; }
-	_cards_lock
-	mv "$CARDS.rehome.$$" "$CARDS" 2>/dev/null || rm -f "$CARDS.rehome.$$"
+		}' "$CARDS"
 	_cards_unlock
 	return 0
 }

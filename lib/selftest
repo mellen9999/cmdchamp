@@ -435,6 +435,27 @@ selftest() {
 	  exit 0 ) \
 		|| { echo "FAIL cards_rehome: a moved card lost its reviews, or a guess was made" >&2; bad=$((bad+1)); }
 
+	# a full disk must not cost the ledger. busybox awk exits 0 when a write
+	# fails, so a rewrite on a full disk swapped every card for what fitted.
+	# ulimit -f stands in for the full disk: a write past it fails with EFBIG.
+	# the old file stays whole with no temp file left beside it, the limit is
+	# shown to bite, and the same grade with room does land. every rewrite in
+	# this school goes through ledger_put: a bare `> tmp && mv` is the bug.
+	( STATE="$TMP/lfull"; CARDS="$STATE/cards"; SESSION_SEEN="$TMP/lfull.seen"
+	  mkdir -p "$STATE"; : > "$SESSION_SEEN"
+	  awk 'BEGIN { for (i = 1; i <= 3000; i++) printf "zz-f/%d#card %d\t1\t1\t1\t1\t1\t0\n", i, i }' > "$CARDS"
+	  cp "$CARDS" "$TMP/lfull.was"
+	  ( trap '' XFSZ; ulimit -f 8; card_grade "zz-f/2#card 2" 0 ) 2>/dev/null
+	  cmp -s "$CARDS" "$TMP/lfull.was" || exit 1
+	  [ "$(ls "$STATE" | grep -cv '^cards')" = 0 ] || exit 1
+	  ( trap '' XFSZ; ulimit -f 8; cat "$CARDS" > "$TMP/lfull.cut" ) 2>/dev/null
+	  [ "$(wc -c < "$TMP/lfull.cut")" -lt "$(wc -c < "$CARDS")" ] || exit 1
+	  card_grade "zz-f/2#card 2" 0
+	  [ "$(wc -l < "$CARDS")" = 2999 ] || exit 1
+	  ! grep -n '> *"\$tmp"\|> *"[^"]*\.\(tmp\|t\|new\)[."]' "$ROOT/learn" "$ROOT"/lib/* \
+		| grep -v '/lib/selftest:\|| cat > "$f.tmp.$$"' >&2
+	) || { echo "FAIL ledger: a full disk cut the card file short, or a rewrite skips ledger_put" >&2; bad=$((bad+1)); }
+
 	# the home screen on a fresh install: nothing but the menu may reach it.
 	# a stray shell diagnostic is a message from a place that had no business
 	# speaking, and the same text twice is one row's problem announced by

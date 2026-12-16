@@ -174,10 +174,10 @@ resolve_level() {
 # between a truncate and a write, and a half-written ledger is worse than none.
 _ledger_add() { # FILE ID
 	mkdir -p "$STATE" 2>/dev/null || return 0
-	{ cat "$1" 2>/dev/null; echo "$2"; } | sort -u > "$1.tmp.$$" 2>/dev/null \
-		&& mv "$1.tmp.$$" "$1" 2>/dev/null || rm -f "$1.tmp.$$" 2>/dev/null
+	ledger_put "$1" _ledger_with "$1" "$2"
 	return 0
 }
+_ledger_with() { { cat "$1" 2>/dev/null; echo "$2"; } | sort -u; }
 level_passed()    { _ledger_add "$PASSED" "$1"; inprog_clear "$1"; }
 level_is_passed() { grep -qxF -- "$1" "$PASSED" 2>/dev/null; }
 # which briefs have been read. the brief is the mission's teaching page, so it
@@ -200,8 +200,7 @@ level_fp() { md5sum 2>/dev/null < "$(level_path "$1")" | cut -d' ' -f1; }
 inprog_save() { # ID FP RIGHT ANSWERED REMAINING...
 	local f; f=$(_inprog_file "$1"); shift
 	mkdir -p "$STATE" 2>/dev/null || return 0
-	printf '%s\n' "$*" > "$f.tmp.$$" 2>/dev/null \
-		&& mv "$f.tmp.$$" "$f" 2>/dev/null || rm -f "$f.tmp.$$" 2>/dev/null
+	ledger_put "$f" printf '%s\n' "$*"
 	return 0
 }
 inprog_clear() { rm -f "$(_inprog_file "$1")" 2>/dev/null; return 0; }
@@ -940,8 +939,7 @@ daily() {
 		fi
 		[ "$dstreak" -gt "$dbest" ] && dbest=$dstreak
 		mkdir -p "$STATE" 2>/dev/null || true
-		printf '%s %s %s\n' "$dnum" "$dstreak" "$dbest" > "$DAILY.tmp.$$" 2>/dev/null \
-			&& mv "$DAILY.tmp.$$" "$DAILY" 2>/dev/null || rm -f "$DAILY.tmp.$$" 2>/dev/null
+		ledger_put "$DAILY" printf '%s %s %s\n' "$dnum" "$dstreak" "$dbest"
 	fi
 	rule
 	printf '  %sdaily %s%s  %s%s\n' "$B" "$day" "$N" \
@@ -1069,6 +1067,13 @@ selftest_graded() {
 	  grep -q "^zz-t/1#alpha${_tab}2${_tab}1$" "$CARDS" || exit 1
 	  grep -q "^zz-t/2#beta new${_tab}1${_tab}1$" "$CARDS" || exit 1
 	) || { echo "FAIL srs: cards_rehome"; bad=$((bad + 1)); }
+
+	# every ledger rewrite goes through ledger_put (lib/cards): busybox awk
+	# exits 0 when a write fails, so a bare `> tmp && mv` on a full disk
+	# swaps the ledger for what fitted. learn's selftest proves ledger_put.
+	grep -n '> *"\$tmp"\|> *"[^"]*\.\(tmp\|t\|new\)[."]' "$AROOT/learn" "$AROOT"/lib/* \
+		| grep -v '| cat > "$f.tmp.$$"' \
+		&& { echo "FAIL ledger: a rewrite above skips ledger_put"; bad=$((bad + 1)); }
 
 	# the in-progress ledger round-trips, and resume_target skips a passed level.
 	_first=$(level_ids | head -1)
