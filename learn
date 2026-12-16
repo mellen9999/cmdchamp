@@ -1522,12 +1522,37 @@ resume_confirm() {
 }
 
 # a line the terminal would wrap keeps its key and name, and loses the words
-# after them: on a narrow screen the menu is still one line an item
+# after them: on a narrow screen the menu is still one line an item.
+# on a screen too short for one an item -- a phone on its side, a 12-line
+# terminal -- _mi_grid lays them across without their words, in the fewest
+# columns that keep every key on screen above the prompt: the title is what
+# scrolls away. _mi_end closes the last row and goes back to one an item.
+_MI_COLS=0 _MI_N=0
+_mi_grid() { # ITEMS -- how many the menu is about to print
+	# a cell is 13: two spaces, the key, a space, nine for the name. a row
+	# stops a column short of the edge, where a terminal without xenl wraps.
+	local c=2 max=$(( (${TERM_COLS:-80} - 1) / 13 ))
+	# one an item takes the items and nine lines: header, bars, rule, prompt
+	[ "${TERM_LINES:-24}" -lt $(($1 + 9)) ] && [ "$max" -ge 2 ] || return 0
+	while [ "$c" -lt "$max" ] && [ $(( ($1 + c - 1) / c )) -gt $(( ${TERM_LINES:-24} - 2 )) ]; do
+		c=$((c + 1)); done
+	_MI_COLS=$c _MI_N=0
+}
 _mi_fit() { [ $((7 + ${#1} + (${#2} > 10 ? ${#2} : 10) + 1 + ${#3})) -le "${TERM_COLS:-80}" ]; }
-_mi() { local d=$3; _mi_fit "$@" || d=
-	printf '   %s%s%s   %s%-10s%s %s%s%s\n' "$C$B" "$1" "$N" "$W" "$2" "$N" "$D" "$d" "$N"; }
-_mi_off() { local d=$3; _mi_fit "$@" || d=
-	printf '   %s%s   %-10s %s%s\n' "$D" "$1" "$2" "$d" "$N"; }
+_mi() { _mi_put "$C$B" "$W" "$@"; }
+_mi_off() { _mi_put "$D" "$D" "$@"; }
+_mi_put() {
+	local d=$5
+	if [ "$_MI_COLS" -gt 0 ]; then
+		_MI_N=$((_MI_N + 1))
+		printf '  %s%s%s %s%-9s%s' "$1" "$3" "$N" "$2" "$4" "$N"
+		[ $((_MI_N % _MI_COLS)) -ne 0 ] || echo
+		return 0
+	fi
+	_mi_fit "$3" "$4" "$d" || d=
+	printf '   %s%s%s   %s%-10s%s %s%s%s\n' "$1" "$3" "$N" "$2" "$4" "$N" "$D" "$d" "$N"
+}
+_mi_end() { [ $((_MI_N % (_MI_COLS > 0 ? _MI_COLS : 1))) -eq 0 ] || echo; _MI_COLS=0 _MI_N=0; }
 
 # the main menu: a full-screen home you steer with one key. every mode returns
 # here rather than to the shell, so a session is a place you are in, not a
@@ -1574,6 +1599,7 @@ menu() {
 		fi
 		echo
 
+		_mi_grid 15
 		if progress_any; then _mi c continue "where you left off"
 		else _mi c "new game" "start at level 0"; fi
 		_mi p practice  "any level by number"
@@ -1594,6 +1620,7 @@ menu() {
 		_mi a autopsy   "your shell history vs the curriculum"
 		_mi h help      "usage and every command"
 		_mi q quit      ""
+		_mi_end
 		rule
 		printf '  %schoose%s ' "$D" "$N"
 		IFS= read -rsn1 k 2>/dev/null || break
