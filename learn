@@ -97,6 +97,26 @@ ref() {
 
 surface() { ls -1 "$REF" 2>/dev/null | sed 's/^dot$/./' | sort; }
 
+# catalog -- every command with its one-line summary: what `learn list` shows
+# a person. one awk over the whole corpus (not one per command: ~200 forks on
+# a phone), and a command whose page has no summary is still listed. longer
+# than the screen, it goes through less. piped, `learn list` stays bare names.
+catalog() {
+	awk 'function out(s,    n) { n = f; sub(/.*\//, "", n); if (n == "dot") n = "."; print n "\t" s; done = 1 }
+		FNR == 1 { if (f != "" && !done) out(""); f = FILENAME; blank = 0; done = 0 }
+		done { next }
+		blank && NF && $0 !~ /^\t/ { out($0); next }
+		/^$/ { blank = 1 }
+		END { if (f != "" && !done) out("") }' "$REF"/* 2>/dev/null \
+		| sort | sed 's/^/  /' | help_table > "$TMP/catalog"
+	if [ "$(wc -l < "$TMP/catalog")" -ge "${TERM_LINES:-24}" ] && command -v less >/dev/null 2>&1; then
+		{ echo "every command here; learn CMD for one. space: more, /word: find, q: quit"
+		  cat "$TMP/catalog"; } | help_table | less -R
+	else
+		cat "$TMP/catalog"
+	fi
+}
+
 search() {
 	[ $# -ge 1 ] || die "usage: learn -k KEYWORD"
 	grep -rl -i -- "$1" "$REF" 2>/dev/null | sed "s|^$REF/||" | sort | while read -r c; do
@@ -1641,7 +1661,7 @@ case "${1:-}" in
 	          hdr "$(level_field "$_id" name)" "level $(level_no "$_id")"
 	          level_field "$_id" brief | say ;;
 	-k)       shift; search "$@" ;;
-	list)     surface ;;
+	list)     if [ -t 1 ]; then catalog; else surface; fi ;;
 	stats)    stats ;;
 	selftest) selftest ;;
 	necessity) necessity ;;
