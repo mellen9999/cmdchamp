@@ -61,6 +61,24 @@ prj_ndone()   {
 	' "$PRJ_INDEX" "$PRJ_DONE" 2>/dev/null || echo 0
 }
 
+# prj_tally -- "done total projects_done projects next": programs written of
+# all, projects finished of all, and the first project with a program left
+# ("-" when none). one awk over the index and the ledger, for whichever track
+# the globals point at: the shell projects, or the c units inside c_enter.
+prj_tally() {
+	local led=$PRJ_DONE
+	[ -f "$led" ] || led=/dev/null
+	prj_index
+	awk -v ix="$PRJ_INDEX" '
+		FILENAME == ix { split($0, f, "\t"); o[++u] = f[1]; nq[f[1]] = f[3] + 0; t += f[3]; next }
+		{ n = split($0, g, "/"); i = g[2] + 0
+		  if (n == 2 && (g[1] in nq) && i >= 1 && i <= nq[g[1]] && !seen[$0]++) { d++; dd[g[1]]++ } }
+		END { nx = "-"
+		      for (k = 1; k <= u; k++) if (dd[o[k]] >= nq[o[k]]) ud++; else if (nx == "-") nx = o[k]
+		      print d + 0, t + 0, ud + 0, u + 0, nx }
+	' "$PRJ_INDEX" "$led" 2>/dev/null
+}
+
 # prj_announce LEVEL -- name every project that level's fall just opened.
 # the mirror of scn_announce, and for the same reason: a thing that unlocks
 # silently is a thing nobody finds.
