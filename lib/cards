@@ -70,12 +70,25 @@ _cards_unlock() { flock -u 8 2>/dev/null; { exec 8>&-; } 2>/dev/null; :; }
 # cat does report a short write, so the bytes go through it; both statuses
 # come back on fd 3 (no pipefail: /bin/sh may be dash). every ledger rewrite
 # in both schools comes through here, and the selftest holds that.
+# a write that did not land names its file in LEDGER_FAIL, for ledger_say
+# and the menus.
 ledger_put() {
 	local f="$1" r; shift
 	r=$( { { "$@" 2>/dev/null; echo "$?" >&3; } | cat > "$f.tmp.$$" 2>/dev/null || echo w >&3; } 3>&1 )
 	[ "$r" = 0 ] && mv "$f.tmp.$$" "$f" 2>/dev/null && return 0
 	rm -f "$f.tmp.$$" 2>/dev/null
+	LEDGER_FAIL=$f
 	return 1
+}
+
+# ledger_say -- once a session, the first time a card's progress did not
+# land. ledger_put keeps the file whole on a full or read-only disk (a phone
+# out of space, p3 gone read-only at damage), but the answers given went
+# nowhere and nothing said so; the menus carry it on from there.
+ledger_say() {
+	[ -n "${LEDGER_SAID:-}" ] && return 0
+	LEDGER_SAID=1
+	no "progress not saved -- ${LEDGER_FAIL%/*} is full or read-only"
 }
 
 # tmp_sweep -- clear what a dead run of either school left in TMPDIR. a run
@@ -195,7 +208,7 @@ card_grade() {
 		# a card missed the first time it is ever seen stays unseen -- that is
 		# what the old model did, and a row at tier 0 is a row about nothing.
 		END { if (!found && right == 1) print k, 1, n, n + 86400, 1, 1, 0 }
-	' "$CARDS"
+	' "$CARDS" || { _cards_unlock; ledger_say; return 1; }
 	_cards_unlock
 }
 
