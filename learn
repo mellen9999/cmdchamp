@@ -1144,8 +1144,11 @@ stats() {
 	hdr "mastery" "$(grep -c . "$CARDS" 2>/dev/null || echo 0) cards"
 	journey_summary
 	rule
-	printf '  %s%-28s %s%s\n' "$D" level "held / cards" "$N"
-	local sn sm pn pm lk ln lkey lid lrest ltpl lname
+	local sn sm pn pm lk ln lkey lid lrest ltpl lname sw lab="held / cards"
+	# the name column: 28 wide, or what a narrow screen leaves beside a count
+	sw=$(( ${TERM_COLS:-80} - 9 )); [ "$sw" -le 28 ] || sw=28
+	[ $((3 + sw + ${#lab})) -lt "${TERM_COLS:-80}" ] || lab=held
+	printf "  %s%-${sw}s %s%s\n" "$D" level "$lab" "$N"
 	# one pass, and the same one held_ids uses: counting by key prefix here
 	# and by rebuilt key there would be two answers to "have you still got
 	# this level", which is the drift every shared walker in here exists to
@@ -1157,8 +1160,10 @@ stats() {
 	# seconds of a phone's time before the page showed. an act header prints
 	# once, above its first level, so the mastery list reads as the same journey
 	# the climb does; the act is found as act_row finds it, the first row whose
-	# range holds the level's number. no acts file -> no headers.
-	level_ids | awk -v W="$W" -v N="$N" -v D="$D" -v G="$G" \
+	# range holds the level's number. no acts file -> no headers. a name too
+	# long for a narrow screen gives up its last words rather than wrap its
+	# count onto a line of its own.
+	level_ids | awk -v W="$W" -v N="$N" -v D="$D" -v G="$G" -v cw="${TERM_COLS:-80}" -v p="$sw" \
 		-v mf="$TMP/mastered" -v xf="$TMP/levels.index" -v af="$ACTS" '
 		BEGIN {
 			while ((getline l < mf) > 0) { split(l, f, " "); m[f[1]] = f[2] }
@@ -1175,8 +1180,11 @@ stats() {
 			v = $0; sub(/-.*/, "", v); v += 0
 			for (i = 1; i <= na; i++) if (v >= afr[i] + 0 && v <= ato[i] + 0) break
 			if (i <= na && i != cur) { cur = i; printf "\n  %s%s%s\n", D, anm[i], N }
-			n = nq[$0] + 0; h = m[$0] + 0
-			printf "  %s%-28s%s %s%s/%s%s\n", W, nm[$0], N, (h == n ? G : D), h, n, N
+			n = nq[$0] + 0; h = m[$0] + 0; t = nm[$0]
+			r = cw - 4 - length(h "/" n)
+			if (length(t) > r) { t = substr(t, 1, r + 1); if (!sub(/ [^ ]*$/, "", t)) t = substr(t, 1, r) }
+			w = length(t) > p ? length(t) : p
+			printf "  %s%-" w "s%s %s%s/%s%s\n", W, t, N, (h == n ? G : D), h, n, N
 		}'
 	# mission cards key on "scn/..." rather than a level id, so they earn
 	# their own row instead of vanishing out of every level's count above.
@@ -1184,7 +1192,7 @@ stats() {
 	$(awk -F'\t' '$1 ~ /^scn\// { c++; if ($2 == 2) m++ } END { print m + 0, c + 0 }' "$CARDS" 2>/dev/null)
 	EOF
 	if [ "${sn:-0}" -gt 0 ]; then
-		printf '  %s%-28s%s %s%s/%s%s\n' "$W" missions "$N" \
+		printf "  %s%-${sw}s%s %s%s/%s%s\n" "$W" missions "$N" \
 			"$([ "$sm" = "$sn" ] && echo "$G" || echo "$D")" "$sm" "$sn" "$N"
 	fi
 	# projects sit apart on purpose: they are not cards, they do not decay,
@@ -1193,7 +1201,7 @@ stats() {
 	$(prj_tally)
 	EOF
 	if [ "${pn:-0}" -gt 0 ]; then
-		printf '  %s%-28s%s %s%s/%s%s\n' "$W" projects "$N" \
+		printf "  %s%-${sw}s%s %s%s/%s%s\n" "$W" projects "$N" \
 			"$([ "$pm" = "$pn" ] && echo "$G" || echo "$D")" "$pm" "$pn" "$N"
 	fi
 	# the cards that keep getting away. everything above this line says where
@@ -1203,9 +1211,11 @@ stats() {
 	# the daily's own streak: consecutive UTC days answered correctly, and the
 	# best run so far. only shown once the daily has ever been played.
 	if [ -f "$DAILY" ]; then
-		local _dd _ds _db; read -r _dd _ds _db < "$DAILY" 2>/dev/null || true
-		[ -n "${_ds:-}" ] && printf '  %s%-28s%s %s%s%s  %sbest %s%s\n' \
-			"$W" "daily streak" "$N" "$G" "${_ds:-0}" "$N" "$D" "${_db:-0}" "$N"
+		local _dd _ds _db _bs; read -r _dd _ds _db < "$DAILY" 2>/dev/null || true
+		_bs="  ${D}best ${_db:-0}"
+		[ $((3 + sw + ${#_ds} + 7 + ${#_db})) -lt "${TERM_COLS:-80}" ] || _bs=
+		[ -n "${_ds:-}" ] && printf "  %s%-${sw}s%s %s%s%s%s%s\n" \
+			"$W" "daily streak" "$N" "$G" "${_ds:-0}" "$N" "$_bs" "$N"
 	fi
 	lk=$(cards_leeches 3 | head -5)
 	if [ -n "$lk" ]; then
@@ -1488,7 +1498,7 @@ new_game() {
 # one thing the menu had no way to do -- throw the whole run away and start
 # over at level 0 (n).
 resume_confirm() {
-	local id k n nq fp lname held=0 fresh=0
+	local id k n nq fp lname held=0 fresh=0 where sep=' -- ' keys
 	id=$(resume_target) || { resume; return 0; }
 	progress_any || fresh=1
 	n=${id%%-*}; n=${n#0}
@@ -1498,20 +1508,23 @@ resume_confirm() {
 	if [ "$held" = 1 ] && [ -z "$INPROG_LEFT" ]; then
 		# nothing owed means the cards are done and the boss is what is left.
 		# "37 of 37 answered" is true and says none of that.
-		printf '  %slevel %s  %s%s %s-- at the boss, %s of %s correct%s\n' \
-			"$W" "$n" "$lname" "$N" "$D" "$INPROG_RIGHT" "$nq" "$N"
+		where="at the boss, $INPROG_RIGHT of $nq correct"
 	elif [ "$held" = 1 ]; then
-		printf '  %slevel %s  %s%s %s-- %s of %s answered, %s correct%s\n' \
-			"$W" "$n" "$lname" "$N" "$D" "$INPROG_DONE" "$nq" "$INPROG_RIGHT" "$N"
+		where="$INPROG_DONE of $nq answered, $INPROG_RIGHT correct"
 	else
-		printf '  %slevel %s  %s%s %s-- %s questions, from the top%s\n' \
-			"$W" "$n" "$lname" "$N" "$D" "$nq" "$N"
+		where="$nq questions, from the top"
 	fi
-	if [ "$fresh" = 1 ]; then
-		printf '  %senter starts   any other key back%s ' "$W" "$N"
-	else
-		printf '  %senter continues   n starts over (wipes)   any other key back%s ' "$W" "$N"
+	if [ "$fresh" = 1 ]; then keys="enter starts   any other key back"
+	else keys="enter continues   n starts over (wipes)   any other key back"; fi
+	# what runs off the right edge goes to a line of its own: the terminal cut
+	# "from the top" at a 40-column edge as "th" and "e top"
+	[ $((10 + ${#n} + ${#lname} + 4 + ${#where})) -lt "${TERM_COLS:-80}" ] || sep="$NL    "
+	if [ $((2 + ${#keys})) -ge "${TERM_COLS:-80}" ]; then
+		while case $keys in *'   '*) ;; *) false ;; esac; do
+			keys="${keys%%   *}$NL  ${keys#*   }"; done
 	fi
+	printf '  %slevel %s  %s%s%s%s%s%s\n' "$W" "$n" "$lname" "$N" "$D" "$sep" "$where" "$N"
+	printf '  %s%s%s ' "$W" "$keys" "$N"
 	IFS= read -rsn1 k 2>/dev/null || return 0
 	echo
 	case "$k" in
