@@ -125,6 +125,14 @@ _ui_tier "${TERM:-dumb}"
 [ -z "${NO_COLOR:-}" ] || _tier=none
 [ -t 1 ] || _tier=none
 
+# the control characters this file is built from, made in ONE subshell: a
+# $(printf) apiece was twenty forks before the first screen drew, a fifth of a
+# second on a phone. ESC opens every sequence below; HI and LIT are the two
+# in-band marks (further down), EOT the Ctrl-D a raw read sees.
+read -r ESC HI1 HI2 LIT1 LIT2 EOT <<EOF
+$(printf '\033 \001 \002 \005 \006 \004')
+EOF
+
 # _ui_colours TIER -- the whole palette, and a function for the same reason the
 # three marks are: a value set inline with the tier cannot be asserted without a
 # terminal, and the build runs the selftest under NO_COLOR, where every one of
@@ -136,7 +144,7 @@ _ui_colours() {
 		N= B= V= BL= R= G= Y= M= C= W= D=
 		return 0
 	fi
-	N=$(printf '\033[0m')  B=$(printf '\033[1m')  V=$(printf '\033[7m')
+	N="${ESC}[0m"  B="${ESC}[1m"  V="${ESC}[7m"
 	# the fourth attribute a vt320 has, and the only one nothing wanted. it
 	# is unreadable under anything you have to read, which is exactly what
 	# makes it right for two digits counting down and nothing else.
@@ -149,18 +157,18 @@ _ui_colours() {
 	# clock's last five seconds are red AND blinking AND two digits counting
 	# down, and the red and the digits are what carry it locally. blink alone
 	# would be a signal that does not exist where it matters most.
-	BL=$(printf '\033[5m')
+	BL="${ESC}[5m"
 	if [ "$1" = colour ]; then
-		R=$(printf '\033[31m')
-		G=$(printf '\033[32m')
-		Y=$(printf '\033[33m')
-		M=$(printf '\033[35m')
-		C=$(printf '\033[36m')
-		W=$(printf '\033[37m')
+		R="${ESC}[31m"
+		G="${ESC}[32m"
+		Y="${ESC}[33m"
+		M="${ESC}[35m"
+		C="${ESC}[36m"
+		W="${ESC}[37m"
 		# dim has to name a colour. a bare \033[2m keeps the terminal's DEFAULT
 		# foreground, which under most schemes is brighter than the 37 live text
 		# uses -- the quiet rows then read as the loudest thing on the screen.
-		D=$(printf '\033[90m')
+		D="${ESC}[90m"
 	else
 		# the loud half reverses, the quiet half bolds. dim is the exception: a
 		# vt-series terminal has no faint, so quiet text is simply NOT bold --
@@ -189,8 +197,8 @@ _ui_colours "$_tier"
 _ui_head() {
 	case "$1" in
 		none) U= ;;
-		mono) U=$(printf '\033[1;4m') ;;
-		*)    U=$(printf '\033[1;4;34m') ;;
+		mono) U="${ESC}[1;4m" ;;
+		*)    U="${ESC}[1;4;34m" ;;
 	esac
 }
 _ui_head "$_tier"
@@ -229,15 +237,14 @@ _ui_head "$_tier"
 # only close available is "all off". the alternative is a reset the floor cannot
 # parse, so the span ends early and the line is still readable. if you ever
 # reach for 24m to fix a nested span, that is what you are trading away.
-HI1=$(printf '\001')
-HI2=$(printf '\002')
+# HI1 and HI2 are \001 and \002, read in with ESC above.
 
 # _ui_hi TIER -- a function for the same reason _ui_tier is one: so the one
 # thing that must be identical across tiers can be asserted without a terminal.
 _ui_hi() {
 	case "$1" in
 		none) HI_ON="'"                  HI_OFF="'" ;;
-		*)    HI_ON=$(printf '\033[0;7m') HI_OFF=    ;;
+		*)    HI_ON="${ESC}[0;7m"  HI_OFF=    ;;
 	esac
 }
 _ui_hi "$_tier"
@@ -307,16 +314,15 @@ hi_strip() { tr -d "$HI1$HI2"; }
 # (`755`, `rwxr-xr-x`). not English that happens to be a command name -- "it
 # walks a tree and tests every entry" is prose, "`find` searches FOR them" is
 # the command -- and not jargon: stdin, glob and regex are words, not literals.
-LIT1=$(printf '\005')
-LIT2=$(printf '\006')
+# LIT1 and LIT2 are \005 and \006, read in with ESC above.
 
 # _ui_lit TIER -- a function for the same reason _ui_hi is one: the two marks
 # must never converge, and that can only be asserted without a terminal.
 _ui_lit() {
 	case "$1" in
 		none) LIT_ON='`'                       LIT_OFF='`' ;;
-		mono) LIT_ON=$(printf '\033[0;4m')     LIT_OFF= ;;
-		*)    LIT_ON=$(printf '\033[0;4;36m')  LIT_OFF= ;;
+		mono) LIT_ON="${ESC}[0;4m"     LIT_OFF= ;;
+		*)    LIT_ON="${ESC}[0;4;36m"  LIT_OFF= ;;
 	esac
 }
 _ui_lit "$_tier"
@@ -354,7 +360,7 @@ expand() { hi_expand "${1:-}" | lit_expand "${1:-}"; }
 if [ "$_csi" = 0 ] || [ ! -t 1 ]; then
 	SYNC_BEG= SYNC_END=
 else
-	SYNC_BEG=$(printf '\033[?2026h') SYNC_END=$(printf '\033[?2026l')
+	SYNC_BEG="${ESC}[?2026h" SYNC_END="${ESC}[?2026l"
 fi
 
 # does this terminal speak UTF-8? no TERM name can answer that -- the encoding
@@ -412,7 +418,7 @@ fi
 # Ctrl-D. under -icanon the terminal stops turning it into end-of-file and
 # hands it over as a byte like any other, so the one place that reads a bare
 # keypress has to recognise it -- the help screen says Ctrl-D leaves.
-EOT=$(printf '\004')
+# EOT is \004, read in with ESC above.
 
 # a literal newline. $(printf '\n') cannot produce one -- command substitution
 # strips them -- so it is written out.
