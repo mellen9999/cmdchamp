@@ -508,7 +508,10 @@ PROMPT_NORM=$(printf '%s%s%s%s ' "$N" "$V" "$PROMPT_CH" "$N")
 # the one with no attributes at all, which is the only kind of mark this file
 # is allowed to rely on.
 hdr() {
-	printf '\n%s%s%s %s\n' "$B" "$1" "$N" "${D}$2$N"
+	# the subtitle takes a line of its own where the two would run past the
+	# edge: a level's name and its count wrapped mid-word at 40 columns
+	local s=' '; [ $((${#1} + 1 + ${#2})) -lt "${TERM_COLS:-80}" ] || s=$NL
+	printf '\n%s%s%s%s%s\n' "$B" "$1" "$N" "$s" "${D}$2$N"
 	rule
 }
 
@@ -727,6 +730,71 @@ bar() {
 	printf '%s' "$D"
 	while [ "$i" -lt "$w" ]; do printf '%s' "$BAR_E"; i=$((i + 1)); done
 	printf '%s' "$N"
+}
+
+# ---- a home menu: both schools draw theirs with these ----------------------
+
+# held_line HELD TOTAL BEATEN -- the progress line under the title. the bar
+# gives way first on a narrow screen, so the line never wraps.
+held_line() {
+	local w=$(( ${TERM_COLS:-80} - 25 ))
+	[ "$w" -le 20 ] || w=20; [ "$w" -ge 5 ] || w=5
+	printf '  '; bar "$1" "$2" "$w"
+	printf ' %s%s/%s held%s  %s(%s beaten)%s\n' "$D" "$1" "$2" "$N" "$D" "$3" "$N"
+}
+
+# _mi KEY NAME WORDS -- one item; _mi_off the same, dimmed, for one locked.
+# a line the terminal would wrap keeps its key and name, and loses the words
+# after them: on a narrow screen the menu is still one line an item.
+# on a screen too short for one an item -- a phone on its side, a 12-line
+# terminal -- _mi_grid lays them across without their words, in the fewest
+# columns that keep every key on screen above the prompt: the title is what
+# scrolls away. _mi_end closes the last row and goes back to one an item.
+_MI_COLS=0 _MI_N=0
+_mi_grid() { # ITEMS -- how many the menu is about to print
+	# a cell is 13: two spaces, the key, a space, nine for the name. a row
+	# stops a column short of the edge, where a terminal without xenl wraps.
+	local c=2 max=$(( (${TERM_COLS:-80} - 1) / 13 ))
+	# one an item takes the items and nine lines: header, bars, rule, prompt
+	[ "${TERM_LINES:-24}" -lt $(($1 + 9)) ] && [ "$max" -ge 2 ] || return 0
+	while [ "$c" -lt "$max" ] && [ $(( ($1 + c - 1) / c )) -gt $(( ${TERM_LINES:-24} - 2 )) ]; do
+		c=$((c + 1)); done
+	_MI_COLS=$c _MI_N=0
+}
+_mi_fit() { [ $((7 + ${#1} + (${#2} > 10 ? ${#2} : 10) + 1 + ${#3})) -le "${TERM_COLS:-80}" ]; }
+_mi() { _mi_put "$C$B" "$W" "$@"; }
+# a locked item is one dim run, not three: fewer bytes down a serial line
+_mi_off() { _mi_put "$D" - "$@"; }
+_mi_put() {
+	local d=$5
+	if [ "$_MI_COLS" -gt 0 ]; then
+		_MI_N=$((_MI_N + 1))
+		if [ "$2" = - ]; then printf '  %s%s %-9s%s' "$1" "$3" "$4" "$N"
+		else printf '  %s%s%s %s%-9s%s' "$1" "$3" "$N" "$2" "$4" "$N"; fi
+		[ $((_MI_N % _MI_COLS)) -ne 0 ] || echo
+		return 0
+	fi
+	_mi_fit "$3" "$4" "$d" || d=
+	if [ "$2" = - ]; then printf '   %s%s   %-10s %s%s\n' "$1" "$3" "$4" "$d" "$N"
+	else printf '   %s%s%s   %s%-10s%s %s%s%s\n' "$1" "$3" "$N" "$2" "$4" "$N" "$D" "$d" "$N"; fi
+}
+_mi_end() { [ $((_MI_N % (_MI_COLS > 0 ? _MI_COLS : 1))) -eq 0 ] || echo; _MI_COLS=0 _MI_N=0; }
+
+# place_prompt WORD NUM NAME WHERE FRESH -- continue's question: which level
+# (or mission) and how far in, then the keys. continue was the one key that
+# committed on press; n throws the run away, and says so -- "(Y/n)" read as
+# "no, go back". what runs off the right edge goes to a line of its own: the
+# terminal cut "from the top" at a 40-column edge as "th" and "e top".
+place_prompt() {
+	local sep=' -- ' keys="enter continues   n starts over (wipes)   any other key back"
+	[ "$5" = 1 ] && keys="enter starts   any other key back"
+	[ $((9 + ${#1} + ${#2} + ${#3} + ${#4})) -lt "${TERM_COLS:-80}" ] || sep="$NL    "
+	if [ $((2 + ${#keys})) -ge "${TERM_COLS:-80}" ]; then
+		while case $keys in *'   '*) ;; *) false ;; esac; do
+			keys="${keys%%   *}$NL  ${keys#*   }"; done
+	fi
+	printf '  %s%s %s  %s%s%s%s%s%s\n' "$W" "$1" "$2" "$3" "$N" "$D" "$sep" "$4" "$N"
+	printf '  %s%s%s ' "$W" "$keys" "$N"
 }
 
 # the top bar: bold title, dim subtitle, then a green progress bar with its

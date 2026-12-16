@@ -1498,7 +1498,7 @@ new_game() {
 # one thing the menu had no way to do -- throw the whole run away and start
 # over at level 0 (n).
 resume_confirm() {
-	local id k n nq fp lname held=0 fresh=0 where sep=' -- ' keys
+	local id k n nq fp lname held=0 fresh=0 where
 	id=$(resume_target) || { resume; return 0; }
 	progress_any || fresh=1
 	n=${id%%-*}; n=${n#0}
@@ -1514,17 +1514,7 @@ resume_confirm() {
 	else
 		where="$nq questions, from the top"
 	fi
-	if [ "$fresh" = 1 ]; then keys="enter starts   any other key back"
-	else keys="enter continues   n starts over (wipes)   any other key back"; fi
-	# what runs off the right edge goes to a line of its own: the terminal cut
-	# "from the top" at a 40-column edge as "th" and "e top"
-	[ $((10 + ${#n} + ${#lname} + 4 + ${#where})) -lt "${TERM_COLS:-80}" ] || sep="$NL    "
-	if [ $((2 + ${#keys})) -ge "${TERM_COLS:-80}" ]; then
-		while case $keys in *'   '*) ;; *) false ;; esac; do
-			keys="${keys%%   *}$NL  ${keys#*   }"; done
-	fi
-	printf '  %slevel %s  %s%s%s%s%s%s\n' "$W" "$n" "$lname" "$N" "$D" "$sep" "$where" "$N"
-	printf '  %s%s%s ' "$W" "$keys" "$N"
+	place_prompt level "$n" "$lname" "$where" "$fresh"
 	IFS= read -rsn1 k 2>/dev/null || return 0
 	echo
 	case "$k" in
@@ -1534,44 +1524,11 @@ resume_confirm() {
 	return 0
 }
 
-# a line the terminal would wrap keeps its key and name, and loses the words
-# after them: on a narrow screen the menu is still one line an item.
-# on a screen too short for one an item -- a phone on its side, a 12-line
-# terminal -- _mi_grid lays them across without their words, in the fewest
-# columns that keep every key on screen above the prompt: the title is what
-# scrolls away. _mi_end closes the last row and goes back to one an item.
-_MI_COLS=0 _MI_N=0
-_mi_grid() { # ITEMS -- how many the menu is about to print
-	# a cell is 13: two spaces, the key, a space, nine for the name. a row
-	# stops a column short of the edge, where a terminal without xenl wraps.
-	local c=2 max=$(( (${TERM_COLS:-80} - 1) / 13 ))
-	# one an item takes the items and nine lines: header, bars, rule, prompt
-	[ "${TERM_LINES:-24}" -lt $(($1 + 9)) ] && [ "$max" -ge 2 ] || return 0
-	while [ "$c" -lt "$max" ] && [ $(( ($1 + c - 1) / c )) -gt $(( ${TERM_LINES:-24} - 2 )) ]; do
-		c=$((c + 1)); done
-	_MI_COLS=$c _MI_N=0
-}
-_mi_fit() { [ $((7 + ${#1} + (${#2} > 10 ? ${#2} : 10) + 1 + ${#3})) -le "${TERM_COLS:-80}" ]; }
-_mi() { _mi_put "$C$B" "$W" "$@"; }
-_mi_off() { _mi_put "$D" "$D" "$@"; }
-_mi_put() {
-	local d=$5
-	if [ "$_MI_COLS" -gt 0 ]; then
-		_MI_N=$((_MI_N + 1))
-		printf '  %s%s%s %s%-9s%s' "$1" "$3" "$N" "$2" "$4" "$N"
-		[ $((_MI_N % _MI_COLS)) -ne 0 ] || echo
-		return 0
-	fi
-	_mi_fit "$3" "$4" "$d" || d=
-	printf '   %s%s%s   %s%-10s%s %s%s%s\n' "$1" "$3" "$N" "$2" "$4" "$N" "$D" "$d" "$N"
-}
-_mi_end() { [ $((_MI_N % (_MI_COLS > 0 ? _MI_COLS : 1))) -eq 0 ] || echo; _MI_COLS=0 _MI_N=0; }
-
 # the main menu: a full-screen home you steer with one key. every mode returns
 # here rather than to the shell, so a session is a place you are in, not a
 # series of commands you retype. non-interactive callers never reach it.
 menu() {
-	local k p t h id due unlocked=1 j_ars _bw
+	local k p t h id due unlocked=1 j_ars
 	level_ids > "$TMP/ids"
 	t=$(grep -c . "$TMP/ids")
 	# the arsenal's count, asked once: this menu exec's into the arsenal, so it
@@ -1597,10 +1554,7 @@ menu() {
 
 		cls
 		hdr "learn" "the shell, one card at a time"
-		# the bar gives way first on a narrow screen, so its line never wraps
-		_bw=$(( ${TERM_COLS:-80} - 25 )); [ "$_bw" -le 20 ] || _bw=20; [ "$_bw" -ge 5 ] || _bw=5
-		printf '  '; bar "$h" "$t" "$_bw"
-		printf ' %s%s/%s held%s  %s(%s beaten)%s\n' "$D" "$h" "$t" "$N" "$D" "$p" "$N"
+		held_line "$h" "$t" "$p"
 		# the other two ladders, so the front door is the whole mountain and not
 		# just the fort's own levels.
 		journey_also "$j_ars"
