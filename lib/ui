@@ -582,6 +582,37 @@ say() {
 		| sed -e 's/ *$//' -e '/./s/^/  /' | expand
 }
 
+# help_table -- stdin to stdout, every line kept inside the screen: the help
+# pages. a line holding a tab is a row, "what<TAB>what it does". the rows of one
+# paragraph line up, their first column two past its widest, and a description
+# too long for the screen wraps at a word, under itself; where that would
+# leave it fewer than 24 columns it starts a line of its own, four in. a line
+# with no tab is prose, wrapped at a word under its own indent. written as one
+# string a row, help ran past 80 columns and the terminal cut words in two.
+help_table() {
+	awk -v w="$(( (COLS < TERM_COLS ? COLS : TERM_COLS) - 1 ))" '
+	function fill(text, line, ind,    tok) {
+		while (match(text, /^ *[^ ]+/)) {
+			tok = substr(text, 1, RLENGTH); text = substr(text, RLENGTH + 1)
+			if (line ~ /^ *$/) { sub(/^ +/, "", tok); line = line tok }
+			else if (length(line) + length(tok) <= w) line = line tok
+			else { print line; sub(/^ +/, "", tok); line = ind tok }
+		}
+		print line
+	}
+	{ L[NR] = $0; P[NR] = p; if ($0 == "") p++
+	  t = index($0, "\t"); if (t && t + 1 > cw[p] + 0) cw[p] = t + 1 }
+	END {
+		for (i = 1; i <= NR; i++) {
+			l = L[i]; t = index(l, "\t")
+			if (!t) { match(l, /^ */); s = substr(l, 1, RLENGTH); fill(substr(l, RLENGTH + 1), s, s); continue }
+			c = cw[P[i]]
+			if (w - c < 24) { print substr(l, 1, t - 1); fill(substr(l, t + 1), "    ", "    ") }
+			else fill(substr(l, t + 1), sprintf("%-" c "s", substr(l, 1, t - 1)), sprintf("%" c "s", ""))
+		}
+	}'
+}
+
 # reflow -- prose lines joined back into paragraphs, for say or wrap to break
 # at the screen's width: briefs and lessons are written at 70-76 columns, and
 # cut again at a phone's 52 every other line came out a stub. a line joins the
