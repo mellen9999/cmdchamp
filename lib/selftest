@@ -456,6 +456,22 @@ selftest() {
 		| grep -v '/lib/selftest:\|| cat > "$f.tmp.$$"' >&2
 	) || { echo "FAIL ledger: a full disk cut the card file short, or a rewrite skips ledger_put" >&2; bad=$((bad+1)); }
 
+	# tmp_sweep clears a dead run's scratch tree and leaves a live one's, a
+	# name with no pid in it, and a symlink: a run that died past its EXIT
+	# trap left ~2MB a time, in RAM on the fort. the dead pids are past the
+	# kernel's ceiling (2^22), so no live process can ever hold one
+	( TMPDIR="$TMP/sweep"; mkdir -p "$TMPDIR" || exit 1
+	  for _d in learn.4194399.a arslearn.4194398.b arsjail.4194397.c learn-sb.4194396 \
+	            "learn.$$.live" learn.nopid; do mkdir "$TMPDIR/$_d" || exit 1; done
+	  : > "$TMPDIR/learn.4194399.a/f"; ln -s "$TMP" "$TMPDIR/learn.4194395.link"
+	  tmp_sweep
+	  for _d in learn.4194399.a arslearn.4194398.b arsjail.4194397.c learn-sb.4194396; do
+		[ -e "$TMPDIR/$_d" ] && exit 1
+	  done
+	  [ -d "$TMPDIR/learn.$$.live" ] && [ -L "$TMPDIR/learn.4194395.link" ] && [ -d "$TMPDIR/learn.nopid" ] || exit 1
+	  [ -d "$TMP" ] || exit 1
+	) || { echo "FAIL tmp_sweep: a dead run's tree was kept, or a live one's was cleared" >&2; bad=$((bad+1)); }
+
 	# the home screen on a fresh install: nothing but the menu may reach it.
 	# a stray shell diagnostic is a message from a place that had no business
 	# speaking, and the same text twice is one row's problem announced by

@@ -78,6 +78,29 @@ ledger_put() {
 	return 1
 }
 
+# tmp_sweep -- clear what a dead run of either school left in TMPDIR. a run
+# killed past its EXIT trap (kill -9, a crash, the power) left its scratch
+# tree, ~2MB, and an arsenal jail's tmpfs of copied tools stayed mounted:
+# RAM, on the fort, until the next boot. each name carries its run's pid;
+# only a real directory of ours (or the sandbox user's, under the drop)
+# whose pid is gone is cleared, and never while a jail is mounted in it.
+tmp_sweep() {
+	local d p t="${TMPDIR:-/tmp}"
+	for d in "$t"/learn.* "$t"/learn-sb.* "$t"/arslearn.* "$t"/arsjail.*; do
+		[ -d "$d" ] && [ ! -L "$d" ] || continue
+		p=${d##*/}; p=${p#*.}; p=${p%%.*}
+		case "$p" in ''|*[!0-9]*) continue ;; esac
+		kill -0 "$p" 2>/dev/null && continue
+		[ -O "$d" ] || { [ -n "${DROP:-}" ] && [ "$(stat -c %U "$d" 2>/dev/null)" = nobody ]; } || continue
+		if mountpoint -q "$d/bin" 2>/dev/null; then
+			umount -l "$d/bin" 2>/dev/null
+			mountpoint -q "$d/bin" 2>/dev/null && continue
+		fi
+		rm -rf "$d" 2>/dev/null
+	done
+	return 0
+}
+
 # a card is keyed by the TEMPLATE, not the rendered prompt. the roll changes
 # the filenames every time; what you are learning is the shape of the question,
 # so `list %dir% in long format` is one card however it renders.

@@ -27,12 +27,14 @@ LEVELS="$ROOT/levels"
 VS="$ROOT/vs"
 SHELLBIN="${LEARN_SH:-/bin/sh}"
 STATE="${XDG_STATE_HOME:-$HOME/.local/state}/learn"
-TMP="${TMPDIR:-/tmp}/learn.$$"
 
 die() { echo "learn: $*" >&2; exit 1; }
 [ -d "$REF" ] || die "no corpus at $REF"
 
-mkdir -p "$TMP" 2>/dev/null || die "cannot create $TMP"
+# a name no one could have made first (mktemp), with this run's pid in it, so
+# a later run can tell a dead one's leftovers from a live one's (tmp_sweep)
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/learn.$$.XXXXXX" 2>/dev/null) \
+	|| die "cannot create a scratch directory in ${TMPDIR:-/tmp}"
 # the INT/TERM handlers EXIT. the old one only removed $TMP and let the script
 # run on -- every block load after a ctrl-c failed, every remaining question
 # was graded wrong against a blank reveal. the tty is put back too: a kill
@@ -49,6 +51,9 @@ trap cleanup EXIT
 on_int() { [ -t 0 ] && stty sane 2>/dev/null; cleanup; trap - EXIT; exit 130; }
 trap on_int INT
 trap 'cleanup; trap - EXIT; exit 143' TERM
+# a hangup is the terminal going away: a phone's session swiped closed, a
+# serial line pulled. it ended learn past its EXIT trap and left the tree.
+trap 'cleanup; trap - EXIT; exit 129' HUP
 
 for _l in ui ctx grade fixtures cards coach chal edit scenarios projects ctrack autopsy fumble panel explain lint corpus selftest; do
 	[ -f "$ROOT/lib/$_l" ] || die "missing lib/$_l"
@@ -1326,6 +1331,7 @@ MODE=learn
 # session stats -- the game layer. streak is consecutive correct; the summary at
 # the end turns a study session into a run you can beat next time.
 S_RIGHT=0; S_WRONG=0; S_STREAK=0; S_BEST=0; S_START=$(date +%s 2>/dev/null || echo 0)
+tmp_sweep
 cards_init
 migrate
 cards_rehome
