@@ -506,9 +506,11 @@ ask() {                      # ask LEVEL INDEX ; returns 0 right, 1 wrong, 2 qui
 	# answer itself, which you then type (rescue_text, lib/coach).
 	# leaving is the typed word `quit` or Ctrl-C / Ctrl-D -- in help, not here.
 	if [ "$MODE" = learn ]; then
-		note "type the command, enter checks it"
-		note "? enter: hint${SEP}tab: ref${ASK_BRIEF:+${SEP}brief: the lesson}${SEP}quit: leave"
-		Q_ROWS=$(( Q_ROWS + 2 ))
+		# counted as drawn: on a narrow screen the second one takes two rows
+		_said=$(note "type the command, enter checks it"
+			note "? enter: hint${SEP}tab: ref${ASK_BRIEF:+${SEP}brief: the lesson}${SEP}quit: leave")
+		printf '%s\n' "$_said"
+		Q_ROWS=$(( Q_ROWS + $(printf '%s\n' "$_said" | _prows "${TERM_COLS:-80}") ))
 	fi
 
 	case "$MODE" in
@@ -1064,19 +1066,23 @@ arsenal_count() {
 # arsenal is not set up here. a track with nothing in it still prints, at 0, so
 # the mountain's shape is visible from the first boot.
 journey_also() {
-	local ars="$1" cud cut am an
+	local ars="$1" cud cut am an w sep='   '
 	read -r cud cut <<-EOF
 	$(c_progress)
 	EOF
+	# the arsenal's half goes to a line of its own where the two would wrap
+	w="${cud:-0}${cut:-0}"
+	if [ -n "$ars" ]; then w="$w$ars        "; else w="${w}set up p3 to unlock"; fi
+	[ $((31 + ${#w})) -le "${TERM_COLS:-80}" ] || sep="$NL  "
 	printf '  %sc track%s %s%s/%s%s units' "$D" "$N" \
 		"$([ "${cud:-0}" -gt 0 ] && [ "$cud" = "$cut" ] && echo "$G" || echo "$D")" \
 		"${cud:-0}" "${cut:-0}" "$N"
 	if [ -n "$ars" ]; then
 		am=${ars%% *}; an=${ars##* }
-		printf '   %sarsenal%s %s%s/%s%s missions' "$D" "$N" \
+		printf '%s%sarsenal%s %s%s/%s%s missions' "$sep" "$D" "$N" \
 			"$([ "$am" = "$an" ] && echo "$G" || echo "$D")" "$am" "$an" "$N"
 	else
-		printf '   %sarsenal%s %sset up p3 to unlock%s' "$D" "$N" "$D" "$N"
+		printf '%s%sarsenal%s %sset up p3 to unlock%s' "$sep" "$D" "$N" "$D" "$N"
 	fi
 	echo
 }
@@ -1485,14 +1491,19 @@ resume_confirm() {
 	return 0
 }
 
-_mi() { printf '   %s%s%s   %s%-10s%s %s%s%s\n' "$C$B" "$1" "$N" "$W" "$2" "$N" "$D" "$3" "$N"; }
-_mi_off() { printf '   %s%s   %-10s %s%s\n' "$D" "$1" "$2" "$3" "$N"; }
+# a line the terminal would wrap keeps its key and name, and loses the words
+# after them: on a narrow screen the menu is still one line an item
+_mi_fit() { [ $((7 + ${#1} + (${#2} > 10 ? ${#2} : 10) + 1 + ${#3})) -le "${TERM_COLS:-80}" ]; }
+_mi() { local d=$3; _mi_fit "$@" || d=
+	printf '   %s%s%s   %s%-10s%s %s%s%s\n' "$C$B" "$1" "$N" "$W" "$2" "$N" "$D" "$d" "$N"; }
+_mi_off() { local d=$3; _mi_fit "$@" || d=
+	printf '   %s%s   %-10s %s%s\n' "$D" "$1" "$2" "$d" "$N"; }
 
 # the main menu: a full-screen home you steer with one key. every mode returns
 # here rather than to the shell, so a session is a place you are in, not a
 # series of commands you retype. non-interactive callers never reach it.
 menu() {
-	local k p t h id due unlocked=1 j_ars
+	local k p t h id due unlocked=1 j_ars _bw
 	level_ids > "$TMP/ids"
 	t=$(grep -c . "$TMP/ids")
 	# the arsenal's count, asked once: this menu exec's into the arsenal, so it
@@ -1518,7 +1529,9 @@ menu() {
 
 		cls
 		hdr "learn" "the shell, one card at a time"
-		printf '  '; bar "$h" "$t" 20
+		# the bar gives way first on a narrow screen, so its line never wraps
+		_bw=$(( ${TERM_COLS:-80} - 25 )); [ "$_bw" -le 20 ] || _bw=20; [ "$_bw" -ge 5 ] || _bw=5
+		printf '  '; bar "$h" "$t" "$_bw"
 		printf ' %s%s/%s held%s  %s(%s beaten)%s\n' "$D" "$h" "$t" "$N" "$D" "$p" "$N"
 		# the other two ladders, so the front door is the whole mountain and not
 		# just the fort's own levels.

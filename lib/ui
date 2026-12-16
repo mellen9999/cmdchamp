@@ -550,9 +550,28 @@ wrap() {
 # wrap keeps the space it broke on, because it must agree with fold -s (G50
 # measures briefs with the host's fold); what is printed drops it, or every
 # wrapped line ends in a blank that a copy or a narrow terminal trips on.
+#
+# on a screen narrower than the text was written for, the lines are joined back
+# into paragraphs first (reflow); at 78 columns and up the text is wrapped as
+# it was written, line by line, which is what G50 measures.
 say() {
-	fence | wrap $(( COLS < 78 ? COLS - 2 : 76 )) \
+	if [ "${COLS:-80}" -lt 78 ]; then reflow; else cat; fi \
+		| fence | wrap $(( COLS < 78 ? COLS - 2 : 76 )) \
 		| sed -e 's/ *$//' -e '/./s/^/  /' | expand
+}
+
+# reflow -- prose lines joined back into paragraphs, for say or wrap to break
+# at the screen's width: briefs and lessons are written at 70-76 columns, and
+# cut again at a phone's 52 every other line came out a stub. a line joins the
+# one before it only when that one ran long (the author wrapped it); a short
+# line is a break they meant -- a list of cases, an example. a blank line,
+# code (indented), a `- ` item and a line that is one `literal` stand alone.
+reflow() {
+	awk '
+		/^$/ || /^[ \t]/ || /^- / || /^`[^`]*`[.,;]?$/ { if (p != "") print p; p = ""; print; n = 0; next }
+		{ if (p != "" && n >= 45) p = p " " $0; else { if (p != "") print p; p = $0 }; n = length($0) }
+		END { if (p != "") print p }
+	'
 }
 
 # _ref_rows FILE -- the page with every flag row tab-separated. busybox writes
@@ -653,7 +672,11 @@ ref_page() {
 
 ok()   { printf '  %s+%s %s\n' "$G" "$N" "$1"; }
 no()   { printf '  %s-%s %s\n' "$R" "$N" "$1"; }
-note() { printf '  %s%s%s\n' "$D" "$1" "$N"; }
+# a note longer than the screen breaks between words, not where the edge falls
+note() {
+	if [ "${#1}" -le $(( ${TERM_COLS:-80} - 2 )) ]; then printf '  %s%s%s\n' "$D" "$1" "$N"
+	else printf '%s\n' "$1" | wrap $(( ${TERM_COLS:-80} - 2 )) | sed -e 's/ *$//' -e "s/^/  $D/" -e "s/\$/$N/"; fi
+}
 
 # the answer a miss or a skip reveals, shown the way you would have typed it:
 # a dim prompt at the far left, the command in yellow -- the same shape as the
