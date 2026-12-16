@@ -46,7 +46,7 @@ GRACE_DAYS=14
 cards_init() {
 	mkdir -p "$STATE" 2>/dev/null || :
 	: > "$SESSION_SEEN"
-	[ -f "$CARDS" ] || : > "$CARDS" 2>/dev/null || :
+	[ -f "$CARDS" ] || command : 2>/dev/null > "$CARDS" || :
 }
 
 # every rewrite of the card file goes through a same-directory rename (a cp
@@ -60,8 +60,13 @@ cards_init() {
 # /dev/null for the rest of its life -- every die, every selftest FAIL line,
 # gone from the first lock onward, leaving a bad count with no reason beside
 # it. inside a group the redirection lasts only as long as the group.
-_cards_lock()   { { exec 8>>"$CARDS.lock"; } 2>/dev/null && flock -x 8 2>/dev/null; :; }
-_cards_unlock() { flock -u 8 2>/dev/null; { exec 8>&-; } 2>/dev/null; :; }
+# `command` is load-bearing too: exec and : are special builtins, and one
+# whose redirection fails ends a non-interactive shell outright (ash, dash) --
+# on a read-only or full state dir the first grade killed learn mid-question,
+# braces, 2>/dev/null and `|| :` or not. through `command` the failure is a
+# status. both selftests hold every one aimed at the state dir to this.
+_cards_lock()   { { command exec 8>>"$CARDS.lock"; } 2>/dev/null && flock -x 8 2>/dev/null; :; }
+_cards_unlock() { flock -u 8 2>/dev/null; { command exec 8>&-; } 2>/dev/null; :; }
 
 # ledger_put FILE CMD... -- CMD's output becomes FILE by a same-directory
 # rename, only when CMD succeeded and every byte of it reached the disk.
@@ -74,7 +79,7 @@ _cards_unlock() { flock -u 8 2>/dev/null; { exec 8>&-; } 2>/dev/null; :; }
 # and the menus.
 ledger_put() {
 	local f="$1" r; shift
-	r=$( { { "$@" 2>/dev/null; echo "$?" >&3; } | cat > "$f.tmp.$$" 2>/dev/null || echo w >&3; } 3>&1 )
+	r=$( { { "$@" 2>/dev/null; echo "$?" >&3; } | cat 2>/dev/null > "$f.tmp.$$" || echo w >&3; } 3>&1 )
 	[ "$r" = 0 ] && mv "$f.tmp.$$" "$f" 2>/dev/null && return 0
 	rm -f "$f.tmp.$$" 2>/dev/null
 	LEDGER_FAIL=$f
@@ -185,7 +190,7 @@ _CARD_FNS='
 # through two separate lock cycles is the race the lock was taken for.
 card_grade() {
 	local k=$1 right=$2 n
-	[ -f "$CARDS" ] || : > "$CARDS"
+	[ -f "$CARDS" ] || command : 2>/dev/null > "$CARDS"
 	if [ "$right" = 1 ]; then
 		grep -qxF -- "$k" "$SESSION_SEEN" 2>/dev/null && return 0
 		echo "$k" >> "$SESSION_SEEN"
@@ -324,7 +329,7 @@ held_keys() {
 		/^---$/  { flush(); blk++; next }
 		/^q:/    { if (q == "") { t = $0; sub(/^q: ?/, "", t); q = t } }
 		END      { flush() }
-	' "$LEVELS"/* > "$KEYS" 2>/dev/null
+	' "$LEVELS"/* 2>/dev/null > "$KEYS"
 	return 0
 }
 

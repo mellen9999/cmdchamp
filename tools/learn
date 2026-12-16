@@ -1078,8 +1078,14 @@ selftest_graded() {
 	# exits 0 when a write fails, so a bare `> tmp && mv` on a full disk
 	# swaps the ledger for what fitted. learn's selftest proves ledger_put.
 	grep -n '> *"\$tmp"\|> *"[^"]*\.\(tmp\|t\|new\)[."]' "$AROOT/learn" "$AROOT"/lib/* \
-		| grep -v '| cat > "$f.tmp.$$"' \
+		| grep -v '| cat 2>/dev/null > "$f.tmp.$$"' \
 		&& { echo "FAIL ledger: a rewrite above skips ledger_put"; bad=$((bad + 1)); }
+	# exec and : are special builtins: a redirection of theirs that fails ends
+	# the shell. aimed at the state dir, they go via command (lib/cards)
+	awk '/^selftest[a-z_]*\(\) *\{/, /^}/ { next } { print FILENAME ":" FNR ": " $0 }' "$AROOT/learn" "$AROOT"/lib/* \
+		| grep -E '(^|[^[:alnum:]_])(:|exec)[[:space:]][^;&|]*>[^;&|]*\$\{?(CARDS|FUMBLES|STATE)' \
+		| grep -vE 'command (:|exec) ' \
+		&& { echo "FAIL state: a bare : or exec redirects onto the state dir, and a failed open ends arsenal learn"; bad=$((bad + 1)); }
 
 	# the in-progress ledger round-trips, and resume_target skips a passed level.
 	_first=$(level_ids | head -1)

@@ -445,7 +445,7 @@ selftest() {
 	  mkdir -p "$STATE"; : > "$SESSION_SEEN"
 	  awk 'BEGIN { for (i = 1; i <= 3000; i++) printf "zz-f/%d#card %d\t1\t1\t1\t1\t1\t0\n", i, i }' > "$CARDS"
 	  cp "$CARDS" "$TMP/lfull.was"
-	  ( trap '' XFSZ; ulimit -f 8; card_grade "zz-f/2#card 2" 0 ) 2>/dev/null
+	  ( trap '' XFSZ; ulimit -f 8; card_grade "zz-f/2#card 2" 0 ) > /dev/null 2>&1
 	  cmp -s "$CARDS" "$TMP/lfull.was" || exit 1
 	  [ "$(ls "$STATE" | grep -cv '^cards')" = 0 ] || exit 1
 	  ( trap '' XFSZ; ulimit -f 8; cat "$CARDS" > "$TMP/lfull.cut" ) 2>/dev/null
@@ -455,11 +455,24 @@ selftest() {
 		  echo "fail=$LEDGER_FAIL" ) 2>/dev/null
 	  [ "$(printf '%s\n' "$_say" | grep -c 'progress not saved')" = 1 ] || exit 1
 	  printf '%s\n' "$_say" | grep -qx "fail=$CARDS" || exit 1
+	  # a state dir nothing can be made in, not even the lock: a failed open
+	  # on a bare exec ended learn on its first grade, root or not
+	  _say=$( CARDS="$TMP/lfull.none/cards"; LEDGER_SAID=
+		  card_grade "zz-f/2#card 2" 0; echo alive ) 2>/dev/null
+	  printf '%s\n' "$_say" | grep -qx alive || exit 1
+	  printf '%s\n' "$_say" | grep -q 'progress not saved' || exit 1
 	  card_grade "zz-f/2#card 2" 0
 	  [ "$(wc -l < "$CARDS")" = 2999 ] || exit 1
 	  ! grep -n '> *"\$tmp"\|> *"[^"]*\.\(tmp\|t\|new\)[."]' "$ROOT/learn" "$ROOT"/lib/* \
-		| grep -v '/lib/selftest:\|| cat > "$f.tmp.$$"' >&2
-	) || { echo "FAIL ledger: a full disk cut the card file short, a rewrite skips ledger_put, or a lost grade went unsaid" >&2; bad=$((bad+1)); }
+		| grep -v '/lib/selftest:\|| cat 2>/dev/null > "$f.tmp.$$"' >&2
+	) || { echo "FAIL ledger: a full disk cut the card file short, a rewrite skips ledger_put, a lost grade went unsaid, or an unwritable state dir ended learn" >&2; bad=$((bad+1)); }
+
+	# exec and : are special builtins: a redirection of theirs that fails ends
+	# the shell, so on a read-only or full state dir a bare `: > "$CARDS"` or
+	# `exec 8>>"$CARDS.lock"` ended learn. aimed at state, they go via command
+	grep -nE '(^|[^[:alnum:]_])(:|exec)[[:space:]][^;&|]*>[^;&|]*\$\{?(CARDS|FUMBLES|STATE)' \
+		"$ROOT/learn" "$ROOT"/lib/* | grep -v '/lib/selftest:' | grep -vE 'command (:|exec) ' >&2 \
+		&& { echo "FAIL state: a bare : or exec redirects onto the state dir, and a failed open ends learn" >&2; bad=$((bad+1)); }
 
 	# tmp_sweep clears a dead run's scratch tree and leaves a live one's, a
 	# name with no pid in it, and a symlink: a run that died past its EXIT
