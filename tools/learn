@@ -461,7 +461,7 @@ _panel_card() {
 # panel above instead.
 show_ref() {
 	local _c=${1:-}
-	[ -n "$_c" ] || { echo "usage: arsenal learn ref TOOL" >&2; return 1; }
+	[ -n "$_c" ] || { ref_index; return 0; }
 	# a tool name, never a path: ../ would page any file the user can read.
 	case "$_c" in */*|.*) echo "arsenal learn: no reference for '$_c'" >&2; return 1 ;; esac
 	if [ ! -f "$REF/$_c" ]; then
@@ -472,11 +472,37 @@ show_ref() {
 	ref_page "$REF/$_c"
 }
 
-# ref_summary TOOL -- the one description line of a tool's page: the first
-# non-empty line after the Usage line (line 1 is the name, line 2 the usage).
-ref_summary() {
-	awk 'NR == 1 { next } /^Usage:/ { u = 1; next } u && NF { print; exit }' \
-		"$REF/$1" 2>/dev/null
+# ref_summaries PAGE... -- "tool<TAB>summary" a page, in one awk: the one
+# description line of a tool's page, the first non-empty line after the Usage
+# line (line 1 is the name, line 2 the usage). ref_summary TOOL is one of them.
+ref_summaries() {
+	awk 'function out() { if (n != "") print n "\t" s }
+		FNR == 1 { out(); n = FILENAME; sub(/.*\//, "", n); u = 0; s = ""; next }
+		s != "" { next }
+		/^Usage:/ { u = 1; next }
+		u && NF { s = $0 }
+		END { out() }' "$@" 2>/dev/null
+}
+ref_summary() { ref_summaries "$REF/$1" | cut -f2-; }
+
+# ref_index -- `arsenal learn ref` with no tool: every page there is, a line
+# each. it is the answer to "which tools does the school drill", and the list
+# of names `ref TOOL` and Tab will open.
+ref_index() {
+	hdr "ref" "every tool the school drills"
+	# a summary that would wrap is cut back to a whole word: on a phone the
+	# list is read down its left edge, and a wrapped line breaks that edge
+	ref_summaries "$REF"/* | awk -F'\t' -v W="$W" -v N="$N" -v w="${TERM_COLS:-80}" '
+		{ n[NR] = $1; s[NR] = $2; if (length($1) > m) m = length($1) }
+		END {
+			r = w - m - 4
+			for (i = 1; i <= NR; i++) {
+				t = s[i]
+				if (length(t) > r) { t = substr(t, 1, r); sub(/ [^ ]*$/, "", t) }
+				printf "  %s%s%s %s\n", W, sprintf("%-" m "s", n[i]), N, t
+			}
+		}'
+	note "arsenal learn ref TOOL opens one"
 }
 
 # explain LINE -- break a tool line into its pieces, the mirror of the fort's
@@ -497,7 +523,7 @@ explain() {
 		done
 	else
 		printf '  %sno carried tool with a page here -- this is plain shell%s\n' "$D" "$N"
-		note "arsenal learn list shows every tool the school drills"
+		note "arsenal learn ref shows every tool the school drills"
 	fi
 	gl=$(gloss_rows "$line" 6)
 	[ -n "$gl" ] && { echo; printf '  %swords%s\n' "$U" "$N"
@@ -1198,6 +1224,7 @@ usage() {
 	printf '  daily      one card a day, under the clock\n'
 	printf '  stats      mastery, what is due, the streak, the leeches\n'
 	printf '  ref TOOL   the reference page for a carried tool (Tab opens it mid-drill)\n'
+	printf '  ref        every tool the school drills, a line each\n'
 	printf '  what WORD  a word the missions use, in one plain line\n'
 	printf '  explain '"'"'LINE'"'"'  name each tool in a line, plus the words and shellisms\n'
 	printf '  brief N    reprint a mission brief\n'
