@@ -661,19 +661,52 @@ ref_page() {
 	_ref_rows "$1" |
 	awk -v B="$B" -v N="$N" -v D="$D" -v C="$C" -v M="$M" \
 	    -v LON="$LIT_ON" -v LOFF="$LIT_OFF$N" \
+	    -v W="$(( (COLS < TERM_COLS ? COLS : TERM_COLS) - 1 ))" \
 	    -v RL="$RULE" -v vs="${2:-}" '
 		function pad(s,w,   r){ r=s; while(length(r)<w) r=r" "; return r }
 		function fcol(s,w){ return pad(s,w-1) " " }
 		# a ref page has written its literals in backticks since it was
 		# written -- `command -v`, `set -u`. same mark here as in a brief,
 		# so the convention is one convention wherever prose is read. pairs
-		# only, and the page is already wrapped, so nothing is measured.
+		# only: segs never cuts a line inside one.
 		function lit(s,   o){
 			while (match(s, /`[^`]*`/)) {
 				o = o substr(s, 1, RSTART-1) LON substr(s, RSTART+1, RLENGTH-2) LOFF
 				s = substr(s, RSTART+RLENGTH)
 			}
 			return o s
+		}
+		# the columns a line shows: its literal fences are not drawn
+		function dlen(s,   t){ t=s; gsub(/`/,"",t); return length(t) }
+		# S cut at a space into SEG[1..n], the first at most W1 columns and
+		# the rest at most W2. a line that fits is kept as written, every
+		# space of it: at 80 columns a page is drawn byte for byte as before.
+		function segs(s, w1, w2,   n, tok, cur, cw) {
+			if (dlen(s) <= w1) { SEG[1] = s; return 1 }
+			n = 0; cur = ""; cw = w1
+			while (match(s, /^ *(`[^`]*`[^ ]*|[^ ]+)/)) {
+				tok = substr(s, 1, RLENGTH); s = substr(s, RLENGTH + 1)
+				if (cur == "") sub(/^ +/, "", tok)
+				else if (dlen(cur) + dlen(tok) > cw) { SEG[++n] = cur; cw = w2; sub(/^ +/, "", tok); cur = "" }
+				cur = cur tok
+			}
+			SEG[++n] = cur
+			return n
+		}
+		# S drawn from column I on, the first line after HEAD (already that
+		# wide on screen), each one after it I spaces in
+		function hang(head, s, i,   n, k) {
+			n = segs(s, W - i, W - i)
+			printf "%s%s\n", head, lit(SEG[1])
+			for (k = 2; k <= n; k++) printf "%s%s\n", pad("", i), lit(SEG[k])
+		}
+		# a flag with its gloss under it, or none: the row alone, kept as
+		# written where it fits, else wrapped at its own indent
+		function flag(f,   k, n, j) {
+			if (dlen(f) <= W - 2) { printf "  %s%s%s\n", C, f, N; return }
+			match(f, /^ */); k = RLENGTH
+			n = segs(substr(f, k + 1), W - 2 - k, W - 2 - k)
+			for (j = 1; j <= n; j++) printf "  %s%s%s%s\n", pad("", k), C, SEG[j], N
 		}
 		{ line[NR]=$0 }
 		END {
@@ -687,16 +720,23 @@ ref_page() {
 			}
 			if(maxw>18) maxw=18
 			col=maxw+2
+			# too narrow a screen to leave a description 20 columns beside
+			# its flag: every flag takes a line, its gloss the lines under it
+			under = W - 2 - col < 20
 
 			print RL
 			printf "  %s%s%s\n", B, line[1], N            # what the page is about
 			for(i=2;i<=NR;i++) if(line[i] ~ /^Usage:/){
-				printf "  %susage:%s %s\n", D, N, substr(line[i],8); break }
+				u = W - 9 < 24 ? 4 : 9
+				n = segs(substr(line[i],8), W - 9, W - u)
+				printf "  %susage:%s %s\n", D, N, SEG[1]
+				for (k = 2; k <= n; k++) printf "%s%s\n", pad("", u), SEG[k]
+				break }
 			# magenta, the same as the card in lib/explain draws it: the row
 			# holds this command against the one you might have reached for
 			# instead, and dim says the opposite -- that it is frame. the card
 			# was fixed and the page was not, so one string had two colours.
-			if(vs != "") printf "  %s%s%s\n", M, vs, N
+			if(vs != "") { n = segs(vs, W - 2, W - 2); for (k = 1; k <= n; k++) printf "  %s%s%s\n", M, SEG[k], N }
 			print RL
 
 			started=0
@@ -713,10 +753,30 @@ ref_page() {
 					# literal there needs no mark of its own -- only its
 					# fences go; the gloss marks its literals like prose.
 					gsub(/`/,"",f)
-					if(d=="") printf "  %s%s%s\n", C, f, N
-					else      printf "  %s%s%s%s\n", C, fcol(f,col), N, lit(d)
+					if(d=="") flag(f)
+					else if(under) { flag(f); hang("      ", d, 6) }
+					else {
+						h = 2 + length(fcol(f,col))
+						# a flag wider than its column, on a screen with no room
+						# left beside it for the gloss (or its first word): the
+						# gloss goes under, at the column
+						n = segs(d, W - h, W - 2 - col)
+						if (W - h < 10 || dlen(SEG[1]) > W - h) { flag(f); hang(pad("", 2 + col), d, 2 + col) }
+						else {
+							printf "  %s%s%s%s\n", C, fcol(f,col), N, lit(SEG[1])
+							for (k = 2; k <= n; k++) printf "%s%s\n", pad("", 2 + col), lit(SEG[k])
+						}
+					}
 				} else {                                       # prose
-					print "  " lit(l)                     # the meat: plain but for its literals
+					# below 78 columns the breaks as written go: a line
+					# that ran long joins the next, as reflow does for a brief
+					last = l
+					while (W < 77 && dlen(last) >= 45 && i < NR && line[i+1] != "" \
+						&& line[i+1] !~ /^[\t ]/ && line[i+1] !~ /^Usage:/) { i++; last = line[i]; l = l " " last }
+					# the meat: plain but for its literals. an indented line
+					# keeps its indent on every line it wraps to
+					match(l, /^ */); k = RLENGTH
+					hang("  " pad("", k), substr(l, k + 1), 2 + k)
 				}
 			}
 			print RL
