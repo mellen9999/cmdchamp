@@ -470,48 +470,65 @@ ask() {                      # ask LEVEL INDEX ; returns 0 right, 1 wrong, 2 qui
 		*)              key=$(card_key "$1" "$2" "$Q_TPL") ;;
 	esac
 
-	# the rows this block spends, counted as they are printed rather than
-	# guessed at: the panel opens under the answer line and gets whatever is
-	# left, so a question with a long setup must shrink the panel, not run it
-	# off the bottom of the screen.
-	Q_ROWS=3                  # status bar, its rule, the answer line itself
-	if [ -n "$Q_SETUP" ]; then
-		# wrapped while still fenced and expanded after: fold counts the two
-		# fence bytes, which costs a name's line two columns of a 76-column
-		# wrap, where expanding first would hand fold whole escape sequences to
-		# count and tear the paragraph. the row count is taken from the same
-		# text, and marks change no line's existence.
-		_said=$(printf '%s\n' "$Q_SETUP" | say)
-		printf '%s\n' "$_said" | hi_expand; echo
-		Q_ROWS=$(( Q_ROWS + 1 + $(printf '%s\n' "$_said" | hi_strip | _prows "${COLS:-80}") ))
-	fi
-	# the prose keeps the terminal's own foreground: the mark is a reversal of
-	# whatever is under it, so it says the most when what is under it is plain.
-	# wrapped the way the setup is, still fenced, so a narrow terminal breaks
-	# it between words and not wherever the edge falls.
-	_said=$(printf '%s\n' "$Q_PROMPT_HI" | wrap $(( COLS < 78 ? COLS - 2 : 76 )) | sed -e 's/ *$//' -e '/./s/^/  /')
-	printf '%s\n' "$_said" | hi_expand | lit_expand
-	Q_ROWS=$(( Q_ROWS + $(printf '%s\n' "$_said" | hi_strip | lit_strip | _prows "${COLS:-80}") ))
-	# a predict card shows the line rather than asking for it. it is set off
-	# from the prose because it is the thing being read, not the question.
-	if [ -n "${Q_PREDICT:-}" ]; then
-		printf '\n    %s%s%s\n\n' "$W" "$Q_PREDICT" "$N"
-		Q_ROWS=$(( Q_ROWS + 3 ))
-	fi
-	# the two panels you can open at a card: ? for the hint, Tab for the
-	# reference, either key again closes it. there is no skip and no try
-	# limit -- a wrong line is wiped and you type another, for as long as it
-	# takes, because the card is only learned once you have written it. and
-	# nobody is left stuck at it: each miss earns the ? panel more, up to the
-	# answer itself, which you then type (rescue_text, lib/coach).
-	# leaving is the typed word `quit` or Ctrl-C / Ctrl-D -- in help, not here.
-	if [ "$MODE" = learn ]; then
-		# counted as drawn: on a narrow screen the second one takes two rows
-		_said=$(note "type the command, enter checks it"
-			note "? enter: hint${SEP}tab: ref${ASK_BRIEF:+${SEP}brief: the lesson}${SEP}quit: leave")
-		printf '%s\n' "$_said"
-		Q_ROWS=$(( Q_ROWS + $(printf '%s\n' "$_said" | _prows "${TERM_COLS:-80}") ))
-	fi
+	# the card under the status bar, in a function: when the screen changes
+	# size under the question, the editor has it drawn again whole at the new
+	# size (_ed_resize, lib/edit) -- the status bar, then this -- and puts the
+	# line back under it as it was. a local, so it is gone when the card is.
+	_ask_body() {
+		# the rows this block spends, counted as they are printed rather than
+		# guessed at: the panel opens under the answer line and gets whatever is
+		# left, so a question with a long setup must shrink the panel, not run it
+		# off the bottom of the screen.
+		Q_ROWS=3                  # status bar, its rule, the answer line itself
+		if [ -n "$Q_SETUP" ]; then
+			# wrapped while still fenced and expanded after: fold counts the two
+			# fence bytes, which costs a name's line two columns of a 76-column
+			# wrap, where expanding first would hand fold whole escape sequences to
+			# count and tear the paragraph. the row count is taken from the same
+			# text, and marks change no line's existence.
+			_said=$(printf '%s\n' "$Q_SETUP" | say)
+			printf '%s\n' "$_said" | hi_expand; echo
+			Q_ROWS=$(( Q_ROWS + 1 + $(printf '%s\n' "$_said" | hi_strip | _prows "${COLS:-80}") ))
+		fi
+		# the prose keeps the terminal's own foreground: the mark is a reversal of
+		# whatever is under it, so it says the most when what is under it is plain.
+		# wrapped the way the setup is, still fenced, so a narrow terminal breaks
+		# it between words and not wherever the edge falls.
+		_said=$(printf '%s\n' "$Q_PROMPT_HI" | wrap $(( COLS < 78 ? COLS - 2 : 76 )) | sed -e 's/ *$//' -e '/./s/^/  /')
+		printf '%s\n' "$_said" | hi_expand | lit_expand
+		Q_ROWS=$(( Q_ROWS + $(printf '%s\n' "$_said" | hi_strip | lit_strip | _prows "${COLS:-80}") ))
+		# a predict card shows the line rather than asking for it. it is set off
+		# from the prose because it is the thing being read, not the question.
+		if [ -n "${Q_PREDICT:-}" ]; then
+			printf '\n    %s%s%s\n\n' "$W" "$Q_PREDICT" "$N"
+			Q_ROWS=$(( Q_ROWS + 3 ))
+		fi
+		# the two panels you can open at a card: ? for the hint, Tab for the
+		# reference, either key again closes it. there is no skip and no try
+		# limit -- a wrong line is wiped and you type another, for as long as it
+		# takes, because the card is only learned once you have written it. and
+		# nobody is left stuck at it: each miss earns the ? panel more, up to the
+		# answer itself, which you then type (rescue_text, lib/coach).
+		# leaving is the typed word `quit` or Ctrl-C / Ctrl-D -- in help, not here.
+		if [ "$MODE" = learn ]; then
+			# counted as drawn: on a narrow screen the second one takes two rows
+			_said=$(note "type the command, enter checks it"
+				note "? enter: hint${SEP}tab: ref${ASK_BRIEF:+${SEP}brief: the lesson}${SEP}quit: leave")
+			printf '%s\n' "$_said"
+			Q_ROWS=$(( Q_ROWS + $(printf '%s\n' "$_said" | _prows "${TERM_COLS:-80}") ))
+		fi
+	}
+	_ask_repaint() {
+		local _c=$CLOCK_PID
+		# the clock paints a column the status bar chose: stop it before the
+		# bar is drawn again, and start it on what is left, where the new bar
+		# says
+		[ -z "$_c" ] || clock_stop
+		cls; statusbar_again; _ask_body
+		[ -z "$_c" ] || _clock_child $(( ED_DEADLINE - $(date +%s) ))
+	}
+	local ED_REPAINT=_ask_repaint
+	_ask_body
 
 	case "$MODE" in
 		boss) _lim=$(card_clock "$BOSS_LIMIT"); ED_DEADLINE=$(( $(date +%s) + _lim )) ;;
@@ -1339,6 +1356,7 @@ usage() {
 	?  hint -- each miss adds more: the answer's shape, then the answer
 	Tab  the reference, Tab again to close     brief  the level's lesson again
 	what WORD  a word the question uses, in plain words
+	Ctrl-L  the question drawn again (it redraws itself when the screen turns)
 	type quit, or press Ctrl-C / Ctrl-D, to leave.
 	EOF
 }

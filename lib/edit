@@ -48,7 +48,7 @@
 # rather than left to be rediscovered.
 
 E_ESC=$(printf '\033'); E_DEL=$(printf '\177'); E_BS=$(printf '\010')
-E_TAB=$(printf '\011'); E_EOT=$(printf '\004'); E_CR=$(printf '\r')
+E_TAB=$(printf '\011'); E_EOT=$(printf '\004'); E_CR=$(printf '\r'); E_FF=$(printf '\014')
 # the control sequence introducer, whole: the redraw builds its frame as a
 # string and the introducer reads as an array index to every linter alive.
 E_CSI=$(printf '\033[')
@@ -289,22 +289,49 @@ _ed_budget() {
 #
 # busybox reports a timeout as 128+SIGALRM = 142, never 2, so the two
 # failures are told apart by -gt 128 and a hangup is never read as a timeout.
+#
+# with no clock the read is still a second at most, and a second with no key
+# looks at the screen's size: a phone turned on its side, text pinched bigger
+# or a window dragged, and the question is drawn again at the new size
+# (_ed_resize). asked, not trapped: busybox ash (1.38) never clears the flag a
+# caught signal sets, and every read after one spins on it (lib/ctrack). the
+# fort's busybox carries the fix (patch 0016); a phone's does not.
 _ed_getc() {
 	local _rc _t
-	# a timed-out read leaves _r unset, and the caller reads it under set -u
-	_r=
-	if [ -z "${_dl:-}" ]; then
-		IFS= read -rsn1 _r 2>/dev/null
-		return $?
-	fi
 	while :; do
-		_ed_budget "$_dl" || return 2
-		_t=$_ED_BUD; [ "$_t" -gt 1 ] && _t=1
+		_t=1
+		if [ -n "${_dl:-}" ]; then
+			_ed_budget "$_dl" || return 2
+			[ "$_ED_BUD" -gt 1 ] || _t=$_ED_BUD
+		fi
+		# a timed-out read leaves _r unset, and the caller reads it under set -u
+		_r=
 		IFS= read -rsn1 -t "$_t" _r 2>/dev/null; _rc=$?
 		[ "$_rc" = 0 ] && return 0
-		[ "$_rc" -gt 128 ] && continue    # -t expired: look at the clock again
-		return 1                          # a real EOF
+		[ "$_rc" -gt 128 ] || return 1    # a real EOF
+		# -t expired: look at the clock again, and at the screen
+		[ "$(stty size 2>/dev/null)" = "${_TERM_SZ:-}" ] || _ed_resize
 	done
+}
+
+# _ed_resize -- draw the question again at the screen's size, now: the size
+# changed under it, or ^L asked. the widths every wrap and climb were worked
+# out in are gone, and so is where the line is -- a terminal that re-wraps
+# what it shows moves it, and one that does not leaves the old rows cut or
+# short. nothing relative can be trusted, so whoever drew the question draws
+# it again from the top (ED_REPAINT, set by ask), and the line goes under it
+# as it was: what was typed, the mode, the cursor, an open panel refitted.
+# with no one to draw the question, the line starts again on a fresh row.
+_ed_resize() {
+	term_size
+	if [ -n "${ED_REPAINT:-}" ]; then
+		$ED_REPAINT
+	else
+		printf '\r\n'
+	fi
+	_ED_ROW=0
+	_ed_panel_load
+	_ed_pr; _ed_draw "$_pr" "$L" "$R"
 }
 
 read_line() {   # [DEADLINE] -- sets REPLY_LINE. 0 line, 1 EOF/quit, 2 time up
@@ -436,6 +463,12 @@ read_line() {   # [DEADLINE] -- sets REPLY_LINE. 0 line, 1 EOF/quit, 2 time up
 			;;
 		"$E_DEL"|"$E_BS")
 			[ -n "$L" ] && L="${L%?}"
+			;;
+		"$E_FF")
+			# ^L draws the question again, as a shell or vim redraws: a screen
+			# something else wrote over, or one turned and not yet looked at.
+			# it was typed into the answer as a form feed
+			_ed_resize
 			;;
 		"$E_TAB")
 			# the clock modes DO reach the editor now. _ed_panel_load already

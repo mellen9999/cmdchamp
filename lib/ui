@@ -419,37 +419,50 @@ EOT=$(printf '\004')
 NL='
 '
 
-# terminal width. ash does not export COLUMNS the way bash does, so trusting it
-# alone pinned every session to 80 and made the rules wrap on any other size.
-# ask the terminal itself, then fall back.
-COLS=${COLUMNS:-}
-[ -n "$COLS" ] || COLS=$(stty size 2>/dev/null | cut -d' ' -f2)
-[ "$COLS" -ge 40 ] 2>/dev/null || COLS=80
-# never draw past 100 columns -- a full-width rule on an ultrawide terminal is
-# noise, not structure.
-[ "$COLS" -le 100 ] 2>/dev/null || COLS=100
+# the terminal's size, and what is built from it. asked at load and again by
+# cls(), before every new screen: a phone turned on its side, text pinched
+# bigger or a window dragged changes it mid-session, and a size taken once at
+# start put every wrap and every climb of the line editor out from then on --
+# the answer reprinted over the question, card after card. the editor asks it
+# too, the moment the size changes under a question (_ed_resize, lib/edit).
+# one stty a screen; the rest is rebuilt only when the answer is new.
+term_size() {
+	local _sz _bars
+	_sz=$(stty size 2>/dev/null)
+	[ "${_TERM_SZ+set}" = set ] && [ "$_sz" = "$_TERM_SZ" ] && return 0
+	_TERM_SZ=$_sz
+	# terminal width. ash does not export COLUMNS the way bash does, so trusting
+	# it alone pinned every session to 80 and made the rules wrap on any other
+	# size. ask the terminal itself, then fall back.
+	COLS=${COLUMNS:-}
+	[ -n "$COLS" ] || COLS=${_sz##* }
+	[ "$COLS" -ge 40 ] 2>/dev/null || COLS=80
+	# never draw past 100 columns -- a full-width rule on an ultrawide terminal
+	# is noise, not structure.
+	[ "$COLS" -le 100 ] 2>/dev/null || COLS=100
 
-# COLS above is a typography choice; the line editor needs the terminal's real
-# size. it has to know where the terminal ACTUALLY wraps -- assuming 100 on a
-# 160-column window made every climb-back land a row short and reprint the
-# answer over the question -- and how much room is left below the prompt.
-_sz=$(stty size 2>/dev/null)
-TERM_LINES=${_sz%% *} TERM_COLS=${_sz##* }
-[ "$TERM_COLS" -ge 20 ] 2>/dev/null || TERM_COLS=${COLUMNS:-80}
-[ "$TERM_LINES" -ge 8 ] 2>/dev/null || TERM_LINES=${LINES:-24}
-unset _sz
+	# COLS above is a typography choice; the line editor needs the terminal's
+	# real size. it has to know where the terminal ACTUALLY wraps -- assuming
+	# 100 on a 160-column window made every climb-back land a row short and
+	# reprint the answer over the question -- and how much room is left below
+	# the prompt.
+	TERM_LINES=${_sz%% *} TERM_COLS=${_sz##* }
+	[ "$TERM_COLS" -ge 20 ] 2>/dev/null || TERM_COLS=${COLUMNS:-80}
+	[ "$TERM_LINES" -ge 8 ] 2>/dev/null || TERM_LINES=${LINES:-24}
 
-# the two full-width bars, built once and in one pass: each is the same string
-# every time it is drawn, and building them where they are drawn was a fork per
-# header, per card, per panel open, and four per boss. neither exceeds the real
-# terminal -- the editor counts the rows its panel fills, and a bar that wrapped
-# would put that count out and climb back over the question. RULE carries its
-# own colour, since it is always dim; BANNER does not, since it is drawn in two.
-_bars=$(awk -v n="$(( COLS < TERM_COLS ? COLS : TERM_COLS ))" \
-	'BEGIN{while(n-->0){r=r"-";b=b"="}printf "%s\n%s", r, b}')
-RULE="$D${_bars%%"$NL"*}$N"
-BANNER=${_bars#*"$NL"}
-unset _bars
+	# the two full-width bars, built in one pass: each is the same string every
+	# time it is drawn, and building them where they are drawn was a fork per
+	# header, per card, per panel open, and four per boss. neither exceeds the
+	# real terminal -- the editor counts the rows its panel fills, and a bar
+	# that wrapped would put that count out and climb back over the question.
+	# RULE carries its own colour, since it is always dim; BANNER does not,
+	# since it is drawn in two.
+	_bars=$(awk -v n="$(( COLS < TERM_COLS ? COLS : TERM_COLS ))" \
+		'BEGIN{while(n-->0){r=r"-";b=b"="}printf "%s\n%s", r, b}')
+	RULE="$D${_bars%%"$NL"*}$N"
+	BANNER=${_bars#*"$NL"}
+}
+term_size
 
 rule() { printf '%s\n' "$RULE"; }
 
@@ -693,7 +706,7 @@ reveal() { printf '%s%s %s%s%s%s\n' "$D" "$PROMPT_CH" "$N" "$Y" "$1" "$N"; }
 # clear the screen AND the scrollback, so you cannot scroll up to the last card
 # _csi, not TERM: a vt52 has no ED and no CUP, so this wrote H2J3J across the
 # screen -- before the first question, on every card.
-cls() { [ -t 1 ] && [ "$_csi" = 1 ] && printf '\033[H\033[2J\033[3J'; return 0; }
+cls() { term_size; [ -t 1 ] && [ "$_csi" = 1 ] && printf '\033[H\033[2J\033[3J'; return 0; }
 
 # a green fill bar: $1 done, $2 total, $3 cells wide. filled cells green, the
 # rest dim -- the one moving element in the whole ui, and it does not animate,
@@ -714,14 +727,36 @@ bar() {
 # count and (optional) running score on the right, then a rule. every segment's
 # visible width is known here, so the coloured escapes never shear the layout.
 statusbar() {   # $1 title  $2 sub  $3 done  $4 total  $5 right(optional)
+	# kept, so a question can be drawn again whole when the screen changes size
+	SB_LAST_T=$1 SB_LAST_S=$2 SB_LAST_D=$3 SB_LAST_N=$4 SB_LAST_R=${5:-}
 	[ -t 1 ] || return 0
 	# right is optional, and says so above: under set -u a caller that leaves it
 	# off -- daily did -- dies here rather than drawing a bar without a score.
-	local title="$1" sub="$2" done="$3" tot="$4" right="${5:-}" bw=16 lt rt padw
+	local title="$1" sub="$2" done="$3" tot="$4" right="${5:-}" bw=16 lt rt padw w w2
 	lt="  $title  $sub"
 	rt=" $done/$tot"
 	[ -n "$right" ] && rt="$rt  +$right"
-	padw=$(( COLS - ${#lt} - bw - ${#rt} ))
+	# the bar gives way to a narrow screen -- shorter, then gone -- and then
+	# the subtitle, cut, before the line does: wrapped, it took a second row
+	# the panel's room is not counted on, and the gap the clock ticks in (six
+	# cells) closed first, so a phone held upright ran a boss with no clock
+	w=$(( COLS < TERM_COLS ? COLS : TERM_COLS ))
+	padw=$(( w - ${#lt} - ${#rt} - 6 ))
+	if [ "$padw" -lt 0 ]; then
+		padw=$(( ${#sub} + padw ))
+		if [ "$padw" -gt 0 ]; then
+			# whole pieces of it: they are set apart by two spaces
+			w2=$sub; sub=$(printf '%.*s' "$padw" "$sub")
+			case "$w2" in "$sub"|"$sub  "*) ;; *) sub=${sub%  *} ;; esac
+		else
+			sub=
+		fi
+		lt="  $title  $sub"
+		padw=$(( w - ${#lt} - ${#rt} - 6 ))
+	fi
+	[ "$padw" -lt "$bw" ] && bw=$padw
+	[ "$bw" -ge 4 ] || bw=0
+	padw=$(( w - ${#lt} - bw - ${#rt} ))
 	[ "$padw" -ge 1 ] 2>/dev/null || padw=1
 	# where a clock may tick: the gap this bar is about to pad, two columns past
 	# the subtitle. published rather than guessed at, because only this function
@@ -734,12 +769,13 @@ statusbar() {   # $1 title  $2 sub  $3 done  $4 total  $5 right(optional)
 	SB_CLOCK_COL=0
 	[ "$padw" -ge 6 ] && [ "$_csi" = 1 ] && SB_CLOCK_COL=$(( ${#lt} + 3 ))
 	printf '  %s%s%s  %s%s%s%*s' "$B" "$title" "$N" "$D" "$sub" "$N" "$padw" ''
-	bar "$done" "$tot" "$bw"
+	[ "$bw" = 0 ] || bar "$done" "$tot" "$bw"
 	printf ' %s%s/%s%s' "$D" "$done" "$tot" "$N"
 	[ -n "$right" ] && printf '  %s+%s%s' "$G" "$right" "$N"
 	printf '\n'
 	rule
 }
+statusbar_again() { statusbar "${SB_LAST_T:-}" "${SB_LAST_S:-}" "${SB_LAST_D:-0}" "${SB_LAST_N:-1}" "${SB_LAST_R:-}"; }
 
 # ---- the clock ------------------------------------------------------------
 #
