@@ -537,22 +537,22 @@ c_row() {
 # on with the first unit not yet finished. thirty units do not fit a 24-row
 # terminal in one column. runs inside c_enter.
 c_units() {
-	local pid a nq name n d next rows two pick i
+	local pid nq name n d next rows two pick i nn
 	while :; do
-		prj_index
-		n=$(awk 'END { print NR }' "$PRJ_INDEX")
+		prj_rows > "$TMP/c.rows"
+		n=$(awk 'END { print NR }' "$TMP/c.rows")
 		rows=$(( ${TERM_LINES:-24} - 7 ))
 		two=0; [ "$n" -gt "$rows" ] && [ "${TERM_COLS:-80}" -ge 76 ] && two=1
 		next=""; i=0
 		cls
 		hdr "units" "any one, in any order"
-		while IFS='	' read -r pid a nq name; do
-			d=$(prj_ndone "$pid")
+		while IFS='	' read -r pid d nq name; do
 			[ -z "$next" ] && [ "$d" -lt "$nq" ] && next=$pid
 			i=$((i + 1))
-			printf '  '; c_row "$(level_no "$pid")" "$name" "$d" "$nq"
+			nn=${pid%%-*}; nn=${nn#0}
+			printf '  '; c_row "$nn" "$name" "$d" "$nq"
 			if [ "$two" = 1 ] && [ $((i % 2)) = 1 ]; then printf '   '; else echo; fi
-		done < "$PRJ_INDEX"
+		done < "$TMP/c.rows"
 		[ $((i % 2)) = 1 ] && [ "$two" = 1 ] && echo
 		echo
 		if [ -n "$next" ]; then
@@ -788,14 +788,7 @@ c_unit() {
 # c_done_units -- the units whose every program is written. review only ever
 # re-opens one of these: you re-write what you finished, and never meet a unit
 # here that the ladder has not taught you yet. runs inside c_enter.
-c_done_units() {
-	local pid nq
-	prj_index
-	for pid in $(c_ids); do
-		nq=$(prj_nq "$pid"); [ "${nq:-0}" -gt 0 ] || continue
-		[ "$(prj_ndone "$pid")" -ge "$nq" ] && printf '%s\n' "$pid"
-	done
-}
+c_done_units() { prj_rows | awk -F'\t' '$3 > 0 && $2 >= $3 { print $1 }'; }
 
 # c_review -- re-write a finished unit, oldest-practiced first (a unit never
 # reviewed sorts first). run_project re-opens a fully-written unit as practice
