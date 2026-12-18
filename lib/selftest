@@ -1425,6 +1425,23 @@ two'; ED_PANEL_ROWS=2
 		&& [ "$(echo 'ps -o pid,comm' | flagnorm)" != "$(echo 'ps -o comm,pid' | flagnorm)" ] \
 		|| { echo "FAIL: flagnorm: mount -o option order must fold and ps -o column order must not" >&2; bad=$((bad+1)); }
 
+	# uncat folds texts for tier 1; tier 2 runs what was typed. a loop fed by
+	# cat was folded to `while ...; done FILE` and run that way, so the right
+	# answer failed as a syntax error.
+	# (names of its own: q_load sets globals like _n, and a loop counted on
+	# _n stopped after the first card it loaded.)
+	( _cflp=$(level_ids | grep -- '-control-flow$' | head -1)
+	  _cfn=$(level_nq "$_cflp"); _cfi=1; _c=
+	  while [ "$_cfi" -le "$_cfn" ]; do
+	  	q_load "$_cflp" "$_cfi" || exit 1
+	  	case "$(printf '%s\n' "$Q_ANSWERS" | head -1)" in
+	  	while\ *' < '*) _c=$(printf '%s\n' "$Q_ANSWERS" | head -1 | sed 's/^\(.*\) < \([^ ]*\)$/cat \2 | \1/'); break ;;
+	  	esac
+	  	_cfi=$((_cfi + 1))
+	  done
+	  [ -n "$_c" ] && correct "$_c" ) \
+		|| { echo "FAIL: grade: \`cat FILE | while read ...\` is refused -- tier 2 must run the answer as typed" >&2; bad=$((bad+1)); }
+
 	# a string-matched block whose answer carries a value nothing on the card
 	# names is not vague, it is unanswerable
 	_unval=$(unnamed_value)

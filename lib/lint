@@ -454,23 +454,20 @@ qwidth_over() {
 				P[name] = best
 			}
 		}
-		function widest(s,   out, i, n, br, b, best, open, depth, start) {
-			# {a|b|c} -> the longest branch, innermost first
-			while ((start = index(s, "{")) > 0) {
-				depth = 0
-				for (i = start; i <= length(s); i++) {
-					c = substr(s, i, 1)
-					if (c == "{") { depth++; if (depth == 1) start = i }
-					else if (c == "}") { depth--; if (depth == 0) break }
-				}
-				if (depth != 0) break
-				br = substr(s, start + 1, i - start - 1)
-				if (index(br, "{") > 0) { start = index(br, "{") + start; continue }
+		# {a|b|c} -> the longest branch. the same match render uses (ctx): an
+		# alternation holds no brace, so a q with one inside -- ${X:-y} in a
+		# branch -- is never expanded by render and is shown raw. the old walk
+		# here looped forever on that and hung selftest; now it is a finding.
+		function widest(s,   out, br, n, b, j, best) {
+			out = ""
+			while (match(s, /\{[^{}]*\|[^{}]*\}/)) {
+				br = substr(s, RSTART + 1, RLENGTH - 2)
 				n = split(br, b, "|"); best = ""
 				for (j = 1; j <= n; j++) if (length(b[j]) > length(best)) best = b[j]
-				s = substr(s, 1, start - 1) best substr(s, i + 1)
+				out = out substr(s, 1, RSTART - 1) best
+				s = substr(s, RSTART + RLENGTH)
 			}
-			return s
+			return out s
 		}
 		/^q: / {
 			# expand BEFORE collapsing {a|b|c}: the longest branch as typed is
@@ -489,6 +486,10 @@ qwidth_over() {
 				s = substr(s, 1, RSTART - 1) pad substr(s, RSTART + RLENGTH)
 			}
 			s = widest(s)
+			if (s ~ /\{.*\|.*\}/) {
+				printf "  %s:%d  a {a|b} render cannot expand (a brace inside a branch)\n", FILENAME, FNR
+				next
+			}
 			# a backtick is markup: lit_fence turns the pair into two bytes
 			# wrap() counts as zero, so the columns it spends on screen are
 			# none. counting them here would fail a card the terminal fits.

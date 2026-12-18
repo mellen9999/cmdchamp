@@ -148,7 +148,7 @@ prj_run() {
 # the whole of the feedback: which input broke it, and what came out instead.
 PRJ_CASE= PRJ_GOT= PRJ_WANT=
 prj_grade() {
-	local work=$1 name=${Q_FILE:-answer.sh} ref="$TMP/prj.ref" c got want gs ws
+	local work=$1 name=${Q_FILE:-answer.sh} ref="$TMP/prj.ref" c got want gs ws try
 	PRJ_CASE= PRJ_GOT= PRJ_WANT= PRJ_CERR= PRJ_GS= PRJ_WS= PRJ_NO=0
 	[ -n "$Q_CASES" ] || return 1
 	printf '%s\n' "$Q_PROG" > "$ref" || return 1
@@ -166,13 +166,23 @@ prj_grade() {
 	while IFS= read -r c <&4; do
 		[ -n "$c" ] || continue
 		PRJ_NO=$((PRJ_NO + 1))
-		if [ "$PRJ_LANG" = c ]; then
-			got=$(c_run work "$c"); gs=$?
-			want=$(c_run ref "$c"); ws=$?
-		else
-			got=$(prj_run "$work" "$name" "$c"); gs=$?
-			want=$(prj_run "$ref"  "$name" "$c"); ws=$?
-		fi
+		# a side the clock killed (124, or TERM/KILL from timeout) on a loaded
+		# machine is not an answer: run the case once more before calling it a
+		# miss. a program that truly never ends is killed the second time too.
+		try=0
+		while :; do
+			if [ "$PRJ_LANG" = c ]; then
+				got=$(c_run work "$c"); gs=$?
+				want=$(c_run ref "$c"); ws=$?
+			else
+				got=$(prj_run "$work" "$name" "$c"); gs=$?
+				want=$(prj_run "$ref"  "$name" "$c"); ws=$?
+			fi
+			[ "$got" = "$want" ] && [ "$gs" = "$ws" ] && break
+			try=$((try + 1))
+			[ "$try" -lt 2 ] || break
+			case " $gs $ws " in *" 124 "*|*" 137 "*|*" 143 "*) ;; *) break ;; esac
+		done
 		[ "$got" = "$want" ] && [ "$gs" = "$ws" ] && continue
 		PRJ_CASE=$c; PRJ_GOT=$got; PRJ_WANT=$want; PRJ_GS=$gs; PRJ_WS=$ws
 		return 1
