@@ -1,25 +1,25 @@
 name: disks and filesystems
 boss: Phantom
 flavor: Every privilege is a door I already opened.
-brief: A disk is a block device; a filesystem is a structure written onto it, and
-brief: until you mount that structure somewhere it is just bytes. Looking: `lsblk`
-brief: lists devices, `blkid` names each filesystem and its uuid, `findfs` turns a
-brief: `UUID=` back into a device, `blockdev` asks a device its size, `df` how full a
-brief: mount is, `du` what a directory costs. Making: `fdisk` edits the partition
-brief: table, `partprobe` re-reads it, `mkdosfs` and `mke2fs` write a fat or ext
-brief: filesystem, `losetup` turns a file into a block device, `cryptsetup` makes a
-brief: luks container. Attaching: `mount`, `mountpoint` tests a path, `sync` forces
-brief: writes out, `umount` detaches. `chroot` runs a command with a mounted tree as
-brief: its root, `blkdiscard` tells a device to forget everything, `flock FILE CMD`
-brief: runs CMD holding FILE's lock; ``-n`` fails at once if someone else has it.
-brief: `mount -o` takes a comma list: ``ro`` read-only, ``nosuid`` ignore setuid bits, ``nodev``
-brief: ignore device files, ``noexec`` refuse programs; `-r` is shorthand for ``-o ro``,
-brief: `-t TYPE` names the filesystem, ``-o loop`` mounts an image file.
-brief: `cryptsetup luksFormat DEV` makes a luks container (erases DEV); `open DEV NAME`
-brief: unlocks it as ``/dev/mapper/NAME``, `close NAME` locks it, `status NAME` and
-brief: `luksDump DEV` inspect it. luksFormat takes ``--type luks2``, ``--cipher``, ``--key-size``
-brief: (bits), ``--pbkdf``, ``--integrity``, ``--batch-mode``. The host's drives are invisible
-brief: (no NVMe or SATA drivers); the boot stick and USB show. `-s` = summarize.
+brief: A disk is a blank notebook; a filesystem is the ruled pages and index you
+brief: write onto it; mounting opens it at a folder so its files show up there.
+brief: Every /dev name in this level is an example: look with `lsblk` first, and
+brief: never format a disk you have not named out loud. The host's own drives are
+brief: invisible here (no NVMe or SATA drivers); the boot stick and USB show.
+brief: Looking: `lsblk` lists devices, `blkid` names each filesystem and its uuid,
+brief: `findfs` turns a `UUID=` back into a device, `blockdev` asks a device its
+brief: size, `df` how full a mount is, `du` what a directory costs (`-s` totals).
+brief: Making: `fdisk` edits the partition table, `partprobe` re-reads it, `mkdosfs`
+brief: and `mke2fs` write a fat or ext filesystem, `losetup` turns a file into a
+brief: device. Attaching: `mount`, `mountpoint` tests a path, `sync` forces writes
+brief: out, `umount` detaches. `chroot` runs a command inside a mounted tree,
+brief: `blkdiscard` makes a device forget everything, `flock FILE CMD` runs CMD
+brief: holding FILE's lock (``-n``: fail at once if it is taken).
+brief: `mount -o` takes a comma list: ``ro`` read-only, ``nosuid``, ``nodev``, ``noexec``;
+brief: `-r` is ``-o ro``, `-t TYPE` names the filesystem, ``-o loop`` mounts an image.
+brief: `cryptsetup luksFormat DEV` makes a locked box (erases DEV); `open DEV NAME`
+brief: unlocks it as ``/dev/mapper/NAME``, `close NAME` locks it, `status` and
+brief: `luksDump` inspect it; luksFormat takes ``--type luks2``, ``--integrity`` and kin.
 ---
 q: {how full are this machine's disks -- show free space on each filesystem|how much free space is left on the mounted filesystems|report the free space on every mounted filesystem}
 a: df
@@ -36,6 +36,7 @@ ref: df
 teach: df -h
 hint: -h scales the numbers to k/m/g instead of raw block counts
 ---
+setup: every file also needs an inode -- a numbered slot for its name and details -- and they can run out
 q: space free but nothing writable -- %show% inode usage, not blocks, with `df`
 a: df -i
 eg: df -i /mnt
@@ -114,7 +115,7 @@ ref: du
 teach: du -a
 hint: du -a lists everything with a size; sort -rn and head -10 do the ranking
 ---
-q: you don't know what's plugged in -- %list% block devices and labels
+q: %show% each filesystem's label and uuid, with `blkid`
 a: blkid
 why: root
 ref: blkid
@@ -265,7 +266,8 @@ ref: sync
 teach: sync
 hint: sync with no arguments flushes every dirty buffer on the system
 ---
-q: {you just wrote @txt@ -- flush just its data, with `sync`|flush just @txt@'s buffered data, with `sync`, rest alone|write out only @txt@'s pending data, with `sync`, not all}
+setup: metadata is a file's name, size and times; the contents are what you need safe
+q: {you just wrote @txt@ -- flush its data, not its metadata, with `sync`|flush only @txt@'s contents with `sync`, not its metadata|write out @txt@'s pending data with `sync`, metadata later}
 a: sync -d @txt@
 eg: sync -d /tmp/app.log
 why: primitive-cost
@@ -444,14 +446,14 @@ ref: mke2fs
 teach: mke2fs
 hint: mke2fs with no flags builds an ext2 filesystem by default
 ---
-setup: this runs from a script, with nothing there to answer an are-you-sure prompt
+setup: you are formatting an image file, and mke2fs only writes onto real disks unless forced
 q: %make% an ext filesystem on ``/dev/mapper/state``, with `mke2fs`
 a: mke2fs -F /dev/mapper/state
 eg: mke2fs -F /dev/mapper/backup
 why: root
 ref: mke2fs
 teach: mke2fs -F
-hint: -F skips the confirmation prompt
+hint: -F forces it onto something that is not a block device, like an image file; it never asks
 ---
 q: %make% an ext filesystem on ``/dev/mapper/state`` labelled ``data``, with `mke2fs`
 a: mke2fs -L data /dev/mapper/state
@@ -475,7 +477,7 @@ a: mkdosfs /dev/sda1
 why: root
 ref: mkdosfs
 teach: mkdosfs
-hint: mkdosfs with no flags builds fat32 (or fat16, sized by the partition)
+hint: mkdosfs with no flags builds fat32
 ---
 q: {format ``/dev/sda1`` as fat with `mkdosfs`, volume label ``BACKUP``|with `mkdosfs`, make a fat filesystem on ``/dev/sda1``, labelled ``BACKUP``|format ``/dev/sda1`` as fat with `mkdosfs`, labelling it ``BACKUP``}
 a: mkdosfs -n BACKUP /dev/sda1

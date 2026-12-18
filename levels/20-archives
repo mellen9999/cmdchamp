@@ -6,14 +6,15 @@ brief: pipes the bundle through `gzip`, `-j` through `bzip2`. That is why you se
 brief: `czf` and `xzf` so often: create/extract, compress, file.
 brief: Look before you extract. `tar tf` lists the contents without writing
 brief: anything; an archive that expands into the current directory instead of a
-brief: subdirectory scatters files everywhere. `-c` here means stdout, not count.
+brief: subdirectory scatters files everywhere. `-c` means two things: `tar -c`
+brief: creates, but `gzip -c` and friends write to stdout and leave the file alone.
 brief:
 brief: On a single file: `gzip`, `bzip2` and `xz` shrink it in place, `gunzip`,
 brief: `bunzip2` and `unxz` put it back, `zcat` and `xzcat` read it without
 brief: unpacking. `unzip` handles the ``.zip`` archives that arrive from elsewhere.
 brief: `cpio` is the older bundler that never went away -- an initramfs, including
 brief: this system's, is a cpio archive. It reads file names from stdin, one per
-brief: line: `ls | cpio -o > a.cpio`; ``-H newc`` picks the format a kernel boots from.
+brief: line: `ls | cpio -o -H newc > a.cpio` (``-H newc``, the format a kernel boots from).
 brief:
 brief: To pick the smallest in a `tar -tv` listing, sort by a column: `ls -l | sort -k5n,5`
 brief: sorts by field 5 only (``,5`` ends the key), numerically.
@@ -143,14 +144,17 @@ q: {`gzip` @txt@ into ``out.gz``, @txt@ itself untouched|with `gzip`, send @txt@
 a: gzip -c @txt@ > out.gz
 eg: gzip -c /etc/hosts > hosts.gz
 state: exists:@txt@
+state: gz:out.gz
 ref: gzip
 teach: gzip -c
 hint: -c writes the compressed bytes to stdout, leaving the file untouched
 ---
 q: {a leftover @txt@.gz exists -- compress @txt@ anyway, with `gzip`|@txt@.gz already exists -- redo the compression, with `gzip`|compress @txt@ again though its .gz is already there, with `gzip`}
-a: gzip -c @txt@ > @txt@.gz && gzip -f @txt@
+a: gzip -f @txt@
 eg: gzip -f /tmp/app.log
+pre: gzip -c @txt@ > @txt@.gz
 state: gone:@txt@
+state: gz:@txt@.gz
 ref: gzip
 teach: gzip -f
 hint: -f overrides gzip's refusal to clobber an existing .gz
@@ -191,12 +195,13 @@ eg: bzip2 -1 /tmp/app.log
 state: exists:@txt@.bz2
 ref: bzip2
 teach: bzip2 -1..9
-hint: -9 is the tightest compression level; -1 is the fastest
+hint: -9 is the tightest level and already bzip2's default; -1 is the fastest and smallest on memory
 ---
 q: {compress @txt@ with `bzip2` into ``out.bz2``, @txt@ untouched|send @txt@'s bytes, compressed with `bzip2`, to ``out.bz2``, unchanged|`bzip2` @txt@ down to ``out.bz2``, keeping the source file as is}
 a: bzip2 -c @txt@ > out.bz2
 eg: bzip2 -c /etc/hosts > hosts.bz2
 state: exists:@txt@
+state: bz:out.bz2
 ref: bzip2
 teach: bzip2 -c
 hint: -c writes the compressed bytes to stdout instead of replacing the file
@@ -243,9 +248,10 @@ teach: unzip -d
 hint: -d names the directory to extract into instead of the current one
 ---
 q: {old files in the way -- re-extract ``archive.zip`` with `unzip`, overwrite|redo the `unzip` extraction of ``archive.zip``, replacing what's there|extract ``archive.zip`` again without it asking about existing files, with `unzip`}
-a: unzip archive.zip && unzip -o archive.zip
+a: unzip -o archive.zip
 eg: unzip -o release.zip
-state: exists:hello.txt
+pre: unzip archive.zip > /dev/null && echo old > hello.txt
+state: match:hello.txt:hello from the archive
 ref: unzip
 teach: unzip -o
 hint: -o overwrites existing files without prompting for confirmation
@@ -274,11 +280,11 @@ pre: printf %s /Td6WFoAAATm1rRGBMCEAYBQIQEcAAAAAAAAAGXfNn/gJ/8AfF0AMxpKq4531+tyf
 state: exists:@dir@/firmware.txt
 ref: tar
 teach: tar -J
-hint: -J routes the archive through xz, the way -z does for gzip and -j for bzip2
+hint: -J routes the archive through xz, the way -z does for gzip and -j for bzip2 -- this tar also spots the kind by itself when extracting, but saying it is never wrong
 ---
 q: {decompress @word@.xz, keeping the .xz file as well|unpack @word@.xz but leave the .xz in place|decompress @word@.xz without removing the .xz}, with `xz`
 a: xz -dk @word@.xz
-eg: xz -k /tmp/app.log
+eg: xz -dk release.tar.xz
 pre: printf %s /Td6WFoAAATm1rRGBMANCSEBHAAAAAAAAAAAAJbfEfMBAAh1bnBhY2tlZAoAAAAA84jKXwco6WUAASkJZJIcHR+2830BAAAAAARZWg== | base64 -d > @word@.xz
 state: differs:@word@:@word@.xz
 ref: xz
@@ -288,7 +294,7 @@ hint: -d decompresses; -k keeps the .xz instead of replacing it with the output
 ---
 q: {decompress @word@.xz to stdout, writing nothing to disk|unpack @word@.xz onto stdout, leaving no file behind|decompress @word@.xz to stdout only, no output file}, with `xz`
 a: xz -dc @word@.xz
-eg: xz -c /etc/hosts > hosts.xz
+eg: xz -dc release.tar.xz | head
 why: fixture-cost
 ref: xz
 teach: xz -c
