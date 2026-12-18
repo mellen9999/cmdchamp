@@ -417,10 +417,17 @@ case: printf 'set a 1\nset a 2\ncount\nget a\n' | kvstore
 case: printf 'set pear 3\nset apple 1\nset fig 2\ndel pear\ndump\ncount\n' | kvstore
 case: printf 'stats\nset a 1\nset b 1\nset c 1\nstats\nset d 1\nstats\n' | kvstore
 case: seq 1 100 | sed 's/.*/set k& v/' | { cat; echo stats; } | kvstore
+case: printf 'set a 1\n\nfrob\nget a\n' | kvstore 2>&1; echo $?
+case: printf 'set %032d v\n' 0 | kvstore 2>&1; echo $?; printf 'set %031d v\ncount\n' 0 | kvstore 2>&1; echo $?
+case: printf 'set k %064d\n' 0 | kvstore 2>&1; echo $?; printf 'set k %063d\nget k\n' 0 | kvstore | wc -c
+case: printf 'set a   v\nget a\n' | kvstore
 case: for p in frob set 'set k' 'get' 'get a b' 'get nokey' 'del nokey' 'count x'; do printf '%s\n' "$p" | kvstore 2>&1; echo $?; done
 hint: find returns the link pointing at the entry (or at the NULL ending the chain), so get, set-update and del can all share it
 ---
 q: wordfreq.c -- most common words
+lesson: Reuse first: the table, the grow step and FNV-1a from kvstore -- copy
+lesson: those functions. The new parts are the word reader and the sort.
+lesson:
 lesson: A table has no order: walk the buckets and the output depends on
 lesson: the hash and the size. To print deterministically, collect the
 lesson: entries in an array, `qsort` by key, and print that.
@@ -433,8 +440,9 @@ spec: word. Fewer than N distinct words prints them all. No words prints
 spec: nothing.
 spec:
 spec: Count with a chained hash table you write (FNV-1a, entries holding
-spec: a counter) that starts at 8 buckets and doubles when it passes
-spec: three quarters full. Sort an array of the entries to print; never
+spec: a counter, 8 buckets to start, doubling when it passes three quarters
+spec: full). A table is how you count fast; the cases cannot tell, so this
+spec: part is on your honour. Sort an array of the entries to print; never
 spec: print in table order. Free everything before you exit.
 spec:
 spec: A word longer than 31 letters prints `wordfreq: word too long` to
@@ -649,4 +657,6 @@ case: printf "Don't stop\n" | wordfreq
 case: { seq 1 150; seq 1 150; seq 1 5; } | tr '0-9' 'a-j' | wordfreq 4
 case: wordfreq </dev/null; echo $?; wordfreq 0 2>&1; echo $?; wordfreq 1 2 2>&1; echo $?
 case: printf '%040d\n' 0 | tr 0 a | wordfreq 2>&1; echo $?
+case: printf 'a b c d e f g h i j k l\n' | wordfreq | wc -l; printf 'x y x\n' | wordfreq 1
+case: printf '%031d\n' 0 | tr 0 a | wordfreq; printf '%032d\n' 0 | tr 0 a | wordfreq 2>&1; echo $?
 hint: when a letter ends the word, look it up: a hit bumps its count, a miss makes an entry; sort a pointer array by count descending, then by word

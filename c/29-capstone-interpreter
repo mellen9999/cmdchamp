@@ -15,13 +15,14 @@ q: calctok.c -- tokens with columns
 lesson: The tokenizer turns characters into tokens and remembers the column
 lesson: of each, so every later complaint can point at the exact spot.
 lesson:
-lesson: Three habits make an interpreter trustworthy. Check signed overflow
-lesson: before you do the arithmetic -- afterwards it is too late, since
-lesson: signed overflow is undefined behaviour and the compiler may assume
-lesson: it never happens. Handle `INT64_MIN` as a real edge: it cannot be
-lesson: negated, and `INT64_MIN / -1` overflows. And put a limit on
-lesson: recursion, because a line of a million parentheses would otherwise
-lesson: run the stack out and crash; a crash is not an error message.
+lesson: Trace `12+(3)`: column 1 is a digit, so a number starts; read the
+lesson: digits 1 and 2 and make `num 12`. Column 3 `+` is an `op`, column 4
+lesson: `(` is `open`, column 5 is `num 3`, column 6 `)` is `close`, and the
+lesson: line ends at column 7: `end`. Skip blanks between tokens.
+lesson:
+lesson: A number is built digit by digit, `v = v * 10 + d`: test that step
+lesson: BEFORE you do it (afterwards is too late, signed overflow is undefined
+lesson: behaviour), and report a number too large.
 spec: The first step of a calculator language: read standard input a line
 spec: at a time and split each line into tokens, remembering where each
 spec: one started. Columns count bytes from 1.
@@ -241,6 +242,11 @@ lesson: out as `(10 - 3) - 2`: keep the running value, and fold in each new
 lesson: operand as it arrives. Parentheses make the grammar call itself,
 lesson: which is how `((1 + 2) * 3)` nests. Evaluating while you parse means
 lesson: no tree to build and free.
+lesson:
+lesson: Three habits make it trustworthy. Check signed overflow BEFORE the
+lesson: arithmetic: afterwards is too late. `INT64_MIN` cannot be negated, and
+lesson: `INT64_MIN / -1` overflows. Cap the recursion: a million parentheses
+lesson: would crash, and a crash is not an error message.
 spec: Grow `calctok.c` into a calculator. Read standard input a line at a
 spec: time, split it into tokens exactly as before (including the two
 spec: lexical errors, found before anything is evaluated), then evaluate
@@ -663,6 +669,7 @@ case: printf '1 +\n(1 + 2\n2 3\n()\n* 3\n1 )\n' | calcexp; echo $?
 case: printf '1 / 0\n7 %% (3 - 3)\n1/0 +\n3 $ 4\n9223372036854775808\n' | calcexp
 case: printf '9223372036854775807 + 1\n-9223372036854775807 - 2\n3037000500 * 3037000500\n-9223372036854775807 - 1\n(0 - 9223372036854775807 - 1) / -1\n(0 - 9223372036854775807 - 1) %% -1\n-(0 - 9223372036854775807 - 1)\n' | calcexp
 case: head -c 150 /dev/zero | tr '\0' '(' | calcexp
+case: printf -- '-9223372036854775807 + -2\n9223372036854775807 - -1\n-3037000500 * 3037000500\n3037000500 * -3037000500\n-3037000500 * -3037000500\n' | calcexp
 case: printf '2 * (3 + 4)' | calcexp
 hint: three functions, one per precedence level, each calling the next tighter one: expr handles + and -, term handles * / %, unary handles minus, primary handles numbers and parentheses; check for overflow before you compute
 ---
@@ -1257,6 +1264,8 @@ case: printf 'y = y + 1\ny\nz = 1 +\nz\ny = 2\nx = y = 3\n' | calcvar
 case: printf 'a=1\nb=2\nc=3\nd=4\ne=5\nf=6\ng=7\nh=8\ni=9\nh=80\nh\ni\n1 = 2\n' | calcvar
 case: printf 'abcdefghijklmnopqrstuvwxyz012345 = 1\nabcdefghijklmnopqrstuvwxyz01234 = 1\nabcdefghijklmnopqrstuvwxyz01234\n' | calcvar
 case: printf 'big = 9223372036854775807\nbig + 1\nbig\nn = -big - 1\nn / -1\nn\n' | calcvar
+case: printf -- '-9223372036854775807 + -2\n9223372036854775807 - -1\n-3037000500 * 3037000500\n3037000500 * -3037000500\n-3037000500 * -3037000500\n' | calcvar
+case: head -c 150 /dev/zero | tr '\0' '(' | calcvar
 hint: add T_NAME and T_ASSIGN tokens (a name points into the line); a small array of name and value pairs does for the table; look the name up in primary, and store only after the right side evaluated cleanly
 ---
 q: calcrun.c -- run a program
@@ -1932,4 +1941,5 @@ case: printf 'print 1\nprint 1/0\nprint 2\n' | calcrun; printf 'x = 1\ny = 2 $\n
 case: { echo n = 1; i=1; while [ $i -le 20 ]; do echo "n = n * $i"; i=$((i+1)); done; echo print n; } | calcrun
 case: { echo n = 1; i=1; while [ $i -le 21 ]; do echo "n = n * $i"; i=$((i+1)); done; echo print n; } | calcrun; echo $?
 case: printf '' | calcrun; echo $?
+case: for e in '-9223372036854775807 + -2' '9223372036854775807 - -1' '-3037000500 * 3037000500' '3037000500 * -3037000500' '-3037000500 * -3037000500'; do printf 'print %s\n' "$e" | calcrun; done
 hint: take calcvar and change statement: look at the first token for print, then for a name and =; stop the loop at the first error and put the line number in the message; the tokenizer just stops at a hash

@@ -1,8 +1,9 @@
 name: function pointers
-intro: A function has an address, like a variable. A pointer to one lets
-intro: you pass behaviour as data: "sort with THIS comparison", "run THAT
-intro: handler". The declaration is the return type, the pointer name in
-intro: parentheses, then the parameters:
+intro: You have four ways to sort and do not want four copies of the sorting
+intro: code. A function has an address, like a variable, and a pointer to it
+intro: is a remote control: `sort` presses whatever button you hand it.
+intro: "Sort with THIS comparison", "run THAT handler". The declaration is
+intro: the return type, the pointer name in parentheses, then the parameters:
 intro:
 intro:     int (*cmp)(const void *, const void *);
 intro:
@@ -48,6 +49,7 @@ spec: to read one more; if it exists, that is the error.
 spec: A wrong argument count prints `usage: sortby MODE` and a MODE not in
 spec: the table prints `sortby: unknown mode NAME`, both to standard error,
 spec: both exit 2. Empty input prints nothing and exits 0.
+spec: Get `alpha` passing first; each other mode is one new row.
 file: sortby.c
 need: - typedef int (*cmpfn)(const void *, const void *);
 need: - qsort(base, n, size, cmp): cmp gets pointers TO elements
@@ -162,11 +164,12 @@ case: printf 'bb\naa\nc\ndddd\n' | sortby len
 case: printf '10\n9\n-3\n100\n09\nabc\n' | sortby num
 case: sortby; echo $?; sortby shuffle </dev/null 2>&1; echo $?; sortby alpha </dev/null; echo $?
 case: seq 1 300 | sortby num 2>&1; echo $?
+case: seq 1 256 | sortby num | wc -l
 hint: qsort wants a function of two const void pointers; each really points at a char pointer, so read it as a pointer to const char pointer. after 256 lines, one more getchar() that is not EOF means too many
 ---
 q: mapfilter.c -- transform, then keep
-lesson: A parameter you do not use trips -Wextra's unused warning; write
-lesson: `(void)x;` in the body to say "ignored on purpose".
+lesson: A parameter you do not use earns a -Wextra warning (shown, not fatal);
+lesson: `(void)x;` in the body says "ignored on purpose".
 spec: Takes two arguments, MAP and KEEP, and reads whole numbers from
 spec: standard input, one per line. It applies MAP to every number, then
 spec: keeps only the results KEEP accepts, and prints those, one per line,
@@ -179,7 +182,7 @@ spec: `(void)x;` -- see the lesson), and write one `apply` and one
 spec: `filter` that
 spec: know nothing about which function they were handed.
 spec:
-spec: Every input number must be between -30000 and 30000 so that
+spec: Every input number must be from -30000 to 30000 inclusive, so that
 spec: squaring cannot overflow. A bad line (blank included) prints
 spec: `mapfilter: line L: bad number`, one out of range prints
 spec: `mapfilter: line L: out of range` (L counts from 1), and more than
@@ -326,6 +329,8 @@ case: printf '1\n2\n-3\n' | mapfilter negate pos
 case: printf '7\n-3\n-2\n' | mapfilter same odd
 case: printf '5\n-7\n0\n' | mapfilter square all
 case: printf '1\n40000\n' | mapfilter same all 2>&1; echo $?; printf '1\nx\n' | mapfilter same all 2>&1; echo $?
+case: seq 1 1000 | mapfilter same all | wc -l; seq 1 1001 | mapfilter same all 2>&1; echo $?
+case: printf '30000\n-30000\n' | mapfilter square all; printf '-30001\n' | mapfilter same all 2>&1; echo $?
 case: mapfilter a b c 2>&1; echo $?; mapfilter nope nope </dev/null 2>&1; echo $?; mapfilter same nope </dev/null 2>&1; echo $?
 hint: map the whole array first, then compact the survivors to the front; odd means remainder is not 0, because -3 % 2 is -1
 ---
@@ -370,6 +375,7 @@ need: - typedef enum err (*handler)(struct stack *s, const char *arg);
 need: - table { "push", h_push }, ...  loop sizeof t / sizeof *t,
 need:   strcmp the name, call t[i].fn(&st, arg)
 need: - messages: errtext[] = { [OK] = "ok", [E_ARG] = "bad argument" };
+need:   [OK] = "ok" puts the text at slot OK of the array: index, then value
 need: - split: strchr(line, ' ') is NULL if none; *arg++ = '\0'
 need: - cut newline: line[strcspn(line, "\n")] = '\0' (string.h)
 need: - strtol(arg, &end, 10): end == arg, *end != '\0', errno (errno.h)
@@ -571,6 +577,7 @@ case: printf 'push 2\ndup\nmul\ndup\nmul\nprint\npush 5\nswap\nsub\nprint\n' | c
 case: for p in frob pop push 'push 1x' 'add 3' 'push 2000000000'; do printf '%s\n' "$p" | cmdtab 2>&1; echo $?; done
 case: printf 'push 1\n\npush 0\ndiv\n' | cmdtab 2>&1; echo $?; printf 'push 100000\ndup\nmul\n' | cmdtab 2>&1; echo $?
 case: seq 1 17 | sed 's/^/push /' | cmdtab 2>&1; echo $?
+case: printf 'push 1\npop \nprint\n' | cmdtab 2>&1; echo $?
 hint: each handler gets the stack and the argument and returns an error code; main finds the row by name and prints the message for any code that is not OK
 ---
 q: ctxcount.c -- which lines mention each word

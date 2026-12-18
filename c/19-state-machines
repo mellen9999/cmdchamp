@@ -32,6 +32,10 @@ lesson: seen so far are even (0) or odd (1):
 lesson:
 lesson:     static const int next[2][2] = { {0, 1}, {1, 0} };
 lesson:     s = next[s][bit];     /* row = state, column = input 0 or 1 */
+lesson:
+lesson: Divisible by 3 works the same way. Binary 110 is 6: read 1, r = 1;
+lesson: read 1, r = (2*1 + 1) % 3 = 0; read 0, r = (2*0 + 0) % 3 = 0. You
+lesson: never need the number, only r.
 spec: Read characters from standard input. Each `0` or `1` is the next bit of
 spec: a binary number, most significant first. Print `yes` if the number is
 spec: divisible by 3, otherwise `no`, then exit 0. Empty input is the number
@@ -107,16 +111,15 @@ lesson:         else if (c == '"') s = CODE;
 lesson:         break;
 lesson:     case QUOTE_ESC: s = QUOTE; break;   /* skip whatever it was */
 lesson:
-lesson: Real tasks have more states: one per thing you must remember, such
-lesson: as "inside a comment" or "inside a comment, just saw a star".
+lesson: Comments are one state per thing to remember (read: state + byte -> new):
 lesson:
-lesson: A byte that ends one token often starts the next. Give it back with
-lesson: `ungetc(c, stdin)` and the START state sees it again (one byte of
-lesson: pushback is guaranteed).
+lesson:     CODE  + '/' -> SLASH       SLASH + '*' -> BLOCK
+lesson:     BLOCK + '*' -> STAR        STAR  + '/' -> CODE
+lesson:     STAR + other -> BLOCK      anything else: stay, or fall back
 lesson:
-lesson: At EOF the loop ends, but the machine may be mid-token. Always ask
-lesson: what each state means at end of input: a number just ends, a string
-lesson: is an error.
+lesson: A byte that ends one token often starts the next: `ungetc(c, stdin)`
+lesson: gives it back so the state sees it again. At EOF ask what each state
+lesson: means: a number just ends, a string is an error.
 spec: Copy standard input to standard output with C comments removed.
 spec: A block comment, from slash-star to star-slash, becomes one space
 spec: (whatever it held, newlines included). A line comment, from two
@@ -256,10 +259,16 @@ case: printf 'puts("/* not */ // nor"); /* gone */\n' | cstrip
 case: printf 'c = \047"\047; /* x */ d\n' | cstrip
 case: printf 's = "a\\"/*b"; /* z */\n/** doc **/x\n' | cstrip
 case: printf 'a / b /' | cstrip; echo
+case: printf 'x/*a/b*/y\n' | cstrip
+case: printf '\047\\n\047; /* y */\n' | cstrip
 case: printf 'a /* b\n' | cstrip 2>/dev/null; echo $?; printf 'a /* b' | cstrip 2>&1 >/dev/null
 hint: states for code, after-a-slash, line comment, block comment, block comment after a star, string, string after a backslash, and the same two for character constants
 ---
 q: lexdump.c -- split source text into tokens
+lesson: Trace `12ab`: START sees 1 -> NUM; 2 stays NUM; `a` ends it, so print
+lesson: `NUM 12` and `ungetc` the a; START sees a -> ID; b stays; EOF ends it:
+lesson: `ID ab`.
+lesson:
 lesson: `strchr(s, c)` also matches c == 0 (the string's own end), so test
 lesson: `c != '\0'` before using it to ask "is c one of these characters".
 spec: Read standard input and print one line per token, in order:
@@ -451,6 +460,8 @@ case: printf 's = "a\\tb\\n\\"q\\\\";\n' | lexdump; printf '"\001\377"' | lexdum
 case: printf '12ab' | lexdump
 case: printf 'a\n"abc\n' | lexdump 2>&1 >/dev/null; echo $?
 case: printf 'a\n  @' | lexdump 2>/dev/null; echo $?
+case: printf 'a\n  \100' | lexdump 2>&1 >/dev/null; echo $?
+case: printf '"a b~" x<y' | lexdump
 case: printf '"\\q"' | lexdump 2>&1 >/dev/null; echo $?
 hint: states START, NUM, ID, OP, STR and ESC; a number or name ends on any other byte, which you push back with ungetc so START sees it
 ---
@@ -594,4 +605,9 @@ case: printf 'BEGIN a\nBEGIN b\n' | batchp 2>&1; echo $?
 case: printf 'BEGIN a\nADD 12x\n' | batchp 2>&1; echo $?
 case: printf 'BEGIN a\nADD 1\n' | batchp 2>&1; echo $?
 case: printf 'BEGIN a\nadd 1\n' | batchp 2>&1; echo $?
+case: printf 'END\n' | batchp 2>&1; echo $?; printf 'BEGIN  a\n' | batchp 2>&1; echo $?
+case: printf 'BEGIN a\n  END\n' | batchp 2>&1; echo $?; printf 'BEGIN a\nADD 5 \n' | batchp 2>&1; echo $?
+case: printf 'BEGIN a\nADD 1000000\nADD -1000000\nEND x\n' | batchp; printf 'BEGIN a\nADD 1000001\n' | batchp 2>&1; echo $?
+case: printf 'BEGIN %031d\nEND\n' 0 | tr 0 n | batchp; printf 'BEGIN %032d\n' 0 | tr 0 n | batchp 2>&1; echo $?
+case: (printf 'BEGIN a\nADD '; head -c 122 /dev/zero | tr '\0' 1; echo) | batchp 2>&1; echo $?; (printf 'BEGIN a\nADD '; head -c 123 /dev/zero | tr '\0' 1; echo) | batchp 2>&1; echo $?
 hint: one switch on IDLE or IN_BATCH is not enough -- first split the line into command and argument, then check the command against the state; strtol with endptr for the number
