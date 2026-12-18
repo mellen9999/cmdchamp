@@ -163,12 +163,24 @@ level_field() { blk_field "$(level_path "$1")" "$2"; }
 level_nq()    { blocks_nq "$(level_path "$1")"; }
 level_no()    { _n=${1%%-*}; echo "${_n#0}"; }
 
-# resolve_level ARG -- a level id as typed ("01-recon"), or a bare number
-# ("1") matched against the zero-padded prefix. echoes the id, or nothing.
+# resolve_level ARG -- a level id as typed ("01-recon"), a bare number ("1",
+# "08") matched against the zero-padded prefix, or a bare name ("pro")
+# matched against what follows it. echoes the id, or nothing.
 resolve_level() {
 	[ -f "$LEVELS/$1" ] && { printf '%s\n' "$1"; return 0; }
-	case "$1" in ''|*[!0-9]*) return 1 ;; esac
-	level_ids | grep "^$(printf '%02d' "$1")-" | head -1
+	case "$1" in
+		'') return 1 ;;
+		# a name: lowercase letters, digits and dashes only, so it can sit
+		# in a grep pattern safely
+		*[!0-9]*) case "$1" in *[!a-z0-9-]*) return 1 ;; esac
+		          level_ids | grep "^[0-9]*-$1\$" | head -1
+		          return 0 ;;
+	esac
+	# a number: busybox printf reads a leading 0 as octal ('08' is an error),
+	# so the zeros come off before it is padded again
+	_n=$1
+	while [ "${#_n}" -gt 1 ] && [ "${_n#0}" != "$_n" ]; do _n=${_n#0}; done
+	level_ids | grep "^$(printf '%02d' "$_n")-" | head -1
 }
 
 # ---- progress ledgers -------------------------------------------------------
@@ -271,7 +283,7 @@ blk_load() {
 	Q_PROMPT=$(printf '%s\n' "$Q_PROMPT_HI" | hi_strip | lit_strip)
 	Q_ANSWERS=$(sed -n 's/^a: \{0,1\}//p' "$blk" | render "$seed")
 	Q_OUT=$(sed -n 's/^out: \{0,1\}//p' "$blk" | render "$seed" | head -1)
-	Q_STATE=$(sed -n 's/^state: \{0,1\}//p' "$blk" | render "$seed" | head -1)
+	Q_STATE=$(sed -n 's/^state: \{0,1\}//p' "$blk" | render "$seed")
 	Q_STATUS=$(sed -n 's/^status: \{0,1\}//p' "$blk" | head -1)
 	Q_PRE=$(sed -n 's/^pre: \{0,1\}//p' "$blk" | render "$seed" | head -1)
 	Q_REF=$(sed -n 's/^ref: \{0,1\}//p' "$blk" | head -1)
@@ -1037,7 +1049,7 @@ selftest_graded() {
 				_g=$(run_answer "$first"); _rc=$?
 				[ -z "${Q_OUT:-}" ]    || printf '%s\n' "$_g" | grep -qE -- "$Q_OUT" \
 					|| { echo "FAIL $id/$i: out:/$Q_OUT/ does not match what '$first' prints"; bad=$((bad + 1)); }
-				[ -z "${Q_STATE:-}" ]  || check_state "$Q_STATE" "$_g" \
+				[ -z "${Q_STATE:-}" ]  || state_ok "$Q_STATE" "$_g" \
 					|| { echo "FAIL $id/$i: state:$Q_STATE not true after '$first'"; bad=$((bad + 1)); }
 				[ -z "${Q_STATUS:-}" ] || [ "$_rc" = "$Q_STATUS" ] \
 					|| { echo "FAIL $id/$i: status:$Q_STATUS but '$first' exited $_rc"; bad=$((bad + 1)); }
@@ -1247,7 +1259,7 @@ usage() {
 	  what WORD	a word the question uses, in plain words
 	  quit	leave -- your place is kept
 
-	usage: arsenal learn [mission|verb]   (learn arsenal from the base school)
+	usage: arsenal learn [mission|verb]   (or "learn arsenal" from the base school)
 	  (no arg)	the menu (piped: pick up where you left off)
 	  <name|n>	a mission by name or number
 	  review	the cards that are due, or the weakest
