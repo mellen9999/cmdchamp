@@ -334,8 +334,42 @@ _ed_resize() {
 	_ed_pr; _ed_draw "$_pr" "$L" "$R"
 }
 
+# _ed_plain [DEADLINE] -- the line without the editor: a pipe, or a terminal
+# that reads no ANSI escape (a vt52, a wyse, a televideo, an adm-3a, an hp, a
+# dumb line), where the editor's moves would print as text. sets REPLY_LINE.
+# 0 a line, 1 end of input, 2 time up. what it loses is editing and history;
+# what it keeps is the line, the deadline, and the key that erases.
+#
+# the kernel's erase is DEL, and every one of those terminals sends BS (^H)
+# for its backspace key (terminfo kbs=^H, every entry): ^H went into the answer
+# as a character and the line graded wrong. a terminal says ^H, so ^H erases
+# for the length of the read, and the line is cleaned of any byte of either
+# kind that still reached it (a dumb line down ssh sends DEL).
+_ed_plain() {
+	local _st= _grc
+	if [ -t 0 ]; then
+		_st=$(stty -g 2>/dev/null) || _st=
+		[ -z "$_st" ] || stty erase "$E_BS" 2>/dev/null || _st=
+	fi
+	if [ -n "${1:-}" ]; then
+		_ed_budget "$1" || { [ -z "$_st" ] || stty "$_st" 2>/dev/null; REPLY_LINE=""; return 2; }
+		IFS= read -t "$_ED_BUD" -r REPLY_LINE; _grc=$?
+	else
+		IFS= read -r REPLY_LINE; _grc=$?
+	fi
+	[ -z "$_st" ] || stty "$_st" 2>/dev/null
+	if [ "$_grc" -gt 128 ] && [ -n "${1:-}" ]; then REPLY_LINE=""; return 2; fi
+	[ "$_grc" = 0 ] || return 1
+	case "$REPLY_LINE" in
+		*"$E_BS"*|*"$E_DEL"*)
+			REPLY_LINE=$(printf '%s\n' "$REPLY_LINE" \
+				| sed -e ":a" -e "s/[^$E_BS$E_DEL][$E_BS$E_DEL]//" -e "ta" -e "s/[$E_BS$E_DEL]//g") ;;
+	esac
+	return 0
+}
+
 read_line() {   # [DEADLINE] -- sets REPLY_LINE. 0 line, 1 EOF/quit, 2 time up
-	local L="" R="" mode=insert c c2 c3 _r _pc _quit= _pm _bk _grc
+	local L="" R="" mode=insert c _r _pc _quit= _pm _bk _grc _fast=
 	local _pend= _pcnt= _mcnt= _await= _fop= _fch= _uL= _uR= _umode= _usnap=
 	local _dl="${1:-${ED_DEADLINE:-}}"
 	# the editor is built out of CUU, CUF, ED and EL: it redraws the answer line
@@ -346,15 +380,7 @@ read_line() {   # [DEADLINE] -- sets REPLY_LINE. 0 line, 1 EOF/quit, 2 time up
 	# honours the deadline. the one thing lost is editing, and the alternative
 	# was a screen of digits.
 	if [ ! -t 0 ] || [ "$_csi" = 0 ]; then
-		if [ -n "$_dl" ]; then
-			_ed_budget "$_dl" || { REPLY_LINE=""; return 2; }
-			IFS= read -t "$_ED_BUD" -r REPLY_LINE; _grc=$?
-			[ "$_grc" -gt 128 ] && { REPLY_LINE=""; return 2; }
-			[ "$_grc" = 0 ] || return 1
-			return 0
-		fi
-		IFS= read -r REPLY_LINE || return 1
-		return 0
+		_ed_plain "$_dl"; return $?
 	fi
 
 	local hn hi
@@ -415,15 +441,15 @@ read_line() {   # [DEADLINE] -- sets REPLY_LINE. 0 line, 1 EOF/quit, 2 time up
 
 		case "$c" in
 		"$E_ESC")
-			# an arrow key sends ESC [ X; a bare Esc means normal mode. there
-			# is no timeout to tell them apart with -- under the clock the one
-			# in force is the question's, not a few milliseconds -- so the
-			# next byte is read BLOCKING, which for a bare Esc is the next
-			# keypress, and waiting until then to redden the prompt made normal
-			# mode look like it had not engaged. so switch and repaint NOW, then
-			# read: if the byte turns out to be [ (an arrow, its bytes arriving
-			# back to back) we were not really changing mode and undo it, fast
-			# enough that the prompt never visibly flickers.
+			# an arrow key is a sequence, a bare Esc means normal mode, and the
+			# two arrive the same way: the ESC. key_rest (lib/ui) tells them
+			# apart by what follows it inside a third of a second, and takes
+			# the WHOLE of a sequence -- the editing keypad and F6 on are
+			# ESC [ n ~, and reading only one byte past the bracket typed the
+			# tail of every one of them into the answer. a bare Esc therefore
+			# waits that third of a second, which is why the switch below is
+			# made and painted NOW: if it turns out to be an arrow it is put
+			# back, fast enough that the prompt never visibly flickers.
 			# Esc with an operator or an argument half-typed cancels it and
 			# changes nothing else: d<Esc> must leave the line alone.
 			_pend=; _pcnt=; _mcnt=; _await=
@@ -434,25 +460,25 @@ read_line() {   # [DEADLINE] -- sets REPLY_LINE. 0 line, 1 EOF/quit, 2 time up
 				_bk=""; [ -n "$L" ] && { _ed_last "$L"; R="$_r$R"; L="${L%?}"; _bk=1; }
 			fi
 			_ed_pr; _ed_draw "$_pr" "$L" "$R"
-			_ed_getc; c2=$_r
-			if [ "$c2" = "[" ]; then
-				# an arrow: it changes no mode. put back the optimistic switch.
-				if [ "$_pm" = insert ]; then
-					mode=insert
-					[ -n "$_bk" ] && { _ed_first "$R"; L="$L$_r"; R="${R#?}"; }
-				fi
-				_ed_getc; c3=$_r
-				case "$c3" in
-					A) _ed_hist_prev ;;
-					B) _ed_hist_next ;;
-					C) [ -n "$R" ] && { _ed_first "$R"; L="$L$_r"; R="${R#?}"; } ;;
-					D) [ -n "$L" ] && { _ed_last "$L"; R="$_r$R"; L="${L%?}"; } ;;
-				esac
-			elif [ -z "$c2" ]; then
-				break                 # Esc then Enter -> submit (now in normal mode)
-			else
-				_ed_normal "$c2"      # Esc then a command -> run it now
-			fi
+			key_rest
+			case "$KEY" in
+				esc) ;;                       # a bare Esc: normal mode, as painted
+				escx)                         # ^[ and a key straight after it
+					if [ -z "$KEY_X" ]; then break   # Esc then Enter -> submit
+					else _ed_normal "$KEY_X"; fi ;;
+				*)
+					# a key sequence: it changes no mode. put back the switch.
+					if [ "$_pm" = insert ]; then
+						mode=insert
+						[ -n "$_bk" ] && { _ed_first "$R"; L="$L$_r"; R="${R#?}"; }
+					fi
+					case "$KEY" in
+						up) _ed_hist_prev ;;
+						down) _ed_hist_next ;;
+						right) [ -n "$R" ] && { _ed_first "$R"; L="$L$_r"; R="${R#?}"; } ;;
+						left) [ -n "$L" ] && { _ed_last "$L"; R="$_r$R"; L="${L%?}"; } ;;
+					esac ;;   # prev, next, other: nothing to do, and nothing left over
+			esac
 			;;
 		"$E_EOT")
 			# Ctrl-D quits the prompt from either mode, the way it does in
@@ -482,12 +508,26 @@ read_line() {   # [DEADLINE] -- sets REPLY_LINE. 0 line, 1 EOF/quit, 2 time up
 			;;
 		*)
 			if [ "$mode" = insert ]; then
+				# a printable character typed at the end of a line that stays on
+				# its row is ONE byte to the terminal: the whole line was
+				# reprinted for every key, which is a hundred characters pasted
+				# costing eight thousand bytes -- eight seconds at 9600 baud,
+				# with the keys queueing behind it. anything else (mid-line, a
+				# wrapped row, a control byte) takes the full redraw below, and
+				# so does the key that would put the cursor in the last column.
+				case "$c" in
+					[!\ -~]) ;;
+					*) [ -z "$R" ] && [ "$_ED_ROW" = 0 ] \
+					   && [ $(( 3 + ${#L} )) -lt "${TERM_COLS:-80}" ] && _fast=1 ;;
+				esac
 				L="$L$c"
+				[ -z "$_fast" ] || printf '%s' "$c"
 			else
 				_ed_normal "$c"
 			fi
 			;;
 		esac
+		[ -z "$_fast" ] || { _fast=; continue; }
 		# normal-mode q sets this; honour it here,
 		# where a return actually leaves read_line.
 		[ -n "$_quit" ] && { _ed_leave; REPLY_LINE=""; return 1; }

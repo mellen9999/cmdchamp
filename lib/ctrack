@@ -304,10 +304,15 @@ c_page() {
 		sed -n "${top},$((top + rows - 1))p" "$f"
 		printf '\n  %s%s-%s of %s   space more  k back  q done%s ' "$D" "$top" \
 			"$(( top + rows - 1 > n ? n : top + rows - 1 ))" "$n" "$N"
-		IFS= read -rsn1 k < /dev/tty 2>/dev/null || return 2
+		key_read < /dev/tty || return 2; k=$KEY
+		# any key pages on, as it always did; the arrow keys and the keypad
+		# are keys now and not three stray bytes each (key_read, lib/ui):
+		# up and Prev go back, down and Next go on, the rest of the keypad
+		# and a bare Esc do nothing
 		case "$k" in
 			q|Q) echo; return 3 ;;
-			k|b) top=$(( top - rows )); [ "$top" -ge 1 ] || top=1 ;;
+			k|b|up|prev) top=$(( top - rows )); [ "$top" -ge 1 ] || top=1 ;;
+			left|right|other|esc|escx) ;;
 			*)   [ $(( top + rows )) -le "$n" ] || { echo; return 3; }
 			     top=$(( top + rows )) ;;
 		esac
@@ -454,7 +459,7 @@ c_passed() {
 	local k
 	[ -t 0 ] || return 0
 	printf '\n  %s[enter] next%s   %sa%s %show the reference wrote it%s ' "$D" "$N" "$C$B" "$N" "$D" "$N"
-	IFS= read -rsn1 k 2>/dev/null || return 2
+	key_read || return 2; k=$KEY
 	echo
 	case "$k" in
 		# the reference page's own [enter] next goes on, as it says; q quits
@@ -600,7 +605,7 @@ c_new() {
 	shown=$prev; case "$prev" in "$HOME"/*) shown="~/${prev#"$HOME"/}" ;; esac
 	printf '\n  %sstarting over forgets every program you passed%s\n' "$Y" "$N"
 	printf '  %syour code is kept in %s -- y to start over%s ' "$Y" "$shown" "$N"
-	IFS= read -rsn1 k 2>/dev/null || return 1
+	key_read || return 1; k=$KEY
 	echo
 	case "$k" in y|Y) : ;; *) return 1 ;; esac
 	rm -rf "$prev" && mkdir -p "$prev" || { no "cannot write $prev"; pause_card; return 1; }
@@ -624,7 +629,7 @@ c_confirm() {
 	if [ "${nx:--}" = - ]; then
 		printf '  %severy unit written%s %s-- %s of %s programs%s\n' "$W" "$N" "$D" "$d" "$t" "$N"
 		printf '  %sstart over? (y/N)%s ' "$W" "$N"
-		IFS= read -rsn1 k 2>/dev/null || return 0
+		key_read || return 0; k=$KEY
 		echo
 		case "$k" in y|Y) c_new && c_continue ;; esac
 		return 0
@@ -633,7 +638,7 @@ c_confirm() {
 		"$(prj_field "$nx" name)" "$N" "$D" "$d" "$t" "$N"
 	if [ "${d:-0}" = 0 ]; then printf '  %senter starts   any other key back%s ' "$W" "$N"
 	else printf '  %senter continues   n starts over   any other key back%s ' "$W" "$N"; fi
-	IFS= read -rsn1 k 2>/dev/null || return 0
+	key_read || return 0; k=$KEY
 	echo
 	case "$k" in
 		''|y|Y) c_continue ;;
@@ -668,7 +673,7 @@ c_home() {
 		_mi q back     ""
 		rule
 		printf '  %schoose%s ' "$D" "$N"
-		IFS= read -rsn1 k 2>/dev/null || break
+		key_read || break; k=$KEY
 		echo
 		case "$k" in
 			c|'') c_confirm ;;
@@ -700,7 +705,7 @@ c_scratch() {
 		rule
 		printf '  %se%s edit   %st%s try it   %sq%s back\n' "$C$B" "$N" "$C$B" "$N" "$C$B" "$N"
 		printf '  %schoose%s ' "$D" "$N"
-		IFS= read -rsn1 k 2>/dev/null || break
+		key_read || break; k=$KEY
 		echo
 		case "$k" in
 			e|'') prj_edit "$work" scratch.c "$C_LINE" && c_try "$work" scratch ;;
@@ -766,7 +771,7 @@ c_help() {
 		_ck d "full diff"      a "the answer"
 		_ck n "restart it"     q "back, code kept"
 		_ch "vi"
-		_ck i "start typing"   esc "stop typing"
+		_ck i "start typing"   esc "stop (^[ on a vt)"
 		_ck a "type after"     o "new line below"
 		_ck "h j k l" "left down up right"
 		_ck "w b" "word on, back"  '0 $' "line start, end"

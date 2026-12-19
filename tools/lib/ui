@@ -54,12 +54,15 @@
 # reverse carry the same distinctions. NONE is NO_COLOR, TERM=dumb, or
 # output that is not a terminal.
 
-# _ui_tier TERM -- sets _tier AND _csi. a function so the choice can be tested;
-# nothing below this line can be, since all of it needs a real terminal. colour
-# is the default and the list names only what is known to lack it: a terminal
-# that drops a colour it has not got loses nothing, one wrongly denied the
-# palette loses all of it. the list is closed rather than merely current --
-# DEC's line ended in the nineties.
+# _ui_tier TERM -- sets _tier AND _csi, and _unk for a name nothing here
+# knows. a function so the choice can be tested; nothing below this line can
+# be, since all of it needs a real terminal. the table below names what
+# terminfo says of every terminal the arsenal ships; a name outside it is
+# plain (no escape at all) until the terminal answers a cursor-position
+# question, further down. the old default was colour, and it was wrong the
+# expensive way: a terminal wrongly sent colour prints every escape as text,
+# one wrongly denied it loses only the colour. the list is closed rather than
+# merely current -- DEC's line ended in the nineties.
 #
 # _csi is the SECOND question, and it is not the same question. every tier above
 # none assumes the terminal parses CSI -- ESC [ -- and DEC's line did not always.
@@ -92,7 +95,7 @@ _ui_known() {
 # END terms
 
 _ui_tier() {
-	_csi=1
+	_csi=1 _unk=0
 	_ui_known "$1" && return 0
 	case "$1" in
 		# terminfo's other spelling (dec-vt100), and a variant of a known
@@ -118,7 +121,17 @@ _ui_tier() {
 		# a wyse, televideo or adm not in the table: plain text is the
 		# safe guess, since most of those speak no CSI
 		wy*|tvi*|adm*)        _tier=none; _csi=0 ;;
-		*)                    _tier=colour ;;
+		# the names a modern terminal goes by that the table has no row for
+		# (screen.vt320, rxvt-unicode, xterm-kitty, putty, cygwin, konsole,
+		# any -256color or -direct): all of them read CSI and have colour.
+		screen*|tmux*|xterm*|rxvt*|st|st-*|linux*|foot*|alacritty*|dvtm*|kitty*|konsole*|putty*|cygwin*|*-256color|*-direct|*-16color)
+		                      _tier=colour ;;
+		# a name nothing here knows -- an hp2621, a hazeltine, a teleray.
+		# plain until it says otherwise: a terminal that reads no escape
+		# prints every sequence as text, and one that does loses only colour
+		# for the length of a question, which the probe below (asked once,
+		# before the palette is built) puts right.
+		*)                    _tier=none; _csi=0; _unk=1 ;;
 	esac
 }
 _ui_tier "${TERM:-dumb}"
@@ -132,6 +145,31 @@ _ui_tier "${TERM:-dumb}"
 read -r ESC HI1 HI2 LIT1 LIT2 EOT <<EOF
 $(printf '\033 \001 \002 \005 \006 \004')
 EOF
+
+# an unknown name is plain until the terminal says it reads CSI: ask where the
+# cursor is. an answer (ESC [ row ; col R) is a terminal that parses escapes --
+# the modern ones whose names this table never heard of -- and it gets the
+# colour tier; silence leaves the plain one, which is also what a hardware
+# terminal that prints the question as text needs. the question is wiped with
+# plain characters, since a terminal that is not CSI would not know an escape
+# to wipe it with. a pipe or a missing tty asks nothing.
+if [ "$_unk" = 1 ] && [ -t 0 ] && [ -t 1 ]; then
+	_stty=$(stty -g 2>/dev/null) || _stty=
+	if [ -n "$_stty" ] && stty raw -echo 2>/dev/null; then
+		printf '\033[6n'
+		_cpr=
+		while IFS= read -r -t 0.3 -n 1 _c 2>/dev/null; do
+			_cpr="$_cpr$_c"
+			case "$_c" in R) break ;; esac
+		done
+		stty "$_stty" 2>/dev/null
+		printf '\r          \r'
+		case "$_cpr" in
+			*"$ESC"'['*R) _tier=colour; _csi=1; [ -z "${NO_COLOR:-}" ] || _tier=none ;;
+		esac
+	fi
+	unset _stty _cpr _c
+fi
 
 # _ui_colours TIER -- the whole palette, and a function for the same reason the
 # three marks are: a value set inline with the tier cannot be asserted without a
@@ -357,8 +395,16 @@ expand() { hi_expand "${1:-}" | lit_expand "${1:-}"; }
 # redraw in these markers tells the terminal to paint it in one frame. unknown
 # to older terminals THAT PARSE CSI, which ignore the private mode. a terminal
 # that does not parse CSI at all prints the parameters, so this asks _csi.
+#
+# DEC's own line (the mono tier) is left out as well. none of them has a mode
+# 2026 or an ED 3, a vt420 ignores both -- and on a 19200 baud line the two
+# frame markers were sixteen of the thirty-one bytes a keystroke cost, and
+# the extra erase one more wait on every new screen. CLS_SEQ is the clear.
+CLS_SEQ='\033[H\033[2J\033[3J'
 if [ "$_csi" = 0 ] || [ ! -t 1 ]; then
 	SYNC_BEG= SYNC_END=
+elif [ "$_tier" = mono ]; then
+	SYNC_BEG= SYNC_END= CLS_SEQ='\033[H\033[2J'
 else
 	SYNC_BEG="${ESC}[?2026h" SYNC_END="${ESC}[?2026l"
 fi
@@ -806,7 +852,7 @@ reveal() { printf '%s%s %s%s%s%s\n' "$D" "$PROMPT_CH" "$N" "$Y" "$1" "$N"; }
 # clear the screen AND the scrollback, so you cannot scroll up to the last card
 # _csi, not TERM: a vt52 has no ED and no CUP, so this wrote H2J3J across the
 # screen -- before the first question, on every card.
-cls() { term_size; [ -t 1 ] && [ "$_csi" = 1 ] && printf '\033[H\033[2J\033[3J'; return 0; }
+cls() { term_size; [ -t 1 ] && [ "$_csi" = 1 ] && printf "$CLS_SEQ"; return 0; }
 
 # a green fill bar: $1 done, $2 total, $3 cells wide. filled cells green, the
 # rest dim -- the one moving element in the whole ui, and it does not animate,
@@ -1046,6 +1092,73 @@ clock_stop() {
 	return 0
 }
 
+# ---- keys ------------------------------------------------------------------
+#
+# one key from the keyboard, whole. an arrow, Prev, Next or a function key is
+# ESC and then two to five more bytes, and a reader that took only the ESC
+# left the rest in the line: Up at "[enter] next" put "[A" in the next answer,
+# Right at the menu opened the c track, Remove typed a tilde. a DEC keyboard
+# (the lk401) sends ESC [ n ~ for its editing keypad and F6 on, ESC [ A..D for
+# the arrows, or ESC O A..D once the terminal is in application cursor mode; it
+# has no Esc key at all, so ^[ is what a person types, and no Home, End or Alt.
+#
+# key_read sets KEY to the byte pressed (empty for Enter), or a NAME when the
+# key was a sequence. a name is more than one character, so it can never be
+# taken for a key:
+#
+#   up down left right   the arrows, either flavour
+#   prev next            Prev Screen and Next Screen, ESC [ 5 ~ and ESC [ 6 ~
+#   esc                  a bare Esc (nothing followed it for a third of a second)
+#   escx                 Esc and a key typed straight after it; KEY_X is that key
+#   other                any other sequence, swallowed whole: Remove, Insert,
+#                        F6-F20, a modified arrow
+#
+# returns 1 at end of input, which is how the callers already ended.
+KEY= KEY_X=
+
+# key_rest -- the ESC was just read, so say what it began. the bytes of one
+# sequence arrive back to back, a character time apart at the slowest line
+# there is; nothing for 0.3s is a bare Esc. every read is capped, so a
+# sequence that stops half way is "other" and never a hang.
+key_rest() {
+	local _b _s= _n=0
+	KEY=esc KEY_X=
+	IFS= read -rsn1 -t 0.3 _b 2>/dev/null || return 0
+	case "$_b" in
+		'[')
+			while [ "$_n" -lt 16 ]; do
+				IFS= read -rsn1 -t 0.3 _b 2>/dev/null || { KEY=other; return 0; }
+				_n=$((_n + 1))
+				case "$_b" in
+					[0-9:\;\<\=\>\?]|' ') _s="$_s$_b" ;;
+					*) break ;;
+				esac
+			done
+			KEY=other
+			case "$_b" in
+				A) [ -n "$_s" ] || KEY=up ;;
+				B) [ -n "$_s" ] || KEY=down ;;
+				C) [ -n "$_s" ] || KEY=right ;;
+				D) [ -n "$_s" ] || KEY=left ;;
+				'~') case "$_s" in 5) KEY=prev ;; 6) KEY=next ;; esac ;;
+			esac ;;
+		O)
+			IFS= read -rsn1 -t 0.3 _b 2>/dev/null || { KEY=other; return 0; }
+			case "$_b" in A) KEY=up ;; B) KEY=down ;; C) KEY=right ;; D) KEY=left ;; *) KEY=other ;; esac ;;
+		"$ESC") ;;
+		*) KEY=escx KEY_X=$_b ;;
+	esac
+	return 0
+}
+
+# key_read -- block for one key (see above). callers that read the terminal
+# by name redirect the call: key_read < /dev/tty.
+key_read() {
+	IFS= read -rsn1 KEY 2>/dev/null || { KEY=; return 1; }
+	[ "$KEY" != "$ESC" ] || key_rest
+	return 0
+}
+
 # between cards: one keypress moves on, q leaves. the prompt names only the
 # key you came here to press -- q is there for whoever reaches for it, and a
 # card screen is not the place to advertise the exit.
@@ -1060,6 +1173,9 @@ pause_card() {
 	_pc_tty=$(stty -g 2>/dev/null) || _pc_tty=
 	if [ -n "$_pc_tty" ] && stty -icanon -echo 2>/dev/null; then
 		IFS= read -r -n 1 _pc 2>/dev/null || _pc=q
+		# an arrow or an editing key is three or four bytes: take the whole
+		# of it, or the rest lands in the next question's answer line
+		[ "$_pc" != "$ESC" ] || { key_rest; _pc=$KEY; }
 		stty "$_pc_tty" 2>/dev/null
 		echo
 	else

@@ -807,7 +807,9 @@ c' 20)" = 3 ] || exit 1
 	            wy520-48:mono wy60-25:none wy60-m:none wy30:none xterm-m:mono \
 	            dec-vt525:colour vt520-w:mono \
 	            vt525:colour vt525-w:colour linux:colour \
-	            xterm-256color:colour screen.vt320:colour foot:colour; do
+	            xterm-256color:colour screen.vt320:colour foot:colour \
+	            hp2621:none nosuchterm:none hazeltine:none \
+	            xterm-kitty:colour rxvt-unicode-256color:colour putty:colour; do
 	    _ui_tier "${_t%:*}"
 	    [ "$_tier" = "${_t#*:}" ] || { echo "  $_t got $_tier" >&2; exit 1; }
 	  done
@@ -816,12 +818,50 @@ c' 20)" = 3 ] || exit 1
 	  # so cls(), the clock and the line editor all ask this rather than TERM.
 	  for _t in vt52:0 vt50:0 vt50h:0 dumb:0 vt100:1 vt320:1 vt520:1 vt525:1 \
 	            wy60:0 wy520:1 adm3a:0 tvi950:0 ibm3151:0 linux:1 foot:1 \
-	            vt61:0 vt55:0 dec-vt52:0 dec-vt420:1 wy60-25:0 wy520-48:1 wy30:0; do
+	            vt61:0 vt55:0 dec-vt52:0 dec-vt420:1 wy60-25:0 wy520-48:1 wy30:0 \
+	            hp2621:0 nosuchterm:0; do
 	    _ui_tier "${_t%:*}"
 	    [ "$_csi" = "${_t#*:}" ] || { echo "  $_t csi=$_csi" >&2; exit 1; }
 	  done
+	  # a name nothing here knows is plain and marked, so the probe may ask the
+	  # terminal about it; a name the table knows is never marked. an hp2621
+	  # once fell to the colour tier and was sent escapes it prints as text.
+	  for _t in hp2621:1 nosuchterm:1 vt420:0 xterm-256color:0 wy60:0 dumb:0; do
+	    _ui_tier "${_t%:*}"
+	    [ "$_unk" = "${_t#*:}" ] || { echo "  $_t unk=$_unk" >&2; exit 1; }
+	  done
 	  exit 0 ) \
 		|| { echo "FAIL ui tier: a terminal landed in the wrong one" >&2; bad=$((bad+1)); }
+
+	# keys. every key is read WHOLE, and nothing of one is left for the next
+	# prompt: an arrow or a keypad key is three to five bytes, and Up at the
+	# "[enter] next" prompt once put "[A" into the next answer, Right at the menu
+	# opened the c track, Remove typed a tilde. every case sends its key and
+	# then a Z, and the Z has to be what the next read returns. the keys are the
+	# vt420's (lk401): ESC [ A..D, ESC O A..D in application cursor mode, the
+	# editing keypad ESC [ 1..6 ~, F6 on ESC [ 17 ~ and up, and a modified arrow.
+	( for _c in 'A:up' 'B:down' 'C:right' 'D:left' 'OA:up' 'OB:down' 'OC:right' 'OD:left' \
+	            '5~:prev' '6~:next' '1~:other' '2~:other' '3~:other' '4~:other' \
+	            '17~:other' '23~:other' '34~:other' '1;5C:other' 'OP:other' '15;2~:other'; do
+	    case "${_c%:*}" in O?) _in="${ESC}${_c%:*}Z" ;; *) _in="${ESC}[${_c%:*}Z" ;; esac
+	    _r=$(printf '%s' "$_in" | { key_read; _a=$KEY; key_read; echo "$_a/$KEY"; })
+	    [ "$_r" = "${_c#*:}/Z" ] || { echo "  key ${_c%:*}: read $_r" >&2; exit 1; }
+	  done
+	  # a plain key is itself, Enter is empty, Esc with a key behind it is both,
+	  # and Esc with nothing behind it (the end of input stands for the third of
+	  # a second) is a bare Esc
+	  [ "$(printf 'a' | { key_read; echo "$KEY"; })" = a ] || exit 1
+	  [ "$(printf '\nZ' | { key_read; echo "[$KEY]"; })" = '[]' ] || exit 1
+	  [ "$(printf '%sx' "$ESC" | { key_read; echo "$KEY/$KEY_X"; })" = escx/x ] || exit 1
+	  [ "$(printf '%s' "$ESC" | { key_read; echo "$KEY"; })" = esc ] || exit 1
+	  # a sequence that stops half way is "other" and never a hang
+	  [ "$(printf '%s[1;' "$ESC" | { key_read; echo "$KEY"; })" = other ] || exit 1
+	  # and a line read without the editor (a terminal with no ANSI) takes ^H and
+	  # DEL as erase, whichever of the two the keyboard sends
+	  [ "$(printf 'ab\bc\n' | { _ed_plain; echo "$REPLY_LINE"; })" = ac ] || exit 1
+	  [ "$(printf 'ab\177\177xy\n' | { _ed_plain; echo "$REPLY_LINE"; })" = xy ] || exit 1
+	  exit 0 ) \
+		|| { echo "FAIL keys: a key read left bytes behind, or ^H did not erase" >&2; bad=$((bad+1)); }
 
 	# and the mark those tiers share. a name is marked the SAME WAY on a vt320
 	# and on a modern terminal -- one look, wherever the session is -- so the
