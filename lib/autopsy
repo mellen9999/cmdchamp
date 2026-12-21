@@ -104,13 +104,18 @@ autopsy() {
 	local file=${1:-} c
 	if [ "$file" = "-" ]; then file=/dev/stdin
 	elif [ -z "$file" ]; then
-		for c in "${HISTFILE:-}" "$HOME/.ash_history" /tmp/home/.ash_history; do
+		for c in "${HISTFILE:-}" "$HOME/.bash_history" "${ZDOTDIR:-$HOME}/.zsh_history" "$HOME/.ash_history" "$HOME/.history"; do
 			[ -n "$c" ] && [ -r "$c" ] && [ -s "$c" ] && { file=$c; break; }
 		done
 	fi
 	[ -n "$file" ] || { printf '%s\n' "learn: no shell history yet -- run some commands at your own prompt," "then come back (or: learn autopsy FILE)" >&2; return 2; }
 	[ "$file" = /dev/stdin ] || [ -r "$file" ] || { echo "learn: cannot read $file" >&2; return 2; }
 
+	# zsh's extended history stamps each line ": 1700000000:0;" -- the command
+	# is what follows. bash and sh files are plain lines and pass through.
+	if [ "$file" != /dev/stdin ] && grep -q '^: [0-9]*:[0-9]*;' "$file" 2>/dev/null; then
+		sed 's/^: [0-9]*:[0-9]*;//' "$file" > "$TMP/history" && file="$TMP/history"
+	fi
 	local scan total
 	scan=$(ap_scan "$file")
 	total=$(printf '%s\n' "$scan" | awk -F'	' '$1=="TOTAL"{print $3}')

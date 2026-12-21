@@ -29,6 +29,8 @@ if [ -z "$ROOT" ]; then
 	# absolute: answers run with the sandbox as cwd
 	ROOT=$(CDPATH= cd -- "$ROOT" 2>/dev/null && pwd) && [ -d "$ROOT/ref" ] || ROOT=/usr/share/learn
 fi
+# exported: a mission's answer reads the corpus through it, wherever it lives
+export LEARN_ROOT="$ROOT"
 REF="$ROOT/ref"
 LEVELS="$ROOT/levels"
 VS="$ROOT/vs"
@@ -512,13 +514,13 @@ q_load() {
 # through sh; off the stick it is the `arsenal` command arsenal/install.sh puts
 # on PATH. neither: say what sets it up -- the name used to fall through to the
 # usage text, and every page that pointed at the arsenal pointed at that.
-school_arsenal() {
-	local t="${XOS_TOOLS:-$HOME/tools}"
-	[ -f "$t/arsenal" ] && exec sh "$t/arsenal" learn "$@"
-	command -v arsenal >/dev/null 2>&1 && exec arsenal learn "$@"
-	no "the arsenal is not set up here yet"
-	note "on the stick it lives on the encrypted side: arsenal/provision.sh lays it down"
-	note "on a pc: arsenal/install.sh, from the xos source"
+# the tools track: its own driver beside the corpus (or where LEARN_TOOLS
+# says, for a machine that keeps it apart), on the same engine and libs.
+TOOLS_DIR=${LEARN_TOOLS:-$ROOT/tools}
+school_tools() {
+	[ -f "$TOOLS_DIR/learn" ] && exec "$SHELLBIN" "$TOOLS_DIR/learn" "$@"
+	no "the tools track is not installed here"
+	note "it ships with learn: re-run ./install.sh from the clone"
 	return 1
 }
 
@@ -960,9 +962,9 @@ victory() {
 	  every unix you will ever be handed -- including the ones you have
 	  no reason to trust.
 
-	  The base is yours. The other half is the toolkit -- the arsenal on
-	  the encrypted side of the stick. When it is set up, `learn arsenal`
-	  walks you through it the way this walked you through the shell.
+	  The base is yours. Next, `learn c` writes the programs these
+	  commands are made of, and `learn tools` walks the bigger tools --
+	  scanners, crackers, debuggers -- the way this walked the shell.
 
 	    learn stats    what you kept, not what you passed once
 	    learn N        any level again. the questions are generated, so
@@ -1156,16 +1158,14 @@ c_progress() {
 	printf '%s %s\n' "${ud:-0}" "${u:-0}"
 }
 
-# arsenal_count -- "passed total" for the arsenal school, or nothing when it is
+# tools_count -- "passed total" for the arsenal school, or nothing when it is
 # not set up here. the arsenal is the authority on its own missions, so ask it
 # to list them; its ledger lives under its own state dir, p3-side. it is a
 # subprocess, so a caller in a redraw loop asks once, not per keypress.
-arsenal_count() {
-	local at="${XOS_TOOLS:-$HOME/tools}" abin="" list an am
-	if [ -f "$at/arsenal" ]; then abin="sh $at/arsenal"
-	elif command -v arsenal >/dev/null 2>&1; then abin="arsenal"
-	else return 1; fi
-	list=$($abin learn list 2>/dev/null); [ -n "$list" ] || return 1
+tools_count() {
+	local list an am
+	[ -f "$TOOLS_DIR/learn" ] || return 1
+	list=$("$SHELLBIN" "$TOOLS_DIR/learn" list 2>/dev/null); [ -n "$list" ] || return 1
 	an=$(printf '%s\n' "$list" | grep -c .); [ "${an:-0}" -gt 0 ] || return 1
 	am=$(printf '%s\n' "$list" | awk 'NR == FNR { m[$0] = 1; next }
 		($0 in m) { c++ } END { print c + 0 }' \
@@ -1174,7 +1174,7 @@ arsenal_count() {
 }
 
 # journey_also ARS -- the other two ladders on one line, for the fort menu
-# header. ARS is arsenal_count's output (cached by the caller), empty when the
+# header. ARS is tools_count's output (cached by the caller), empty when the
 # arsenal is not set up here. a track with nothing in it still prints, at 0, so
 # the mountain's shape is visible from the first boot.
 journey_also() {
@@ -1184,17 +1184,17 @@ journey_also() {
 	EOF
 	# the arsenal's half goes to a line of its own where the two would wrap
 	w="${cud:-0}${cut:-0}"
-	if [ -n "$ars" ]; then w="$w$ars        "; else w="${w}set up p3 to unlock"; fi
+	if [ -n "$ars" ]; then w="$w$ars        "; else w="${w}not installed"; fi
 	[ $((31 + ${#w})) -le "${TERM_COLS:-80}" ] || sep="$NL  "
 	printf '  %sc track%s %s%s/%s%s units' "$D" "$N" \
 		"$([ "${cud:-0}" -gt 0 ] && [ "$cud" = "$cut" ] && echo "$G" || echo "$D")" \
 		"${cud:-0}" "${cut:-0}" "$N"
 	if [ -n "$ars" ]; then
 		am=${ars%% *}; an=${ars##* }
-		printf '%s%sarsenal%s %s%s/%s%s missions' "$sep" "$D" "$N" \
+		printf '%s%stools%s %s%s/%s%s levels' "$sep" "$D" "$N" \
 			"$([ "$am" = "$an" ] && echo "$G" || echo "$D")" "$am" "$an" "$N"
 	else
-		printf '%s%sarsenal%s %sset up p3 to unlock%s' "$sep" "$D" "$N" "$D" "$N"
+		printf '%s%stools%s %snot installed%s' "$sep" "$D" "$N" "$D" "$N"
 	fi
 	echo
 }
@@ -1210,26 +1210,24 @@ journey_summary() {
 	read -r cud cut <<-EOF
 	$(c_progress)
 	EOF
-	printf '  %sfort%s     %s%s/%s%s levels held\n' "$W" "$N" \
+	printf '  %sshell%s    %s%s/%s%s levels held\n' "$W" "$N" \
 		"$([ "$fh" = "$ft" ] && echo "$G" || echo "$D")" "$fh" "$ft" "$N"
 	printf '  %sc track%s  %s%s/%s%s units written\n' "$W" "$N" \
 		"$([ "${cud:-0}" -gt 0 ] && [ "$cud" = "$cut" ] && echo "$G" || echo "$D")" \
 		"${cud:-0}" "${cut:-0}" "$N"
-	if ars=$(arsenal_count); then
+	if ars=$(tools_count); then
 		am=${ars%% *}; an=${ars##* }
-		printf '  %sarsenal%s  %s%s/%s%s missions\n' "$W" "$N" \
+		printf '  %stools%s    %s%s/%s%s levels\n' "$W" "$N" \
 			"$([ "$am" = "$an" ] && echo "$G" || echo "$D")" "$am" "$an" "$N"
 	else
-		local why="not set up here -- set up p3, then learn arsenal"
-		[ "${TERM_COLS:-80}" -gt 60 ] || why="not set up here (p3)"
-		printf '  %sarsenal%s  %s%s%s\n' "$W" "$N" "$D" "$why" "$N"
+		printf '  %stools%s    %snot installed here%s\n' "$W" "$N" "$D" "$N"
 	fi
 	# one next step across all three: finish the fort, then the c track, then the
 	# arsenal. the fort's own resume knows which level; the others just name the
 	# track, which is where its own menu picks the card up.
-	if [ "$fh" != "$ft" ]; then nx="learn -- the fort has levels left"
+	if [ "$fh" != "$ft" ]; then nx="learn -- the shell has levels left"
 	elif [ "${cut:-0}" -gt 0 ] && [ "${cud:-0}" != "${cut:-0}" ]; then nx="learn c -- the c track has units left"
-	elif [ -n "$ars" ] && [ "${am:-0}" != "${an:-0}" ]; then nx="learn arsenal -- the toolkit has missions left"
+	elif [ -n "$ars" ] && [ "${am:-0}" != "${an:-0}" ]; then nx="learn tools -- the tools track has levels left"
 	fi
 	[ -n "$nx" ] && note "next: $nx"
 }
@@ -1392,7 +1390,7 @@ session_summary() {
 fumbles() {
 	case "${1:-}" in
 		on)    fum_on;  ok "recording on -- open a new shell for it to take effect."
-		       note "only a command NAME, and only one this image teaches. never an argument." ;;
+		       note "only a command NAME, and only one learn teaches. never an argument." ;;
 		off)   fum_off; ok "recording off -- takes effect at the next prompt, in every shell."
 		       note "the counts already collected are kept. learn fumbles clear drops them too." ;;
 		clear) fum_forget; ok "cleared -- the queue and the counts are gone, and recording is off." ;;
@@ -1401,7 +1399,7 @@ fumbles() {
 	esac
 	hdr "fumbles" "$(fum_is_on && echo recording || echo "not recording")"
 	echo "what you got wrong at the real prompt, not in the quiz. a command name is
-kept only when this image ships a reference page for it, and nothing else is
+kept only when learn has a reference page for it, and nothing else is
 kept at all -- no flag, no path, no argument, no time. a card whose answer
 runs one of these comes due the next time learn opens." | say
 	local n c
@@ -1419,7 +1417,7 @@ runs one of these comes due the next time learn opens." | say
 	else
 		note "learn fumbles on starts it. it is off until you say otherwise."
 	fi
-	note "the prompt hook lives in /etc/shrc, so this fills up on the stick itself."
+	[ -n "${LEARN_HOOKED:-}" ] || note "it needs the prompt hook: add  . $ROOT/hook.sh  to your ~/.bashrc (or ~/.zshrc)"
 }
 
 # ---- dispatch -------------------------------------------------------------
@@ -1456,7 +1454,7 @@ usage() {
 	learn ref CMD	the reference entry for a command
 	learn CMD	same, shorthand
 	learn -k WORD	search the corpus
-	learn list	every command xos ships
+	learn list	every command learn has a page for
 	learn place	placement: skip past the levels you already know
 	learn review [N]	re-ask your weakest cards, weakest first
 	learn daily	today's one -- a hard card under the clock, same everywhere
@@ -1466,7 +1464,7 @@ usage() {
 	learn c [N]	learn c: read a lesson, write it in vi, it compiles and runs
 	learn c review	re-write a unit you finished, oldest first
 	learn c -k WORD	which c lesson says a word  (learn c help: keys, vi)
-	learn arsenal	the carried toolkit's school, once the arsenal is set up
+	learn tools	the tools track: scanners, crackers, debuggers, on a lab of your own
 	learn what WORD	a word the lessons use, in one plain line
 	learn shell [SEED]	a shell in the tree the cards run against
 	learn autopsy [FILE]	your own shell history, held up to the curriculum
@@ -1640,10 +1638,10 @@ menu() {
 	# the arsenal's count, asked once: this menu exec's into the arsenal, so it
 	# cannot change while the menu is up, and asking it is a subprocess too dear
 	# to run on every keypress. empty when the arsenal is not set up here.
-	j_ars=$(arsenal_count 2>/dev/null) || j_ars=""
+	j_ars=$(tools_count 2>/dev/null) || j_ars=""
 	# a write-protected stick shows your progress and keeps none of this boot's
 	local _sub="the shell, one card at a time"
-	[ -e /tmp/.xos-vault ] && _sub="vault: progress here is not kept"
+	[ -n "${LEARN_NOKEEP:-}" ] && _sub="progress here is not kept"
 	while :; do
 		[ -n "${LEDGER_FAIL:-}" ] && _sub="progress is not being saved"
 		# recount each loop: a boss fought from the menu can unlock the gauntlet.
@@ -1716,7 +1714,7 @@ menu() {
 			   IFS= read -r k 2>/dev/null || continue
 			   [ -n "$k" ] || continue
 			   if [ -f "$REF/$(refname "$k")" ]; then cls; ref "$k"
-			   else no "no page for '$k' -- not shipped on xos"; fi
+			   else no "no page for '$k'"; fi
 			   pause_card ;;
 			m) if scenarios_any_unlocked; then scenarios_menu; else no "no missions unlocked yet."; pause_card; fi ;;
 			w) if projects_any_unlocked; then projects_menu; else no "no projects unlocked yet."; pause_card; fi ;;
@@ -1732,7 +1730,7 @@ menu() {
 
 # the build's own checks see the whole corpus, runnable here or not
 case "${1:-}" in
-	selftest|lint|coverage|refcheck|order|compose|necessity) LEARN_ALL=1 ;;
+	selftest|lint|coverage|order|compose|necessity) LEARN_ALL=1 ;;
 	challenge|project|c) case "${2:-}" in check|lint) LEARN_ALL=1 ;; esac ;;
 esac
 
@@ -1754,7 +1752,7 @@ case "${1:-}" in
 	necessity) necessity ;;
 	daily)    daily; session_summary ;;
 	place)    place; session_summary ;;
-	lint)     shift; lint "${1:-}" ;;
+	lint)     shift; lint "${1:-}"; _lr=$?; lint_words || _lr=1; exit $_lr ;;
 	challenge) shift
 	          case "${1:-}" in
 	          	check) chal_check ;;
@@ -1764,7 +1762,6 @@ case "${1:-}" in
 	          	*)     challenge ;;
 	          esac ;;
 	coverage) shift; coverage "${1:--q}" ;;
-	refcheck) refcheck ;;
 	order)    order ;;
 	compose)  shift; compose "${1:-}" ;;
 	review)   shift; review "${1:-20}"; session_summary ;;
@@ -1800,7 +1797,7 @@ case "${1:-}" in
 	          	*)     c_unit "$1" ;;
 	          esac ;;
 	shell)    shift; playground "${1:-}" ;;
-	arsenal)  shift; school_arsenal "$@" ;;
+	tools|arsenal) shift; school_tools "$@" ;;
 	what)     shift; what_line "$@" ;;
 	fumbles)  shift; fumbles "${1:-}" ;;
 	autopsy)  shift; autopsy "$@" ;;
