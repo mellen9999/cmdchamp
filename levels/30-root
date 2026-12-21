@@ -1,169 +1,290 @@
 name: root
 boss: ROOT
 flavor: I answer to nothing. Show me you belong here.
-syntax: /dev/null
-brief: You are at a machine you did not build, booted from a stick in your pocket.
-brief: Everything you need to decide whether to trust it is readable from where you
-brief: sit, with commands you already know. No special tool.
+brief: You have been handed a machine you did not build. Before you trust it,
+brief: find out how much power you hold on it, who else holds it, and what has
+brief: been done to keep that power from leaking. Everything you need is
+brief: readable from where you sit, with commands you already know. No special
+brief: tool.
 brief:
-brief: Think of the root hash as the wax seal on a book: change one page and the
-brief: seal no longer fits. xos claims every block of the root filesystem is
-brief: checked against a hash tree whose root hash arrives on the kernel command
-brief: line, inside an image signed with keys you enrolled yourself. Each answer
-brief: is a link in that chain -- read what each one proves, and what it does not.
+brief: Think of root as the master key to a building: uid 0, no door refuses it.
+brief: Every other account has a smaller ring. The skill is reading who holds
+brief: which key, and which locked doors are really only latched.
 brief:
-brief: Notation. A ``/proc/mounts`` line is ``device mountpoint type flags dump pass``,
-brief: e.g. ``/dev/dm-0 / squashfs ro,relatime 0 0`` -- awk's ``$1`` to ``$6``. sed's
-brief: default regex writes groups and counts as ``\( \)`` and ``\{64\}``; `sed -E`
-brief: takes plain ``( )`` and ``{64}``.
+brief: Notation. A mode like ``-rwsr-xr-x`` is type, then owner, group and
+brief: everyone-else triplets; the ``s`` in the owner's execute slot is the
+brief: setuid bit -- the file runs as its OWNER, not as you. In octal that bit
+brief: is the leading 4: ``4755``. A ``/proc/mounts`` line is ``device
+brief: mountpoint type flags dump pass`` -- awk's ``$1`` to ``$6``.
 brief: `A && B || C` runs B if A worked, else C: `cd /x && echo ok || echo no`.
-brief: `mount -o remount,ro /mnt` re-mounts something already mounted with new
-brief: options; `2>/dev/null` hides error text. awk's `printf` is the shell's, but
-brief: its arguments follow commas and it adds no newline:
+brief: `2>/dev/null` hides error text. awk's `printf` is the shell's, but its
+brief: arguments follow commas and it adds no newline:
 brief: `awk '{printf "%s-%s ", $1, $2}'`.
 ---
-setup: Start with the claim. The root filesystem is not trusted because it
-setup: looks right; it is trusted because every block read out of it is
-setup: checked against a hash tree. Print the device, filesystem type and mount
-setup: flags of the line for / (fields: device, mountpoint, type, flags).
-q: %show% / as read-only squashfs on device-mapper, with `awk` on ``/proc/mounts``
+setup: Start with who you are. Every question about power begins with the
+setup: account that is asking, and a machine tells you straight.
+q: %show% your uid, your gid and your groups, with `id`
+a: id
+cmp: ref
+ref: id
+teach: id
+hint: id with no arguments prints all three
+---
+setup: Root is uid 0 -- not a name, a number. Names can be changed.
+q: {print only your numeric uid, with `id`|%show% just your uid with `id`, as a bare number|`id` your numeric uid, nothing else}
+a: id -u
+eg: id -u root
+cmp: ref
+ref: id
+teach: id -u
+hint: -u asks for the user id alone; 0 means root
+---
+setup: The name is the friendlier half of the same answer.
+q: {print your user name rather than the number, with `whoami`|%show% the name behind your uid, using `whoami`|your account's name, not its uid, with `whoami`}
+a: whoami
+a: id -un
+cmp: ref
+ref: whoami
+teach: whoami
+hint: whoami prints the name behind your uid and nothing else
+---
+setup: A script has to know if it is root before it tries anything that needs it:
+setup: say yes if the uid is 0, no if not.
+q: {print ``yes`` if you are root and ``no`` if not, using `id` and a `test`|test your uid against ``0`` with `id`, printing ``yes`` or ``no``|say ``yes`` or ``no`` for root, testing `id` ``-u`` against ``0``}
+a: [ "$(id -u)" = 0 ] && echo yes || echo no
+a: [ "$(id -u)" -eq 0 ] && echo yes || echo no
+a: test "$(id -u)" = 0 && echo yes || echo no
+a: test "$(id -u)" -eq 0 && echo yes || echo no
+cmp: ref
+ref: [
+teach: [
+hint: [ ... ] && echo yes || echo no, with the number from $(id -u) on the left
+---
+setup: What stops everyone else is the mode on the file. Owner, group and mode
+setup: of the account database come first -- it names every user on the machine.
+q: %show% the owner, group and mode of ``/etc/passwd``, with `ls`
+a: ls -l /etc/passwd
+cmp: ref
+ref: ls
+teach: ls -l
+hint: -l shows the mode, the owner and the group beside the name
+---
+setup: The password hashes live in a different file for a reason: this one is
+setup: locked tighter than the account list.
+q: {print ``/etc/shadow``'s mode in octal, with `stat`|%show% ``/etc/shadow``'s permissions as an octal number, using `stat`|`stat` ``/etc/shadow`` for its mode alone, in octal}
+a: stat -c %a /etc/shadow
+a: stat -c '%a' /etc/shadow
+a: stat -c "%a" /etc/shadow
+cmp: ref
+eg: stat -c %a /etc/passwd
+ref: stat
+teach: stat -c
+hint: -c takes a format; %a is the octal mode
+---
+setup: Do not read the mode and trust it -- ask the system whether you can read it.
+q: {say ``readable`` or ``denied`` for ``/etc/shadow``, from you, with `test`|can you read ``/etc/shadow``? print ``readable`` or ``denied``|`test` ``/etc/shadow`` for read access: ``readable`` or ``denied``}
+a: [ -r /etc/shadow ] && echo readable || echo denied
+a: test -r /etc/shadow && echo readable || echo denied
+cmp: ref
+eg: [ -r /etc/hostname ] && echo yes || echo no
+ref: [
+teach: [ -r
+hint: -r is true when you could read the file
+---
+setup: A shadow file has one line per account: name, then the password hash,
+setup: then dates, colon-separated. A hash of ! means the account has no
+setup: password that works -- locked. shadow here is a copy you can read.
+pre: printf 'root:!:19000:0:99999:7:::\nweb:$6$salt$hash:19000:0:99999:7:::\nsvc:!:19000:0:99999:7:::\n' > shadow
+q: {list the accounts in ``shadow`` whose hash field is ``!``, with `awk`|which accounts in ``shadow`` are locked -- hash ``!``? use `awk`|print the names in ``shadow`` with ``!`` as the hash, using `awk`}
+a: awk -F: '$2 == "!" {print $1}' shadow
+a: awk -F: '$2=="!" {print $1}' shadow
+a: awk -F: '$2 == "!"{print $1}' shadow
+eg: awk -F: '{print $3}' /etc/passwd
+cmp: ref
+ref: awk
+teach: awk -F
+hint: -F: splits on colons; field 2 is the hash, field 1 the name
+---
+setup: Some programs must run as root for anyone, like the one that changes your own
+setup: password. They do it with one bit. prog here is an ordinary program.
+pre: touch prog; chmod 755 prog
+q: {turn on the setuid bit on ``prog``, with `chmod`|make ``prog`` run as its owner by switching on setuid with `chmod`|set the setuid bit on ``prog``, leaving the rest of its mode, using `chmod`}
+a: chmod u+s prog
+a: chmod 4755 prog
+state: mode:prog:4755
+ref: chmod
+teach: chmod
+hint: u+s is the setuid bit on the user's side; octal does it as the leading 4
+---
+setup: A setuid program that should not have the bit is a door someone left open.
+setup: prog has it set.
+pre: touch prog; chmod 4755 prog
+q: {switch the setuid bit off ``prog``, leaving the rest of its mode, with `chmod`|take the setuid bit away from ``prog`` with `chmod`|clear ``prog``'s setuid bit, using `chmod`}
+a: chmod u-s prog
+a: chmod 755 prog
+state: mode:prog:755
+ref: chmod
+teach: chmod
+hint: u-s takes the bit off; the other permissions stay
+---
+setup: A system-wide sweep for the setuid bit finds the places root's power is
+setup: lent out. Do it in /usr/bin, where the common ones live.
+q: `find` every setuid file in ``/usr/bin``
+a: find /usr/bin -perm -4000 -type f
+a: find /usr/bin -type f -perm -4000
+a: find /usr/bin -perm -4000
+cmp: ref
+ref: find
+teach: find -perm
+hint: -perm -4000 matches the setuid bit; the leading dash means this bit among others
+---
+setup: One more bit, the one that makes a file anyone's to change. report.txt
+setup: was left that way.
+pre: touch report.txt; chmod 666 report.txt; touch other.txt; chmod 644 other.txt
+q: {`find` the regular files here that anyone can write, with ``-perm``|list every file here that is world-writable, with `find`|`find` files in this directory tree that everyone can write to}
+a: find . -type f -perm -0002
+a: find . -type f -perm -002
+a: find . -perm -0002 -type f
+a: find . -perm -002 -type f
+cmp: ref
+ref: find
+teach: find -perm
+hint: -perm -0002 is the write bit for everyone, matched alongside any others
+---
+setup: The same listing can answer smaller questions. Who owns the account
+setup: database -- just the name?
+q: {%show% only the owner of ``/etc/passwd``, with `ls` and `awk`|print just the name that owns ``/etc/passwd``, from `ls` through `awk`|`ls` ``/etc/passwd`` long, then `awk` out only its owner}
+a: ls -l /etc/passwd | awk '{print $3}'
+cmp: ref
+ref: awk
+teach: awk
+hint: in ls -l output the owner is the third column
+---
+setup: Most accounts exist to run a service and cannot log in: their shell is
+setup: nologin or false. The ones left over are the doors a person can use.
+q: {list the accounts in ``/etc/passwd`` that can log in, `grep` then `cut`|print names in ``/etc/passwd`` whose shell is not nologin or false, `grep`, `cut`|which accounts in ``/etc/passwd`` have a real shell? `grep` then `cut`}
+a: grep -vE 'nologin|false$' /etc/passwd | cut -d: -f1
+cmp: ref
+ref: grep
+teach: grep -v
+teach: grep -E
+hint: -v drops the lines that match; the shell is the last field, the name the first
+---
+setup: How many accounts hold the master key? More than one is worth a question.
+q: {count the accounts in ``/etc/passwd`` with uid ``0``, with `awk` and `wc`|how many accounts in ``/etc/passwd`` have uid ``0``? `awk` then `wc`|`awk` the uid-``0`` lines of ``/etc/passwd``, counted by `wc`}
+a: awk -F: '$3==0' /etc/passwd | wc -l
+a: awk -F: '$3 == 0' /etc/passwd | wc -l
+cmp: ref
+ref: awk
+teach: awk -F
+hint: field 3 is the uid; a pattern with no action prints the whole line, and wc -l counts lines
+---
+setup: Counting is the first sweep; the names are the second.
+q: {count the setuid files in ``/usr/bin``, with `find` and `wc`|how many setuid files sit in ``/usr/bin``? `find` then `wc`|`find` the setuid files in ``/usr/bin`` and count them with `wc`}
+a: find /usr/bin -perm -4000 -type f | wc -l
+a: find /usr/bin -type f -perm -4000 | wc -l
+cmp: ref
+ref: find
+teach: find -perm
+hint: the find from before, piped into wc -l
+---
+setup: A path is a lot to read; the bare names are what you recognise.
+q: {list the setuid programs in ``/usr/bin`` by name, sorted: `find`, `sed`, `sort`|`find` ``/usr/bin``'s setuid files, strip the directory with `sed`, then `sort`|names alone of ``/usr/bin``'s setuid files, sorted -- `find`, `sed`, `sort`}
+a: find /usr/bin -perm -4000 -type f | sed 's|.*/||' | sort
+a: find /usr/bin -type f -perm -4000 | sed 's|.*/||' | sort
+a: find /usr/bin -perm -4000 -type f | sed 's#.*/##' | sort
+cmp: ref
+ref: find
+teach: sed
+hint: s|.*/|| deletes everything up to the last slash, leaving the name
+---
+setup: su and sudo are the programs that hand out root, so their own mode is
+setup: worth reading by eye.
+q: {%show% the mode and owner of the ``su`` program, with `ls`|read ``su``'s permissions and owner with `ls`, to see the bit|`ls` the ``su`` binary, long format, to read its mode}
+a: ls -l $(command -v su)
+a: ls -l "$(command -v su)"
+cmp: ref
+ref: ls
+teach: ls -l
+hint: command -v su finds where it lives; ls -l shows the s in its mode
+---
+setup: A trusted user does not become root; it borrows its power one command at
+setup: a time, on the record. First ask what the policy grants you.
+q: {list what you are allowed to run with `sudo`|%show% what `sudo` lets you run|ask `sudo` what it will let you run}
+a: sudo -l
+why: root
+eg: sudo -l id
+ref: sudo
+teach: sudo -l
+hint: -l lists your allowed commands instead of running one
+---
+setup: The policy allows you to run anything.
+q: {run `id` as root, with `sudo`|`sudo` one `id`, so it reports root|use `sudo` to run the `id` command as root}
+a: sudo id
+why: root
+ref: sudo
+teach: sudo
+hint: sudo COMMAND runs COMMAND as root; id should report uid 0
+---
+setup: A service account owns the web files, and you want to check what it sees.
+q: {run `id` as the user ``www-data``, with `sudo`|`sudo` one `id` as ``www-data``|use `sudo` to run `id` as the account ``www-data``}
+a: sudo -u www-data id
+why: root
+eg: sudo -u postgres psql
+ref: sudo
+teach: sudo -u
+hint: -u names the account to run as, instead of root
+---
+setup: sudo asks for YOUR password and logs each command. The older door asks
+setup: for root's own password and leaves no per-command record.
+q: {become root with a clean login shell, with `su`|start a root login shell using `su`|`su` to a fresh root login shell}
+a: su -
+a: su - root
+why: root
+ref: su
+teach: su
+hint: su alone keeps your environment; the dash starts a clean login
+---
+setup: Capabilities split root's power into slices. A program can hold one
+setup: slice -- such as opening raw sockets -- without being setuid root.
+q: {list every file in ``/usr/bin`` with capabilities, with `getcap`, errors hidden|which programs in ``/usr/bin`` hold capabilities? `getcap`, errors hidden|`getcap` all of ``/usr/bin``, recursive, errors dropped}
+a: getcap -r /usr/bin 2>/dev/null
+cmp: ref
+eg: getcap -r /usr/sbin 2>/dev/null
+ref: getcap
+teach: getcap -r
+hint: -r walks the tree; 2>/dev/null drops the permission errors
+---
+setup: Capabilities are rare enough to count. A bare number says how much of
+setup: root's power is lent out this way.
+q: {count the files in ``/usr/bin`` that carry capabilities, with `getcap` and `wc`|how many programs in ``/usr/bin`` hold capabilities? `getcap` then `wc`|`getcap` ``/usr/bin`` recursively, errors hidden, then count with `wc`}
+a: getcap -r /usr/bin 2>/dev/null | wc -l
+cmp: ref
+ref: getcap
+teach: getcap -r
+hint: the earlier getcap, piped into wc -l
+---
+setup: Now the machine's own defences. First, how the root filesystem is
+setup: mounted: device, type and flags, from the line for /.
+q: %show% the device, type and flags of ``/`` with `awk` on ``/proc/mounts``
 a: awk '$2=="/" {print $1, $3, $4}' /proc/mounts
 cmp: ref
 ref: awk
 teach: awk
 hint: $1, $3, $4 print the device, filesystem type and mount flags together
 ---
-setup: dm-0 is a device-mapper target, not a disk. Something real sits under it.
-q: {what backs dm-0 -- read ``/sys/block/dm-0/slaves``|which physical device is dm-0 built on, per its slaves|name the block device under the verity root, from sysfs}
-a: ls /sys/block/dm-0/slaves
-why: live-hw
-ref: ls
-teach: ls
-hint: a dm device lists what it is stacked on under slaves/
----
-setup: The claim was read-only. Check the flag, not the feeling: print just `ro`
-setup: from the flags field.
-q: {confirm ``/proc/mounts`` has / read-only|check ``/proc/mounts`` says / is mounted read-only|prove the root is mounted read-only, from ``/proc/mounts``}, with `grep`
-a: awk '$2=="/" {print $4}' /proc/mounts | grep -o '^ro'
-a: awk '$2=="/" {print $4}' /proc/mounts | grep -o ro
-a: awk '$2=="/" {print $4}' /proc/mounts | grep -o '^ro,'
-a: grep ' / ' /proc/mounts | grep -o ' ro,'
-a: awk '$2=="/" && $4 ~ /^ro/' /proc/mounts
-why: live-hw
+setup: A root filesystem mounted read-only cannot be written to, whatever
+setup: privileges the writer holds. Check the flag, not the feeling: print just
+setup: `ro` or `rw`, the first word of the flags.
+q: {print whether ``/`` is mounted ``ro`` or ``rw``, from ``/proc/mounts``|say ``ro`` or ``rw`` for the root mount, from ``/proc/mounts``|read the root mount's first flag in ``/proc/mounts``}, with `grep`
+a: awk '$2=="/" {print $4}' /proc/mounts | grep -o '^r[ow]'
+a: awk '$2=="/" {print $4}' /proc/mounts | grep -oE '^r[ow]'
+cmp: ref
 ref: grep
 teach: grep -o
-hint: grep -o on the flags column proves ro is actually set, not just present nearby
+hint: grep -o prints only the match: ^r[ow] picks ro or rw off the front of the flags
 ---
-setup: That hash tree has a single root hash. Everything below it is checked
-setup: against that one number, so the whole filesystem reduces to it -- and
-setup: the number arrived on the kernel command line.
-q: %show% all of ``/proc/cmdline``, so you see the hash sitting in it
-a: cat /proc/cmdline
-cmp: ref
-ref: cat
-teach: cat
-hint: no filtering this time -- the whole line, hash included
----
-setup: The command line is baked into the unified kernel image on the ESP, and
-setup: that image is signed with keys you enrolled into the firmware yourself.
-setup: So the hash is anchored OUTSIDE the filesystem it describes. It sits on
-setup: the command line as the words `sha256 HASH`, HASH being 64 hex characters.
-q: %get% the root hash the kernel was given, with `sed`, from ``/proc/cmdline``
-a: sed -n 's/.*sha256 \([0-9a-f]\{64\}\).*/\1/p' /proc/cmdline
-a: sed -nE 's/.*sha256 ([0-9a-f]{64}).*/\1/p' /proc/cmdline
-why: live-hw
-ref: sed
-teach: sed -n
-hint: the capture group pulls just the 64 hex characters after sha256
----
-setup: A checksum stored inside the thing it describes proves nothing -- an
-setup: attacker who can edit the data can edit the checksum beside it. This is
-setup: the single most important idea on this page.
-q: {confirm ``/proc/cmdline`` sets ``panic_on_corruption``, not carry on|check ``/proc/cmdline`` for ``panic_on_corruption``|prove the kernel was told ``panic_on_corruption``}, with `grep`
-a: grep -o panic_on_corruption /proc/cmdline
-why: live-hw
-ref: grep
-teach: grep -o
-hint: fail closed. a verified system that carries on after a mismatch is not one
----
-setup: Now the other end. Hash the bytes actually mounted and see the number
-setup: for yourself.
-q: %show% ``/dev/dm-0``'s digest with `sha256sum` -- the filesystem you're on, alone
-a: sha256sum /dev/dm-0 | cut -d' ' -f1
-a: sha256sum /dev/dm-0 | awk '{print $1}'
-a: sha256sum /dev/dm-0 | cut -d ' ' -f 1
-a: sha256sum /dev/dm-0 | cut -c1-64
-why: live-hw
-ref: sha256sum
-teach: sha256sum
-hint: cut -d' ' -f1 drops the device name sha256sum prints after the hash
----
-setup: The roothash the kernel enforces is a Merkle-tree root, not a flat
-setup: sha256sum of the device -- the two numbers are different things and will
-setup: not be equal. Print both as two facts, not a comparison: each line is the
-setup: label, a space, then the hash.
-q: {print the running digest ``mounted``, the anchored hash as roothash|label the running digest ``mounted``, the anchored hash roothash|two labelled lines: ``mounted``, then roothash}, with `printf`
-a: printf 'mounted %s\nroothash %s\n' "$(sha256sum /dev/dm-0 | cut -d' ' -f1)" "$(sed -n 's/.*sha256 \([0-9a-f]\{64\}\).*/\1/p' /proc/cmdline)"
-why: live-hw
-ref: printf
-teach: printf
-hint: two command substitutions inside one printf
----
-setup: A verified root is worth nothing if code can be added to the kernel
-setup: underneath it. No module loader means nothing can be added after boot.
-q: {test ``/proc/modules``, printing ``present`` if it is there, ``none`` if not|check for ``/proc/modules``, printing ``present`` or ``none``|does ``/proc/modules`` exist -- print ``present`` or ``none``}
-a: [ -e /proc/modules ] && echo present || echo none
-a: test -e /proc/modules && echo present || echo none
-why: live-hw
-ref: [
-teach: [ -e
-hint: -e tests existence; && and || pick which word to echo
----
-setup: Lockdown is compiled in. Compiled-in means there is a file that says so.
-q: {print the lockdown mode from ``/sys/kernel/security/lockdown``|confirm the mode in ``/sys/kernel/security/lockdown``|read ``/sys/kernel/security/lockdown``}
-a: cat /sys/kernel/security/lockdown
-why: live-hw
-ref: cat
-teach: cat
-hint: the active mode is the one in [brackets]
----
-setup: /dev/mem is the other door -- raw physical memory, writable by anything
-setup: that can open it.
-q: {test ``/dev/mem``, the door to physical memory, printing ``present`` or ``absent``|is ``/dev/mem`` there to read physical memory -- print ``present`` or ``absent``|check for ``/dev/mem``, printing ``present`` or ``absent``}
-a: [ -e /dev/mem ] && echo present || echo absent
-a: test -e /dev/mem && echo present || echo absent
-why: live-hw
-ref: [
-teach: [ -e
-hint: -e tests for existence, same idea as the modules check above
----
-setup: Three doors, one line. Close them and check they stayed closed. Each line is
-setup: the label, a space, then its value: modules reads present or none, devmem
-setup: present or absent, lockdown the file's contents as they stand.
-q: {label 3 lines -- ``modules``, devmem ``present`` or absent, lockdown|print ``modules``, devmem ``present`` or absent, lockdown's value|one line each: ``modules``, devmem ``present`` or absent, then lockdown}, with `printf`
-a: printf 'modules %s\ndevmem %s\nlockdown %s\n' "$([ -e /proc/modules ] && echo present || echo none)" "$([ -e /dev/mem ] && echo present || echo absent)" "$(cat /sys/kernel/security/lockdown)"
-cmp: ref
-ref: printf
-teach: printf
-hint: three [ -e ] / cat checks, joined with $() inside one printf
----
-setup: The host's own disks are never touched because no driver can see them.
-q: {count the ahci or nvme drivers under ``/sys/bus/pci/drivers``|prove no ahci or nvme driver is bound -- count them in sysfs|how many ahci or nvme names are in ``/sys/bus/pci/drivers``}, with `grep`
-a: ls /sys/bus/pci/drivers | grep -c -E 'ahci|nvme'
-why: live-hw
-ref: grep
-teach: grep -c -E
-hint: -E makes | an alternation; -c counts the matching names
----
-setup: The kernel keeps its own account of all this, from before you logged in.
-q: {what does the kernel's boot log say about ``verity``, any case|report what the kernel logged about ``verity``, ignoring case|find ``verity`` in the kernel's boot log, whatever its case}, with `dmesg`
-a: dmesg | grep -i verity
-why: live-hw
-ref: dmesg
-teach: dmesg
-hint: dmesg's boot log names the verity target as it starts checking blocks
----
-setup: And nothing writable may be executable, or the read-only root is a
+setup: And nothing writable should be executable, or a read-only root is a
 setup: formality. Print each one's mount point, then its flags.
 q: %show% every writable filesystem in ``/proc/mounts``, noexec or not, with `awk`
 a: awk '$4 ~ /rw/ {print $2, $4}' /proc/mounts
@@ -174,70 +295,51 @@ ref: awk
 teach: awk
 hint: $4 ~ /rw/ matches writable filesystems by their mount options
 ---
-setup: The kernel is the one enforcing this, so ask it directly -- try to undo
-setup: the read-only root and watch it refuse.
-q: {remount / rw quietly: ``WRITABLE`` if it takes, else ``refused``|remount / rw, errors hidden, ``WRITABLE`` or ``refused``|try / read-write silently, ``WRITABLE`` or ``refused``}, with `mount`
-a: mount -o remount,rw / 2>/dev/null && echo WRITABLE || echo refused
-why: live-hw
-ref: mount
-teach: mount -o
-hint: -o remount,rw attempts the write (2>/dev/null hides the error text); the kernel refuses it if verity is enforced
----
-setup: The other half of that rule: the places you CAN write must refuse to
-setup: execute. Copy /bin/busybox to $HOME/x, make it executable, and try it.
-q: {copy busybox to `$HOME/x`, `chmod` ``+x``, run it `true` -- print ``ran`` or ``refused``|does a `chmod` ``+x`` busybox at `$HOME/x` run `true`? say ``ran`` or ``refused``|test exec in $HOME: busybox as `$HOME/x`, `chmod` ``+x``, `true` -- ``ran`` or ``refused``}
-a: cp /bin/busybox $HOME/x && chmod +x $HOME/x && $HOME/x true && echo ran || echo refused
-a: cp /bin/busybox $HOME/x && chmod 755 $HOME/x && $HOME/x true && echo ran || echo refused
-a: cp /bin/busybox $HOME/x; chmod +x $HOME/x; $HOME/x true && echo ran || echo refused
-why: live-hw
-ref: chmod
-teach: chmod
-hint: $HOME is mounted noexec -- tmpfs, or the encrypted state when unlocked
----
-setup: The argument so far is about the kernel. The userspace on top of it is
-setup: yours too, and it carries its trust roots in the open.
-q: %count% "``Internet`` ``Security`` ``Research`` ``Group``" in ``/bin/tlstunnel``, with `strings`
-a: strings /bin/tlstunnel | grep -c 'Internet Security Research Group'
+setup: A root account is worth less if code can be added to the kernel under it.
+setup: A module loader leaves one file behind; see whether it is there.
+q: {test ``/proc/modules``, printing ``present`` if it is there, ``none`` if not|check for ``/proc/modules``, printing ``present`` or ``none``|does ``/proc/modules`` exist -- print ``present`` or ``none``}
+a: [ -e /proc/modules ] && echo present || echo none
+a: test -e /proc/modules && echo present || echo none
 cmp: ref
-ref: strings
-teach: strings
-hint: strings pulls printable text out of the binary; grep -c counts the matches
+ref: [
+teach: [ -e
+hint: -e tests existence; && and || pick which word to echo
 ---
-setup: the stick's private part counts how many times it was unlocked, and writes the count first in its ledger: a number that jumps means someone else opened it.
-q: {print the boot count from `$HOME/ledger`|check how many times this state unlocked, from `$HOME/ledger`|pull the unlock count out of `$HOME/ledger`}, with `cut`
-a: cut -d' ' -f1 $HOME/ledger
-eg: cut -d: -f3 /etc/passwd
-why: live-hw
-ref: cut
-teach: cut -d -f
-hint: the ledger is "count stamp"; -d' ' splits on the space, -f1 keeps the count
----
-setup: And the machine documents itself. Everything it can do is enumerable.
-q: %count% the commands this system documents, using `learn` `list`
-a: learn list | wc -l
+setup: Lockdown is the kernel's own promise about what even root may reach.
+setup: When it is built in, there is a file that says which mode is on.
+q: {print the lockdown mode from ``/sys/kernel/security/lockdown``|confirm the mode in ``/sys/kernel/security/lockdown``|read ``/sys/kernel/security/lockdown``}
+a: cat /sys/kernel/security/lockdown
 cmp: ref
-ref: learn
-teach: learn
-hint: learn list enumerates every documented command; wc -l counts the lines
+ref: cat
+teach: cat
+hint: the active mode is the one in [brackets]; none means root can reach into the kernel
 ---
-setup: One line now. The whole argument, in the order you made it: the device,
-setup: type and flags of /, then the word panic_on_corruption, space-separated.
-q: %show% ``/proc/mounts``' line for / with `awk`, then ``/proc/cmdline``'s policy
-a: awk '$2=="/" {printf "%s %s %s ", $1, $3, $4}' /proc/mounts && grep -o panic_on_corruption /proc/cmdline
-a: awk '$2=="/" {printf "%s %s %s ", $1, $3, $4}' /proc/mounts ; grep -o panic_on_corruption /proc/cmdline
-why: live-hw
-ref: awk
-teach: awk
-hint: two commands chained with && so both must succeed as evidence
+setup: /dev/mem is the other door -- raw physical memory, writable by anything
+setup: that can open it.
+q: {test ``/dev/mem``, the door to physical memory, printing ``present`` or ``absent``|is ``/dev/mem`` there to read physical memory -- print ``present`` or ``absent``|check for ``/dev/mem``, printing ``present`` or ``absent``}
+a: [ -e /dev/mem ] && echo present || echo absent
+a: test -e /dev/mem && echo present || echo absent
+cmp: ref
+ref: [
+teach: [ -e
+hint: -e tests for existence, same idea as the modules check above
 ---
-setup: Last. Everything you have learned, aimed at the machine underneath you.
-setup: The roothash is signed and enforced -- panic_on_corruption halts the
-setup: machine on a single altered block. That live enforcement, not a hash you
-setup: match by eye, is what proves this is the system you built. Three bare
-setup: lines, no labels.
-q: %show% the mounted digest, the anchored hash, enforcement, with `printf`
-a: printf '%s\n%s\n%s\n' "$(sha256sum /dev/dm-0 | cut -d' ' -f1)" "$(sed -n 's/.*sha256 \([0-9a-f]\{64\}\).*/\1/p' /proc/cmdline)" "$(grep -o panic_on_corruption /proc/cmdline)"
-why: live-hw
+setup: Three doors, one line. Each line is the label, a space, then its value:
+setup: modules reads present or none, devmem present or absent, lockdown the
+setup: file's contents as they stand.
+q: {label 3 lines -- ``modules``, devmem ``present`` or absent, lockdown|print ``modules``, devmem ``present`` or absent, lockdown's value|one line each: ``modules``, devmem ``present`` or absent, then lockdown}, with `printf`
+a: printf 'modules %s\ndevmem %s\nlockdown %s\n' "$([ -e /proc/modules ] && echo present || echo none)" "$([ -e /dev/mem ] && echo present || echo absent)" "$(cat /sys/kernel/security/lockdown)"
+cmp: ref
+ref: printf
+teach: printf
+hint: three [ -e ] / cat checks, joined with $() inside one printf
+---
+setup: Last. Everything you have learned, aimed at the machine you are on. Three
+setup: labelled lines: your uid, how many setuid files /usr/bin holds, and the
+setup: lockdown file as it stands.
+q: {label ``uid``, the ``setuid`` count in ``/usr/bin``, ``lockdown``, with `printf`|three lines: ``uid``, ``setuid`` count in ``/usr/bin``, ``lockdown``, one `printf`|`printf` ``uid``, ``setuid`` count in ``/usr/bin``, ``lockdown``, labelled}
+a: printf 'uid %s\nsetuid %s\nlockdown %s\n' "$(id -u)" "$(find /usr/bin -perm -4000 -type f | wc -l)" "$(cat /sys/kernel/security/lockdown)"
+cmp: ref
 ref: printf
 teach: printf
 hint: three substitutions, one printf. you have used every piece of this before

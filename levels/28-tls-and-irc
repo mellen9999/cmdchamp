@@ -1,120 +1,278 @@
-name: tls and irc
+name: sealed and remote
 boss: Rebase
 flavor: Your history is mine to rewrite.
-syntax: -
-brief: Everything `nc` carries is plaintext -- readable and editable by anyone on the
-brief: path. `tlstunnel` wraps a plain connection in TLS, checking the server's
-brief: certificate against trust anchors compiled into the binary itself, not read
-brief: from a file some attacker could edit. `ii` is irc as a directory tree. Each
-brief: channel is a folder with an ``out`` file you read and an `in` named pipe you write
-brief: to -- a file that hands what you write straight to the program reading it
-brief: rather than storing it. No client, no ui: `tail`, `grep` and `echo` are the
-brief: client. The other two ways out. ssh here is dropbear: `dbclient` connects,
-brief: `dropbearkey` makes the key, `dropbear` is the server. `wg` is wireguard -- a
+syntax: -, /dev/null
+brief: Everything `nc` carries is plaintext -- readable and editable by anyone on
+brief: the path. Sealing a connection takes two things: proof of who answered,
+brief: and a wrapper nobody can read through. `openssl` is the toolbox for both --
+brief: `s_client` speaks tls by hand, `dgst` hashes and signs, `rand` makes keys
+brief: and nonces, `req` and `x509` make and read certificates. `curl` is tls
+brief: with http on top. `ssh` is a shell that arrives sealed: `ssh-keygen`
+brief: makes the key pair, `ssh` logs in, `scp` copies. `wg` is wireguard -- a
 brief: private link to a machine elsewhere, up before anything speaks over it.
 brief:
-brief: Shell syntax these cards lean on: a bare ``#`` starts a comment, so everything
-brief: after it vanishes -- quote any word that begins with one: `echo '#hi'`.
-brief: `dbclient -i KEY user@host` logs in as ``user`` on ``host`` with that private key; a
-brief: quoted word after the host is a command to run there instead of a shell:
-brief: `dbclient user@host 'uptime'`. `ip link add NAME type KIND` creates an
+brief: Shell syntax these cards lean on: a bare ``#`` starts a comment, so
+brief: everything after it vanishes -- quote any word that begins with one.
+brief: `ssh -i KEY user@host` logs in as ``user`` on ``host`` with that private
+brief: key; a quoted word after the host is a command to run there instead of a
+brief: shell: `ssh user@host 'uptime'`. `ip link add NAME type KIND` creates an
 brief: interface, e.g. `ip link add br0 type bridge`.
 ---
-q: {open `tlstunnel` to @host@:``443``, ready to pipe commands through|wrap a session to @host@:``443`` with `tlstunnel`, ready to drive by hand|reach @host@ on port ``443`` via `tlstunnel`, ready to speak the protocol}
-a: tlstunnel - @host@ 443
-why: live-net
-ref: tlstunnel
-teach: tlstunnel
-hint: tlstunnel takes - for stdin/stdout, then the host and port to wrap
----
-setup: the request is HEAD / HTTP/1.0, Host: @host@, Connection: close -- each line ends \r\n, then an empty line
-q: {send that request to @host@ on ``443`` through `tlstunnel`|pipe that request into `tlstunnel`, to @host@ on ``443``|hand that request to @host@ on ``443`` via `tlstunnel`}
-a: printf 'HEAD / HTTP/1.0\r\nHost: @host@\r\nConnection: close\r\n\r\n' | tlstunnel - @host@ 443
-a: echo -e 'HEAD / HTTP/1.0\r\nHost: @host@\r\nConnection: close\r\n\r\n' | tlstunnel - @host@ 443
-why: live-net
-ref: tlstunnel
-teach: tlstunnel
-hint: pipe a raw http request into tlstunnel the same way you would into nc
----
-setup: the trust roots aren't in a file you could edit -- they're compiled straight into the binary
-q: %count% "``Internet`` ``Security`` ``Research`` ``Group``" in ``/bin/tlstunnel`` with `strings`
-a: strings /bin/tlstunnel | grep -c 'Internet Security Research Group'
+setup: a file is only the same file if its digest is the same
+q: {%show% @txt@'s sha256 digest with `openssl`|hash @txt@ with sha256, using `openssl`|`openssl` the sha256 digest of @txt@}
+a: openssl dgst -sha256 @txt@
 cmp: ref
-ref: strings
-teach: strings
-hint: they are in the binary, not in a file -- there is nothing on disk to edit
+ref: openssl
+teach: openssl -sha256
+hint: dgst is the digest command; -sha256 picks the hash
 ---
-setup: ii keeps one directory per server -- the plain irc port is 6667, your nick
-setup: is xos and your session directory is $HOME/irc unless a question says otherwise
-q: {start `ii` against @host@ on the standard tls-free irc port, as nick ``xos``|connect `ii` to @host@ on the plain irc port, using the nick ``xos``|start `ii`, joining @host@ on the standard irc port as ``xos``}
-a: ii -s @host@ -p 6667 -n xos -i $HOME/irc
-a: ii -s @host@ -p 6667 -n xos
-eg: ii -s irc.libera.chat -p 6697 -n xos -i $HOME/irc
-why: live-net
-ref: ii
-teach: ii -s
-teach: ii -p
-teach: ii -n
-hint: -s is the server, -p the port, -n the nick, -i where ii keeps its files
----
-setup: your nick is xos and the plain irc port is 6667
-q: {start a second `ii` session on @host@ as ``xos``, its files in ``/tmp/irc``|run `ii` on @host@ as nick ``xos``, files in ``/tmp/irc``, not the default|point `ii` at @host@ as ``xos`` with ``/tmp/irc`` as its directory}
-a: ii -s @host@ -n xos -i /tmp/irc
-a: ii -s @host@ -p 6667 -n xos -i /tmp/irc
-why: live-net
-ref: ii
-teach: ii -i
-hint: -i points ii at a directory of your choosing instead of the default
----
-setup: ii's files live under $HOME/irc, one directory per server
-q: {join ``#xos`` on @host@ by sending `/j` ``#xos`` to its in fifo|write `/j` ``#xos`` into @host@'s in fifo|send the line `/j` ``#xos`` to @host@'s in fifo}
-a: echo '/j #xos' > $HOME/irc/@host@/in
-a: echo "/j #xos" > $HOME/irc/@host@/in
-a: echo /j '#xos' > $HOME/irc/@host@/in
-a: echo /j "#xos" > $HOME/irc/@host@/in
-why: live-net
-ref: ii
-teach: ii
-hint: ii turns each server command into a line written to that server's in fifo
----
-setup: ii's files live under $HOME/irc, one directory per server
-q: {read what is happening in #xos on @host@ with `tail`, live|follow #xos's out file on @host@ with `tail`, live|watch #xos's activity on @host@ with `tail`, as it happens}
-a: tail -f $HOME/irc/@host@/#xos/out
-why: interactive
-ref: tail
-teach: tail -f
-hint: -f keeps tail running, printing new lines as they arrive
----
-setup: ii's files live under $HOME/irc, one directory per server
-q: {say ``hello`` in #xos on @host@|send ``hello`` to #xos on @host@|drop a ``hello`` into #xos on @host@}
-a: echo hello > $HOME/irc/@host@/#xos/in
-why: live-net
-ref: ii
-teach: ii
-hint: whatever you echo into a channel's in fifo, ii sends as a message
----
-setup: ii's files live under $HOME/irc, one directory per server
-q: %find% every mention of your nick ``xos`` across every channel, with `grep`
-a: grep -r xos $HOME/irc
-pre: mkdir -p $HOME/irc/net/'#ops' $HOME/irc/net/'#dev'; echo 'xos: hello' > $HOME/irc/net/'#ops'/out; echo 'nobody here' > $HOME/irc/net/'#dev'/out
+setup: a digest anyone can compute proves nothing about who sent it -- mixing in a shared secret fixes that
+q: {sign @txt@ with the secret ``s3cret`` -- a sha256 `hmac`, with `openssl`|`openssl` the sha256 `hmac` of @txt@ under the key ``s3cret``|make an `hmac` of @txt@ with ``s3cret`` as the key, `openssl` sha256}
+a: openssl dgst -sha256 -hmac s3cret @txt@
 cmp: ref
-ref: grep
-teach: grep -r
-hint: -r walks every channel directory recursively
+eg: openssl dgst -sha256 -hmac secret notes.txt
+ref: openssl
+teach: openssl -hmac
+hint: -hmac takes the secret as its value, the hash is still picked with -sha256
 ---
-setup: ii's files live under $HOME/irc, one directory per server
-q: %list% the channel directories ii has joined, with `find` -- named #...
-a: find $HOME/irc -maxdepth 2 -type d -name '#*'
-pre: mkdir -p $HOME/irc/net/'#ops' $HOME/irc/net/'#dev'; echo 'xos: hello' > $HOME/irc/net/'#ops'/out; echo 'nobody here' > $HOME/irc/net/'#dev'/out; echo motd > $HOME/irc/net/'#motd'
+setup: a nonce or a session secret has to come from a source nobody can guess
+q: {make ``16`` random bytes, printed as hex, with `openssl`|`openssl` ``16`` random bytes as hex|print ``16`` random bytes in hex, from `openssl`}
+a: openssl rand -hex 16
+out: ^[0-9a-f]{32}$
+eg: openssl rand -hex 8
+ref: openssl
+teach: openssl -hex
+hint: rand takes the byte count; -hex prints each byte as two hex characters
+---
+setup: base64 packs the same randomness into fewer characters
+q: {make ``24`` random bytes, printed as base64, with `openssl`|`openssl` ``24`` random bytes as base64|print ``24`` random bytes in base64, from `openssl`}
+a: openssl rand -base64 24
+out: ^[A-Za-z0-9+/]{32}$
+eg: openssl rand -base64 12
+ref: openssl
+teach: openssl -base64
+hint: same as the hex one, with -base64 -- 24 bytes come out as 32 characters
+---
+setup: a test server needs a certificate it signed itself, and a key with no passphrase to ask for. the certificate goes to cert.pem, the key to key.pem, valid 30 days
+q: {self-sign an ``ed25519`` cert for ``/CN=``@host@, with `openssl`|`openssl` a self-signed ``ed25519`` cert for ``/CN=``@host@|make ``/CN=``@host@ a self-signed ``ed25519`` cert, with `openssl`}
+a: openssl req -x509 -newkey ed25519 -nodes -keyout key.pem -out cert.pem -subj /CN=@host@ -days 30
+a: openssl req -x509 -newkey ed25519 -nodes -keyout key.pem -out cert.pem -subj '/CN=@host@' -days 30
+state: exists:cert.pem
+state: exists:key.pem
+eg: openssl req -x509 -newkey ed25519 -nodes -keyout k.pem -out c.pem
+eg: openssl req -x509 -newkey ed25519 -subj /CN=a -days 9 -keyout k -out c
+ref: openssl
+teach: openssl -x509
+teach: openssl -newkey
+teach: openssl -nodes
+teach: openssl -keyout
+teach: openssl -out
+teach: openssl -subj
+teach: openssl -days
+hint: req -x509 makes a certificate, -newkey makes the key with it, and -keyout / -out say where each lands
+---
+setup: cert.pem is a certificate issued to @host@
+pre: openssl req -x509 -newkey ed25519 -nodes -keyout key.pem -out cert.pem -subj /CN=@host@ -days 30 >/dev/null 2>&1
+q: {%show% who ``cert.pem`` was issued to, with `openssl`|read ``cert.pem``'s subject with `openssl`|`openssl` ``cert.pem``'s subject, and nothing else}
+a: openssl x509 -in cert.pem -noout -subject
 cmp: ref
-ref: find
-teach: find -type
-hint: -maxdepth 2 stops find from wandering past the channel folders
+eg: openssl x509 -in site.pem -noout -subject
+ref: openssl
+teach: openssl -in
+teach: openssl -noout
+teach: openssl -subject
+hint: x509 reads a certificate; -noout stops it printing the whole file, -subject asks for one field
 ---
-setup: remote access on xos works by dialing out to a machine you control over
-setup: wireguard, so xos never listens on the network it is plugged into --
-setup: none of these pieces can run in this sandbox, so they are graded
-setup: on what you type
+setup: trusting a server means checking its certificate -- start by dialling it with tls and nothing else
+q: {open a tls session to @host@:``443``, by hand, with `openssl`|`openssl` a raw tls connection to @host@ on port ``443``|speak tls to @host@ on ``443`` yourself, with `openssl`}
+a: openssl s_client -connect @host@:443
+why: live-net
+ref: openssl
+teach: openssl -connect
+hint: s_client is the client; -connect takes host:port
+---
+setup: one machine behind the address holds many sites, and picks the certificate by the name you ask for
+q: {open tls to @host@:``443`` asking for @host@ by name, with `openssl`|`openssl` @host@ on ``443``, naming @host@ so it picks its certificate|dial @host@:``443`` with `openssl`, sending the name @host@ first}
+a: openssl s_client -connect @host@:443 -servername @host@
+why: live-net
+eg: openssl s_client -connect example.com:443 -servername example.com
+ref: openssl
+teach: openssl -servername
+hint: -servername sends the name in the handshake, before the server picks a certificate
+---
+setup: s_client waits for you to type; closing stdin ends it, and everything it says on stderr can go
+q: {when does @host@'s cert run out? `openssl` `s_client` then `x509`|read the validity dates of @host@:``443``'s certificate, `openssl`|`openssl` the start and end dates of @host@'s cert on ``443``}
+a: openssl s_client -connect @host@:443 </dev/null 2>/dev/null | openssl x509 -noout -dates
+a: openssl s_client -connect @host@:443 -servername @host@ </dev/null 2>/dev/null | openssl x509 -noout -dates
+why: live-net
+eg: openssl x509 -in site.pem -noout -dates
+ref: openssl
+teach: openssl -dates
+hint: s_client prints the certificate, x509 -noout -dates reads it from the pipe
+---
+setup: curl checks the certificate against the system's trusted authorities for you
+q: {fetch only the response headers of ``https://``@host@, with `curl`|`curl` just the headers from ``https://``@host@|%get% the headers of ``https://``@host@ and no body, with `curl`}
+a: curl -I https://@host@
+why: live-net
+eg: curl -I https://example.com
+ref: curl
+teach: curl -I
+hint: -I sends a HEAD request, so only the headers come back
+---
+setup: the page is wanted on disk as page.html, not on the screen
+q: {save ``https://``@host@ as ``page.html``, with `curl`|download ``https://``@host@ into ``page.html`` using `curl`|`curl` ``https://``@host@ into the file ``page.html``}
+a: curl -o page.html https://@host@
+why: live-net
+ref: curl
+teach: curl -o
+hint: -o names the file the body is written to
+---
+setup: a script only needs the status, not the page: print the number and nothing else -- curl's format for it is %{http_code}
+q: {print only the http status of ``https://``@host@, with `curl`|`curl` ``https://``@host@ quietly, printing just its status code|%show% nothing but the status code of ``https://``@host@, with `curl`}
+a: curl -s -o /dev/null -w '%{http_code}' https://@host@
+a: curl -sS -o /dev/null -w '%{http_code}' https://@host@
+a: curl -s -o /dev/null -w "%{http_code}" https://@host@
+a: curl -sS -o /dev/null -w "%{http_code}" https://@host@
+a: curl -s -o /dev/null -w '%{http_code}\n' https://@host@
+a: curl -sS -o /dev/null -w '%{http_code}\n' https://@host@
+a: curl -s -o /dev/null -w "%{http_code}\n" https://@host@
+a: curl -sS -o /dev/null -w "%{http_code}\n" https://@host@
+eg: curl -s -o /dev/null -w '%{http_code}' https://example.org
+why: live-net
+ref: curl
+teach: curl -s
+teach: curl -w
+hint: -s hushes the progress meter, -o /dev/null throws the body away, -w '%{http_code}' prints the status after
+---
+setup: the address you were given answers with a redirect
+q: {fetch ``https://``@host@, following any redirect, with `curl`|`curl` ``https://``@host@ and follow where it redirects|get ``https://``@host@ with `curl`, going wherever it redirects to}
+a: curl -L https://@host@
+why: live-net
+eg: curl -L https://example.com
+ref: curl
+teach: curl -L
+hint: -L follows the Location header instead of stopping at the redirect
+---
+setup: a key pair is how ssh knows you -- the private half stays here, the public half goes to the server. this key has no passphrase because a script will use it
+q: {make an ``ed25519`` ssh key pair called ``mykey``, no passphrase, with `ssh-keygen`|`ssh-keygen` a passphrase-less ``ed25519`` key, file ``mykey``|generate an ``ed25519`` key pair named ``mykey``, empty passphrase, with `ssh-keygen`}
+a: ssh-keygen -t ed25519 -f mykey -N ''
+a: ssh-keygen -t ed25519 -f mykey -N ""
+state: exists:mykey
+state: exists:mykey.pub
+eg: ssh-keygen -t ed25519 -f work -N ''
+ref: ssh-keygen
+teach: ssh-keygen -t
+teach: ssh-keygen -f
+teach: ssh-keygen -N
+hint: -t picks the key type, -f the file, -N the passphrase -- an empty one here
+---
+setup: mykey is a private key you made; the server wants the public half
+pre: ssh-keygen -q -t ed25519 -f mykey -N '' >/dev/null 2>&1
+q: {%show% the public half of ``mykey``, with `ssh-keygen`|print ``mykey``'s public key with `ssh-keygen`, to hand over|read ``mykey`` and print the public key that goes with it, `ssh-keygen`}
+a: ssh-keygen -y -f mykey
+out: ^ssh-ed25519 AAAA
+eg: ssh-keygen -y -f work
+ref: ssh-keygen
+teach: ssh-keygen -y
+hint: -y reads a private key and prints its public half
+---
+setup: id.pub is a public key someone sent you, and you want to confirm it is theirs by reading its fingerprint over the phone
+pre: echo 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBU84ujMjm4xs4JTbqJ5azIiebOg0TPkYl+x34PYmBOH demo' > id.pub
+q: {%show% the fingerprint of ``id.pub``, with `ssh-keygen`|read ``id.pub``'s fingerprint with `ssh-keygen`|`ssh-keygen` the fingerprint of the key ``id.pub``}
+a: ssh-keygen -l -f id.pub
+a: ssh-keygen -lf id.pub
+cmp: ref
+eg: ssh-keygen -l -f work.pub
+ref: ssh-keygen
+teach: ssh-keygen -l
+hint: -l prints a key's length, fingerprint and type; -f says which file
+---
+setup: known_hosts lists the machines you have already trusted
+pre: echo '@host@ ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBU84ujMjm4xs4JTbqJ5azIiebOg0TPkYl+x34PYmBOH' > known_hosts
+q: {is @host@ already trusted? look it up in ``known_hosts`` with `ssh-keygen`|find @host@ in ``known_hosts``, using `ssh-keygen`|`ssh-keygen` @host@'s entry in the file ``known_hosts``}
+a: ssh-keygen -F @host@ -f known_hosts
+cmp: ref
+eg: ssh-keygen -F example.com -f known_hosts
+ref: ssh-keygen
+teach: ssh-keygen -F
+hint: -F looks a host up; -f names the known_hosts file to look in
+---
+setup: your key is id_ed25519 and the account is deploy
+q: {log in to @host@ as ``deploy`` with the key ``id_ed25519``, with `ssh`|`ssh` to @host@ as ``deploy``, authenticating with ``id_ed25519``|use `ssh` to reach @host@ as ``deploy`` with the private key ``id_ed25519``}
+a: ssh -i id_ed25519 deploy@@host@
+eg: ssh -i ~/.ssh/work_key bastion
+why: live-net
+ref: ssh
+teach: ssh -i
+hint: -i names the private key; user@host says who and where
+---
+setup: you log in as deploy
+q: {run ``uptime`` on @host@ without opening a shell, with `ssh`|`ssh` to @host@ and run ``uptime`` there, then come straight back|get @host@'s ``uptime`` through `ssh`, no interactive shell}
+a: ssh deploy@@host@ 'uptime'
+a: ssh deploy@@host@ "uptime"
+a: ssh deploy@@host@ uptime
+why: live-net
+ref: ssh
+teach: ssh
+hint: the word after user@host runs there instead of a shell
+---
+setup: you log in as deploy, and the server's ssh listens on 2222
+q: {`ssh` to @host@ as ``deploy`` on port ``2222`` instead of 22|reach @host@ as ``deploy`` with `ssh`, on port ``2222``|`ssh` @host@ as ``deploy``, connecting to port ``2222``}
+a: ssh -p 2222 deploy@@host@
+eg: ssh -p 2200 bastion
+why: live-net
+ref: ssh
+teach: ssh -p
+hint: -p picks the port ssh connects to
+---
+setup: a web page on port 80 of @host@ can only be reached from @host@ itself; you log in as deploy
+q: {forward local port 8080 to port 80 on @host@ over `ssh`, as ``deploy``|tunnel local port ``8080`` to ``localhost:80`` on @host@ with `ssh`, as ``deploy``|use `ssh` to forward ``8080`` to ``localhost:80`` on @host@ as ``deploy``}
+a: ssh -L 8080:localhost:80 deploy@@host@
+eg: ssh -L 5432:localhost:5432 bastion
+why: live-net
+ref: ssh
+teach: ssh -L
+hint: -L takes LPORT:HOST:PORT -- here 8080:localhost:80
+---
+setup: you log in as deploy
+q: {copy @txt@ to ``/tmp`` on @host@ with `scp`|`scp` @txt@ over to @host@, into ``/tmp``|send @txt@ to @host@:``/tmp/`` using `scp`}
+a: scp @txt@ deploy@@host@:/tmp/
+a: scp @txt@ deploy@@host@:/tmp
+why: live-net
+ref: scp
+teach: scp
+hint: the remote side is user@host:path
+---
+setup: you log in as deploy
+q: {copy the whole directory @dir@ to ``/tmp`` on @host@ with `scp`|`scp` @dir@ and everything in it to @host@, into ``/tmp``|send @dir@ and its contents to @host@:``/tmp/`` using `scp`}
+a: scp -r @dir@ deploy@@host@:/tmp/
+a: scp -r @dir@ deploy@@host@:/tmp
+why: live-net
+eg: scp -r project backup:/tmp/
+ref: scp
+teach: scp -r
+hint: -r copies a directory and everything under it
+---
+setup: you log in as deploy, and the server's ssh listens on 2222 -- scp is the one that spells the port with a capital letter
+q: {copy @txt@ to ``/tmp`` on @host@, port ``2222``, with `scp`|`scp` @txt@ to @host@:``/tmp/`` over port ``2222``|send @txt@ to @host@ with `scp`, to ``/tmp``, connecting to port ``2222``}
+a: scp -P 2222 @txt@ deploy@@host@:/tmp/
+a: scp -P 2222 @txt@ deploy@@host@:/tmp
+why: live-net
+eg: scp -P 2200 notes.txt backup:/tmp/
+ref: scp
+teach: scp -P
+hint: scp's -P is a capital, because its lowercase -p already means keep timestamps
+---
+setup: you want a fingerprint of a page without leaving a copy on disk -- sha256sum reads standard input when you name it as -
+q: {hash ``https://``@host@ without saving it, `curl` into `sha256sum`|pipe ``https://``@host@ into `sha256sum`, naming stdin|fingerprint ``https://``@host@ with `curl` and `sha256sum`, no file}
+a: curl -s https://@host@ | sha256sum -
+a: curl -sS https://@host@ | sha256sum -
+why: live-net
+ref: sha256sum
+teach: sha256sum
+hint: curl -s keeps the progress meter out of the way; a lone - tells sha256sum to read the pipe
+---
+setup: a private link to a machine elsewhere is up before anything speaks over it -- none of these pieces can run in this sandbox, so they are graded on what you type
 q: {generate a new wireguard private key and save it to ``private.key``|make a new wireguard private key and save it as ``private.key``|create a wireguard private key, writing it to ``private.key``}, with `wg`
 a: wg genkey > private.key
 why: live-net
@@ -133,7 +291,7 @@ hint: pubkey reads a private key on stdin and writes the matching public key
 setup: same wireguard link, one continuous build -- wg0, addressed 10.9.0.2/24, brought up piece by piece
 q: %make% a ``wireguard`` interface called ``wg0``, with `ip`
 a: ip link add wg0 type wireguard
-why: live-net
+why: root
 ref: ip
 teach: ip
 hint: ip link add NAME type KIND -- here KIND is wireguard -- creates the interface itself, before any config
@@ -141,7 +299,7 @@ hint: ip link add NAME type KIND -- here KIND is wireguard -- creates the interf
 setup: same wireguard link, one continuous build -- wg0, addressed 10.9.0.2/24, brought up piece by piece
 q: {give ``wg0`` the address ``10.9.0.2`` in a ``/24``|assign ``wg0`` the address ``10.9.0.2`` with a ``/24`` netmask|`add` the address ``10.9.0.2/24`` to ``wg0``}, with `ip`
 a: ip addr add 10.9.0.2/24 dev wg0
-why: live-net
+why: root
 ref: ip
 teach: ip
 hint: the ip addr add ADDR/PREFIX dev IFACE you know, now on a wireguard iface
@@ -149,7 +307,7 @@ hint: the ip addr add ADDR/PREFIX dev IFACE you know, now on a wireguard iface
 setup: same wireguard link, one continuous build -- wg0, addressed 10.9.0.2/24, brought up piece by piece
 q: {bring ``wg0`` `up`|bring the ``wg0`` interface `up`|`set` ``wg0`` `up`}, with `ip`
 a: ip link set wg0 up
-why: live-net
+why: root
 ref: ip
 teach: ip
 hint: the ip link set IFACE up you already know, on a wireguard interface
@@ -157,16 +315,16 @@ hint: the ip link set IFACE up you already know, on a wireguard interface
 setup: same wireguard link, one continuous build -- wg0, addressed 10.9.0.2/24, brought up piece by piece
 q: {`set` ``wg0``'s private key from ``private.key``|point ``wg0`` at the key sitting in ``private.key``|configure ``wg0`` to use the key in ``private.key``}, with `wg`
 a: wg set wg0 private-key private.key
-why: live-net
+why: root
 ref: wg
 teach: wg
 hint: wg set applies configuration to an existing interface, private-key here
 ---
-setup: the peer's public key is PUBKEY, its endpoint titan.example:51820, and
+setup: the peer's public key is PUBKEY, its endpoint vpn.example:51820, and
 setup: the addresses it is allowed to use are 10.9.0.0/24
 q: {add that ``peer`` to ``wg0`` by public key, ``endpoint`` and allowed ips|configure that ``peer`` on ``wg0`` with its key, ``endpoint`` and allowed ips|add that ``peer`` to ``wg0``, naming its key, ``endpoint`` and allowed ips}, with `wg`
-a: wg set wg0 peer PUBKEY endpoint titan.example:51820 allowed-ips 10.9.0.0/24
-why: live-net
+a: wg set wg0 peer PUBKEY endpoint vpn.example:51820 allowed-ips 10.9.0.0/24
+why: root
 ref: wg
 teach: wg
 hint: peer, endpoint and allowed-ips are all set together in one wg set call
@@ -174,103 +332,7 @@ hint: peer, endpoint and allowed-ips are all set together in one wg set call
 setup: same wireguard link, one continuous build -- wg0, addressed 10.9.0.2/24, brought up piece by piece
 q: %show% the state of every wireguard interface
 a: wg show
-why: live-net
+why: root
 ref: wg
 teach: wg
 hint: wg show with no name reports on every interface
----
-q: %make% an ``ed25519`` ssh key at ``/state/id``, with `dropbearkey`
-a: dropbearkey -t ed25519 -f /state/id
-eg: dropbearkey -t ed25519 -f /tmp/testkey
-why: fixture-cost
-ref: dropbearkey
-teach: dropbearkey -t
-teach: dropbearkey -f
-hint: -t picks the key type, -f where to write it
----
-q: %show% the public half of ``/state/id``, with `dropbearkey`, to hand over
-a: dropbearkey -y -f /state/id
-eg: dropbearkey -y -f /tmp/testkey
-why: fixture-cost
-ref: dropbearkey
-teach: dropbearkey -y
-hint: -y prints the public key for an existing private key file
----
-setup: the host key is /state/host_key, this machine's wireguard address is
-setup: 10.9.0.1, and you log in there as root with the key /state/id
-q: {run `dropbear` on ``10.9.0.1:22``, bound to wireguard only|start `dropbear` listening only on 10.9.0.1 port 22|run `dropbear` bound to ``10.9.0.1:22``, the wireguard side only}
-a: dropbear -r /state/host_key -p 10.9.0.1:22
-eg: dropbear -r /state/host_key -p 10.9.0.2:2222
-why: live-net
-ref: dropbear
-teach: dropbear -r
-teach: dropbear -p
-hint: -r names the host key, -p the address and port to bind
----
-setup: the host key is /state/host_key; you log in with the key /state/id
-q: {run `dropbear` in the foreground, errors on stderr not a log|start `dropbear` so it stays in front of you and prints its errors|run `dropbear` foregrounded with its errors going to stderr}
-a: dropbear -r /state/host_key -F -E
-eg: dropbear -r /tmp/testkey -F -E
-why: live-net
-ref: dropbear
-teach: dropbear -F
-teach: dropbear -E
-hint: -F keeps dropbear in the foreground, -E sends logging to stderr
----
-q: {`dbclient` out to root at 10.9.0.1 using the key ``/state/id``|`dbclient` to root at 10.9.0.1, authenticating with ``/state/id``|use `dbclient` to ssh to root at 10.9.0.1 with the key ``/state/id``}
-a: dbclient -i /state/id root@10.9.0.1
-why: live-net
-ref: dbclient
-teach: dbclient -i
-hint: -i points dbclient at the private key to authenticate with
----
-setup: the host key is /state/host_key; you log in with the key /state/id
-q: {reach root at 10.9.0.1 by `dbclient`, straight into `abduco`'s ``work`` session|`dbclient` to root at 10.9.0.1, attaching straight to `abduco`'s ``work``|combine `dbclient` to root at 10.9.0.1 with `abduco` `-a` ``work``, one line}
-a: dbclient -i /state/id root@10.9.0.1 'abduco -a work'
-a: dbclient -i /state/id root@10.9.0.1 "abduco -a work"
-why: live-net
-ref: dbclient
-teach: dbclient
-hint: the whole point -- reconnect straight into the work that survived the drop
----
-q: {`dbclient` to root at 10.9.0.1 on port ``2222`` instead of 22|`dbclient` to root at 10.9.0.1, connecting on port ``2222``|use `dbclient` to reach root at 10.9.0.1 on port ``2222``}
-a: dbclient -p 2222 root@10.9.0.1
-a: dbclient -i /state/id -p 2222 root@10.9.0.1
-eg: dbclient -p 2200 10.9.0.5
-why: live-net
-ref: dbclient
-teach: dbclient -p
-hint: -p picks the port dbclient connects to
----
-q: {forward local port 8080 to 80 on 10.9.0.1 with `dbclient`, as root|tunnel local port 8080 to localhost:80 on 10.9.0.1 with `dbclient`|use `dbclient` to forward 8080 to localhost:80 on 10.9.0.1 as root}
-a: dbclient -L 8080:localhost:80 root@10.9.0.1
-eg: dbclient -L 5432:localhost:5432 10.9.0.1
-why: live-net
-ref: dbclient
-teach: dbclient -L
-hint: -L takes LPORT:HOST:PORT, here 8080:localhost:80
----
-setup: ii and the tls tunnel are two commands wired by hand above -- `irc` is
-setup: the one word that brings both up the only way that reaches a real network
-q: {reach ``#xos`` on libera in one word with `irc`, as one screen|open ``#xos`` as a one-screen chat with `irc`, on libera's defaults|join ``#xos`` on libera in one screen using `irc`}
-a: irc '#xos'
-a: irc "#xos"
-why: live-net
-ref: irc
-teach: irc
-hint: quote the channel (a bare # is a shell comment); given just a #channel, irc uses its defaults -- libera over tls, nick xos -- and opens it as one screen
----
-q: {open ``#xos`` on @host@ as nick ``xos`` in one screen with `irc`|one-screen ``#xos`` on @host@ as ``xos`` via `irc`|use `irc` to open ``#xos`` on @host@ as the nick ``xos``, one screen}
-a: irc '#xos' xos @host@
-a: irc "#xos" xos @host@
-why: live-net
-ref: irc
-teach: irc
-hint: quote the '#channel' (a bare # is a shell comment); after it, irc reads a nick then a server, each the way it looks
----
-q: {bring the link up and print the paths, no channel yet, with `irc`|start the tunnel and ii and just print the fifo paths using `irc`|open the link with `irc` and no channel, so it prints the paths}
-a: irc
-why: live-net
-ref: irc
-teach: irc
-hint: with no argument irc brings the tunnel and ii up and prints the paths -- then tail -f and echo are the client
