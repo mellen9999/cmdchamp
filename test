@@ -1,0 +1,43 @@
+#!/bin/sh
+# test -- every gate a change must pass, in a throwaway home so your own
+# progress is never touched:
+#
+#   ./test          everything (several minutes: every card's answer is run)
+#   ./test quick    the corpus checks only (seconds)
+#
+# the slow half runs the whole corpus twice: under bash with GNU tools, and,
+# when busybox is installed, under busybox's sh and applets -- a card has to
+# be true on both.
+set -u
+src=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+t=$(mktemp -d "${TMPDIR:-/tmp}/cmdchamp-test.XXXXXX") || exit 1
+trap 'rm -rf "$t"' EXIT
+export HOME="$t/home" XDG_STATE_HOME="$t/state" XDG_DATA_HOME="$t/data" TMPDIR="$t/tmp" LEARN_ROOT="$src"
+mkdir -p "$HOME" "$XDG_STATE_HOME" "$TMPDIR"
+fail=0
+step() {
+	name=$1; shift
+	printf '%-28s ' "$name"
+	if out=$("$@" 2>&1); then echo ok
+	else echo FAIL; printf '%s\n' "$out" | grep -v 'awk: warning\|null byte' | grep -E 'FAIL|STALE|lint:|error|not' | head -40 | sed 's/^/    /'; fail=1; fi
+}
+L="$src/learn"
+step "shell syntax"      sh -n "$L"
+step "lint"              bash "$L" lint
+step "c lint"            bash "$L" c lint
+if [ "${1:-}" != quick ]; then
+	step "coverage"          bash "$L" coverage
+	step "order"             bash "$L" order
+	step "projects"          bash "$L" project check
+	step "gauntlet chains"   bash "$L" challenge check
+	step "selftest (bash)" sh -c 'bash "$1" selftest 2>&1 | grep -v "awk: warning\|null byte" | tee /dev/stderr | grep -q "^FAIL" && exit 1; exit 0' _ "$L"
+	if command -v busybox >/dev/null 2>&1; then
+		mkdir -p "$t/bb" && busybox --install -s "$t/bb"
+		step "selftest (busybox)" sh -c 'PATH="$2:$PATH" LEARN_SH="$2/sh" busybox sh "$1" selftest 2>&1 | grep -q "^FAIL" && exit 1; exit 0' _ "$L" "$t/bb"
+	else echo "selftest (busybox)           skipped: no busybox"; fi
+	cs=""
+	for c in gcc clang; do command -v $c >/dev/null 2>&1 && cs="$cs${cs:+;}$c -std=c11 -Wall -Wextra -pedantic -Werror -fsyntax-only"; done
+	step "c check" env C_STRICT="$cs" bash "$L" c check
+	step "tools selftest" sh -c 'sh "$1/tools/learn" selftest 2>&1 | grep -q "^FAIL" && exit 1; exit 0' _ "$src"
+fi
+[ "$fail" = 0 ] && echo "all gates pass" || { echo "some gates failed"; exit 1; }

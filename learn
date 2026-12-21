@@ -20,6 +20,12 @@
 # rendered and asked, in whichever mode is running it. a BOSS is the gate at
 # the end of a level -- five of that level's own questions, no hints, timed.
 set -u
+# the engine reads one key at a time (read -n -t). bash and busybox sh can,
+# dash cannot: under one that cannot, start again under bash.
+if ! { (eval 'read -rsn1 -t 0 _k' </dev/null) 2>/dev/null; [ $? -le 1 ]; }; then
+	command -v bash >/dev/null 2>&1 && exec bash "$0" "$@"
+	echo "learn: this needs bash (or busybox sh) to run" >&2; exit 1
+fi
 # the name a person types to reach this: what every "try: ..." line says.
 ME=${LEARN_NAME:-learn}
 
@@ -66,7 +72,7 @@ trap 'cleanup; trap - EXIT; exit 143' TERM
 # serial line pulled. it ended learn past its EXIT trap and left the tree.
 trap 'cleanup; trap - EXIT; exit 129' HUP
 
-for _l in host wall ui ctx grade fixtures cards coach chal edit scenarios projects ctrack autopsy fumble panel explain lint corpus selftest; do
+for _l in host wall ui ctx grade fixtures cards coach chal edit scenarios projects ctrack autopsy fumble panel explain lint corpus import selftest; do
 	[ -f "$ROOT/lib/$_l" ] || die "missing lib/$_l"
 	. "$ROOT/lib/$_l"
 done
@@ -168,24 +174,42 @@ level_field() { blk_field "$(level_path "$1")" "$2"; }
 # on the climb at all here (level_ids), so it can never block the way up.
 
 # q_avail ID-or-FILE -- the block indices this machine can ask, one per line.
-# cached per file: the corpus does not change while learn runs.
+# every level and mission is read in ONE pass the first time any is asked,
+# each distinct command looked up once: the menu asks for all of them, and a
+# fork per file is a second on a slow machine. the corpus does not change
+# while learn runs, so the answers are kept for the session.
+_avail_key() { _ak=${1%/*}; _ak=${_ak##*/}; printf '%s/avail.%s.%s' "$TMP" "$_ak" "${1##*/}"; }
+_avail_build() {
+	[ -f "$TMP/avail.done" ] && return 0
+	local c
+	awk '/^---$/ { n[FILENAME]++; next }
+		/^ref:/ && n[FILENAME] { sub(/^ref: */, ""); print FILENAME "\t" n[FILENAME] "\t" $1; next }
+		END { for (f in n) print f "\t-" n[f] "\t" }' \
+		"$LEVELS"/* "${SCENARIOS:-$ROOT/scenarios}"/* 2>/dev/null > "$TMP/avail.refs"
+	cut -f3 "$TMP/avail.refs" | sort -u | while IFS= read -r c; do
+		[ -n "$c" ] && ! has_cmd "$c" && printf '%s\n' "$c"
+	done > "$TMP/avail.miss"
+	awk -F'\t' -v tmp="$TMP" '
+		function key(f,   d, b) { d = f; sub(/\/[^\/]*$/, "", d); sub(/.*\//, "", d); b = f; sub(/.*\//, "", b); return tmp "/avail." d "." b }
+		FILENAME == ARGV[1] { miss[$1] = 1; next }
+		$2 ~ /^-/ { total[$1] = substr($2, 2) + 0; next }
+		($3 in miss) { gone[$1 SUBSEP $2] = 1; lost[$1] = lost[$1] $3 "\n" }
+		END {
+			for (f in total) {
+				k = key(f); printf "" > k
+				for (i = 1; i <= total[f]; i++) if (!((f SUBSEP i) in gone)) print i > k
+				close(k); printf "%s", lost[f] > (k ".miss"); close(k ".miss")
+			}
+		}' "$TMP/avail.miss" "$TMP/avail.refs"
+	: > "$TMP/avail.done"
+}
 q_avail() {
-	local f c; case "$1" in */*) f=$1 ;; *) f=$(level_path "$1") ;; esac
-	c="$TMP/avail.$(printf '%s' "$f" | cksum | cut -d' ' -f1)"
-	if [ ! -f "$c" ]; then
-		awk '/^---$/ { n++; next } n && /^ref:/ { sub(/^ref: */, ""); print n "\t" $1 }' "$f" 2>/dev/null > "$c.refs"
-		blocks_nq "$f" | { read -r _n; seq 1 "${_n:-0}"; } > "$c.all"
-		cut -f2 "$c.refs" | sort -u | while IFS= read -r _x; do
-			has_cmd "$_x" || printf '%s\n' "$_x"
-		done > "$c.miss"
-		awk -F'\t' 'FILENAME == ARGV[1] { miss[$1] = 1; next }
-			FILENAME == ARGV[2] { if ($2 in miss) gone[$1] = 1; next }
-			!($1 in gone)' "$c.miss" "$c.refs" "$c.all" > "$c"
-	fi
-	cat "$c"
+	local f; case "$1" in */*) f=$1 ;; *) f=$(level_path "$1") ;; esac
+	_avail_build
+	cat "$(_avail_key "$f")" 2>/dev/null
 }
 # q_missing ID -- the commands whose cards were left out, space-separated.
-q_missing() { q_avail "$1" >/dev/null; tr '\n' ' ' < "$TMP/avail.$(printf '%s' "$(level_path "$1")" | cksum | cut -d' ' -f1).miss"; }
+q_missing() { _avail_build; sort -u "$(_avail_key "$(level_path "$1")").miss" 2>/dev/null | tr '\n' ' '; }
 q_ok() { q_avail "$1" | grep -qxF -- "$2"; }
 # q_needs_note ID -- the one line under a level that lost cards here.
 q_needs_note() {
@@ -1431,6 +1455,7 @@ S_RIGHT=0; S_WRONG=0; S_STREAK=0; S_BEST=0; S_START=$(date +%s 2>/dev/null || ec
 tmp_sweep
 cards_init
 migrate
+v1_import
 cards_rehome
 cards_decay
 # the prompt loop, drained before anything reads the schedule. cards_decay has
@@ -1450,7 +1475,7 @@ usage() {
 	at the menu: press the letter beside a line.
 	at a question: type the command, enter checks it.
 
-	learn	the main menu (or resumes, when piped)
+	$ME	the main menu (or resumes, when piped)
 	$ME N	practice level N
 	$ME brief N	reprint level N's teaching brief
 	$ME ref CMD	the reference entry for a command
@@ -1567,10 +1592,10 @@ resume() {
 		done
 		cls
 		if [ "$_stale" = 0 ]; then
-			hdr "learn" "every level held"
+			hdr "$ME" "every level held"
 			note "the gauntlet is open."
 		else
-			hdr "learn" "nothing left to sit"
+			hdr "$ME" "nothing left to sit"
 			note "$_stale level(s) not held -- a boss unfought, or cards gone stale."
 			note "'$ME review' is where they come back."
 		fi
@@ -1644,6 +1669,7 @@ menu() {
 	# a write-protected stick shows your progress and keeps none of this boot's
 	local _sub="the shell, one card at a time"
 	[ -n "${LEARN_NOKEEP:-}" ] && _sub="progress here is not kept"
+	[ -n "${V1_NOTE:-}" ] && _sub=$V1_NOTE
 	while :; do
 		[ -n "${LEDGER_FAIL:-}" ] && _sub="progress is not being saved"
 		# recount each loop: a boss fought from the menu can unlock the gauntlet.
@@ -1663,7 +1689,7 @@ menu() {
 		due=$(cards_ndue); due=${due:-0}
 
 		cls
-		hdr "learn" "$_sub"
+		hdr "$ME" "$_sub"
 		held_line "$h" "$t" "$p"
 		# the other two ladders, so the front door is the whole mountain and not
 		# just the fort's own levels.
