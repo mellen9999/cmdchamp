@@ -1,0 +1,46 @@
+# host -- the few things that differ between one linux and the next, asked
+# once and in one place: which package manager installs a missing command,
+# and which editor a program is written in. everything else in learn is the
+# same on every machine.
+
+# the install line for this machine's package manager. termux first: it is
+# the one whose pkg is not root's.
+if   [ -n "${PREFIX:-}" ] && [ -d "$PREFIX/bin" ] && command -v pkg >/dev/null 2>&1; then HOST_PM=pkg  HOST_INST="pkg install"
+elif command -v pacman  >/dev/null 2>&1; then HOST_PM=pacman HOST_INST="sudo pacman -S"
+elif command -v apt-get >/dev/null 2>&1; then HOST_PM=apt    HOST_INST="sudo apt install"
+elif command -v dnf     >/dev/null 2>&1; then HOST_PM=dnf    HOST_INST="sudo dnf install"
+elif command -v apk     >/dev/null 2>&1; then HOST_PM=apk    HOST_INST="sudo apk add"
+elif command -v zypper  >/dev/null 2>&1; then HOST_PM=zypper HOST_INST="sudo zypper install"
+elif command -v xbps-install >/dev/null 2>&1; then HOST_PM=xbps HOST_INST="sudo xbps-install"
+else HOST_PM="" HOST_INST=""; fi
+
+# pkg_of CMD -- the package that brings CMD on this machine. learn/pkgs maps
+# the commands whose package is not named after them; the rest are their own.
+# columns: cmd pacman apt dnf apk; "-" means that distro has none.
+pkg_of() {
+	[ -f "$ROOT/pkgs" ] || { echo "$1"; return; }
+	awk -F'\t' -v c="$1" -v pm="$HOST_PM" '
+		/^#/ || NF < 2 { next }
+		$1 == c {
+			col = pm == "pacman" ? 2 : pm == "apt" || pm == "pkg" ? 3 : pm == "dnf" || pm == "zypper" ? 4 : pm == "apk" ? 5 : 2
+			p = $col; if (p == "") p = $2; print p; found = 1; exit }
+		END { if (!found) print c }' "$ROOT/pkgs"
+}
+
+# pkg_hint CMD -- the exact line that installs CMD here, or what to ask for.
+pkg_hint() {
+	local p; p=$(pkg_of "$1")
+	if [ "$p" = - ]; then echo "$1 is not packaged for this system"
+	elif [ -n "$HOST_INST" ]; then echo "$HOST_INST $p"
+	else echo "install the package that has $1 ($p)"; fi
+}
+
+has_cmd() { command -v "$1" >/dev/null 2>&1; }
+
+# the editor programs are written in. the lessons teach vi's keys, and any vi
+# has them; a person who set VISUAL or EDITOR gets theirs.
+EDIT_CMD=""
+for _e in "${VISUAL:-}" "${EDITOR:-}" vi vim nvi; do
+	[ -n "$_e" ] && has_cmd "${_e%% *}" && { EDIT_CMD=$_e; break; }
+done
+editor_hint() { echo "the lessons use vi: $(pkg_hint vi), or set EDITOR to the one you use"; }

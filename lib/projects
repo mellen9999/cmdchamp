@@ -371,15 +371,16 @@ prj_edit() {
 	  # references are written), enter keeps the indent, } flashes its {.
 	  # the shell track's vi stays stock -- it teaches vi as shipped.
 	  [ "$PRJ_LANG" = c ] && { EXINIT='set ts=4 ai showmatch'; export EXINIT; }
-	  if [ -n "$line" ]; then
-		HOME="$SANDBOX" TMPDIR="$SANDBOX" $DROP "$SHELLBIN" -c 'vi -c "$2" "$1"' _ "$name" "$line"
-	  else
-		HOME="$SANDBOX" TMPDIR="$SANDBOX" $DROP "$SHELLBIN" -c 'vi "$1"' _ "$name"
-	  fi ); rc=$?
+	  # vi takes the line as an ex command (-c 12): every vi does. any other
+	  # editor gets +12, the form vim, nano, vis and emacs all read.
+	  if [ -z "$line" ]; then set -- "$name"
+	  elif [ "${EDIT_CMD##*/}" = vi ]; then set -- -c "$line" "$name"
+	  else set -- "+$line" "$name"; fi
+	  HOME="$SANDBOX" TMPDIR="$SANDBOX" $WALL_I $EDIT_CMD "$@" ); rc=$?
 	[ -n "$tty_" ] && stty "$tty_" 2>/dev/null
 	# no vi is not an edit: grading the untouched file would report "your
 	# program is wrong" about a program nobody got to write.
-	[ "$rc" = 127 ] && { no "there is no vi on PATH to write it in"; return 1; }
+	[ -n "$EDIT_CMD" ] && [ "$rc" != 127 ] || { no "no editor to write it in"; note "$(editor_hint)"; return 1; }
 	cp "$SANDBOX/$name" "$work" 2>/dev/null
 	cls
 }

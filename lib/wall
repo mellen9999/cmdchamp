@@ -1,0 +1,61 @@
+# wall -- what stands between a typed answer and the rest of the machine.
+#
+# every answer, project program, c program and `learn shell` runs as
+# `timeout N $DROP sh -c ...`. DROP is the wall, picked once here, best first:
+#
+#   bwrap   the root filesystem read-only, your home hidden (an empty one in
+#           its place, with learn's own corpus back on top, read-only), $TMP
+#           (which holds the sandbox) the one writable place, no network but
+#           loopback, and its own processes: a stray child dies with it and
+#           no signal reaches your session. ps sees the wall's processes.
+#   nobody  running as root with setuidgid and a nobody user (a machine whose
+#           only user is root and whose kernel has no namespaces): the tree is
+#           made by nobody and permissions do the refusing.
+#   none    the answer runs as you. the text fence in grade still turns away
+#           the obvious writes outside the tree, but it is a fence, not a wall.
+#
+# WALL_KIND names which one is up; callers that need nobody's semantics
+# (ulimit -u counts nobody's threads, kill -1 as nobody) test for it, never
+# for a non-empty DROP.
+
+DROP="" WALL_KIND=none WALL_I=""
+
+# _wall_write FILE EXTRA -- one small script per mode, so every caller keeps its
+# plain `$DROP cmd` shape and no path is ever word-split: the binds are fixed
+# here, quoted, once.
+_wall_write() {
+	{ echo '#!/bin/sh'
+	  printf 'exec bwrap --ro-bind / / --tmpfs %s --ro-bind %s %s --bind %s %s --dev /dev --proc /proc --unshare-all --die-with-parent %s -- "$@"\n' \
+		"'$HOME'" "'$ROOT'" "'$ROOT'" "'$TMP'" "'$TMP'" "$2"
+	} > "$1" && chmod 0700 "$1"
+}
+
+# LEARN_WALL=bwrap|nobody|none pins one (a test, or a machine that needs it)
+case "${LEARN_WALL:-auto}" in
+	auto|bwrap)
+		case "$TMP$ROOT$HOME" in *"'"*) ;; *)
+		if command -v bwrap >/dev/null 2>&1 \
+		   && bwrap --ro-bind / / --unshare-all --die-with-parent true 2>/dev/null; then
+			# --new-session for answers: no ioctl back into your terminal. the
+			# playground keeps the terminal, or it would have no job control.
+			_wall_write "$TMP/.wall" "--new-session" \
+			  && _wall_write "$TMP/.wall-i" "" \
+			  && DROP="$TMP/.wall" WALL_I="$TMP/.wall-i" WALL_KIND=bwrap
+		fi ;; esac ;;
+esac
+if [ "$WALL_KIND" != bwrap ] && [ "${LEARN_WALL:-auto}" != none ] \
+   && [ "$(id -u 2>/dev/null)" = 0 ] && id nobody >/dev/null 2>&1; then
+	if command -v setuidgid >/dev/null 2>&1; then DROP="setuidgid nobody"
+	elif command -v setpriv >/dev/null 2>&1; then
+		DROP="setpriv --reuid=nobody --regid=nogroup --clear-groups"
+		id -g nogroup >/dev/null 2>&1 || DROP="setpriv --reuid=nobody --regid=nobody --clear-groups"
+	fi
+	[ -n "$DROP" ] && WALL_I=$DROP WALL_KIND=nobody
+fi
+[ -n "$DROP" ] || WALL_KIND=none
+
+# wall_note -- the one line a person sees when there is no wall, with the fix.
+wall_note() {
+	[ "$WALL_KIND" = none ] || return 0
+	printf '%s\n' "no wall: answers run as you. for a real one: $(pkg_hint bwrap)"
+}

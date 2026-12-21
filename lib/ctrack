@@ -9,20 +9,17 @@
 # needed: a compile step, a compile error as its own outcome, and somewhere
 # the binary is allowed to execute.
 #
-# THE COMPILER IS NOT IN THE IMAGE, on purpose. the signed root ships no cc;
-# the arsenal carries tcc + a musl sysroot on p3, and p3 and /tmp are noexec,
-# so both the compiler and every program it builds run through xexec's
-# write-once exec surface. on a build host the tree's arsenal/cc (or failing
-# that the host's own cc) runs directly. c_tools picks, in that order, and a
-# machine with none says how to get one instead of failing at the first case.
+# the compiler is the machine's: LEARN_CC (with LEARN_RUN, a runner every
+# built program goes through, for a machine that cannot exec where learn
+# writes), else $CC, else the first of cc gcc clang tcc on PATH. a machine with
+# none is told how to get one instead of failing at the first case.
 #
 # a case names the program as a shell function -- `hello`, `echo 3 | sum` --
-# because `./hello` cannot work on xos: the sandbox is noexec. the function is
-# the same everywhere and hides which route reaches the binary.
+# so the same case works whichever route reaches the binary, and argv[0] is
+# the program's name, not a path.
 #
-# the learner's program never runs as root. under xexec the staged `run`
-# drops to nobody (DROP) after setting its limits; the case line around it is
-# corpus, signed with the image, and is what runs as the caller.
+# the learner's program runs behind the wall (lib/wall) with its own limits;
+# the case line around it is corpus, and is what runs as the caller.
 
 CUNITS="$ROOT/c"
 C_DONE="$STATE/c"
@@ -37,7 +34,7 @@ C_REVIEW="$STATE/c-review"
 # every program is held to stricter than this at build time (c_check). the bar
 # is the same on every compiler -- tcc knows little past -Wall, so a gcc or a
 # clang (a phone's) runs -Wextra -pedantic as a second, non-fatal pass whose
-# warnings are shown, never a wall the stick would not have put up.
+# warnings are shown, never a wall a smaller compiler would not put up.
 C_FLAGS="-std=c11 -Wall -Werror"
 C_LINT=""
 CC_CMD="" CC_RUN="" CC_WHY=""
@@ -49,14 +46,11 @@ c_tools() {
 	[ -n "$CC_CMD" ] && return 0
 	if [ -n "${LEARN_CC:-}" ]; then
 		CC_CMD=$LEARN_CC; CC_RUN=${LEARN_RUN:-}
-	elif [ -f "$HOME/tools/xexec" ] && [ -f "$HOME/tools/cc/cc" ]; then
-		CC_CMD="sh $HOME/tools/xexec -t $HOME/tools/cc cc"
-		CC_RUN="sh $HOME/tools/xexec -t"
-	elif command -v cc >/dev/null 2>&1; then
-		CC_CMD=cc
 	else
-		CC_WHY="no c compiler. on xos: stage the arsenal (sh arsenal/install.sh) so ~/tools/cc exists. on a pc: install gcc, or run learn/install.sh after building arsenal/cc."
-		return 1
+		for _c in "${CC:-}" cc gcc clang tcc; do
+			[ -n "$_c" ] && command -v "${_c%% *}" >/dev/null 2>&1 && { CC_CMD=$_c; break; }
+		done
+		[ -n "$CC_CMD" ] || { CC_WHY="no c compiler here. $(pkg_hint cc)"; return 1; }
 	fi
 	case "$($CC_CMD -v 2>&1 | head -1)" in
 		*tcc*) ;;
@@ -146,7 +140,7 @@ c_build() {
 	# when the case runs, not when this was built -- the box moves in between.
 	{
 		echo '#!/bin/sh'
-		if [ -n "$DROP" ]; then echo 'ulimit -u 64 2>/dev/null'
+		if [ "$WALL_KIND" = nobody ]; then echo 'ulimit -u 64 2>/dev/null'
 		else echo 'ulimit -u $(( $(ls -ldn /proc/[0-9]*/task/[0-9]* 2>/dev/null | awk -v u="$(id -u)" '"'"'$3 == u'"'"' | wc -l) + 512 )) 2>/dev/null'; fi
 		# memory is capped on the heap (-d), not the address space (-v): an
 		# android libc reserves gigabytes it never touches, and under -v every
@@ -166,7 +160,7 @@ c_build() {
 		echo 'if [ -n "${C_TTY:-}" ]; then'
 		echo '	m=try.$$.x; i=${0%/*}/intdfl; [ -x "$i" ] || i='
 		echo "	C_MARK=\$m PATH=\"\${0%/*}:\$PATH\" timeout \${C_TO:-4} $DROP \$i $fn \"\$@\" 2>&4 4>&-; r=\$?"
-		if [ -n "$DROP" ]; then echo "	$DROP kill -9 -1 2>/dev/null"
+		if [ "$WALL_KIND" = nobody ]; then echo "	$DROP kill -9 -1 2>/dev/null"
 		else echo '	for e in $(grep -l "C_MARK=$m" /proc/[0-9]*/environ 2>/dev/null); do e=${e#/proc/}; kill -9 "${e%/environ}" 2>/dev/null; done'; fi
 		echo '	exit $r'
 		echo 'fi'
@@ -182,7 +176,7 @@ c_build() {
 		echo "PATH=\"\${0%/*}:\$PATH\" setsid timeout 4 $DROP $fn \"\$@\" <&3 2>&4 3<&- 4>&- &"
 		echo 'p=$!; wait $p; r=$?'
 		echo 'kill -9 -- -$p 2>/dev/null'
-		[ -n "$DROP" ] && echo "$DROP kill -9 -1 2>/dev/null"
+		[ "$WALL_KIND" = nobody ] && echo "$DROP kill -9 -1 2>/dev/null"
 		echo 'exit $r'
 	} > "$stage/run"
 	chmod 0755 "$stage/run" "$stage/prog" 2>/dev/null

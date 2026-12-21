@@ -21,7 +21,14 @@
 # the end of a level -- five of that level's own questions, no hints, timed.
 set -u
 
-ROOT="${LEARN_ROOT:-/usr/share/learn}"
+# the corpus: LEARN_ROOT, else beside this script (a clone, run in place),
+# else where a system install puts it.
+ROOT=${LEARN_ROOT:-}
+if [ -z "$ROOT" ]; then
+	case "$0" in */*) ROOT=${0%/*} ;; *) ROOT=. ;; esac
+	# absolute: answers run with the sandbox as cwd
+	ROOT=$(CDPATH= cd -- "$ROOT" 2>/dev/null && pwd) && [ -d "$ROOT/ref" ] || ROOT=/usr/share/learn
+fi
 REF="$ROOT/ref"
 LEVELS="$ROOT/levels"
 VS="$ROOT/vs"
@@ -55,7 +62,7 @@ trap 'cleanup; trap - EXIT; exit 143' TERM
 # serial line pulled. it ended learn past its EXIT trap and left the tree.
 trap 'cleanup; trap - EXIT; exit 129' HUP
 
-for _l in ui ctx grade fixtures cards coach chal edit scenarios projects ctrack autopsy fumble panel explain lint corpus selftest; do
+for _l in host wall ui ctx grade fixtures cards coach chal edit scenarios projects ctrack autopsy fumble panel explain lint corpus selftest; do
 	[ -f "$ROOT/lib/$_l" ] || die "missing lib/$_l"
 	. "$ROOT/lib/$_l"
 done
@@ -126,7 +133,18 @@ search() {
 
 # ---- levels ---------------------------------------------------------------
 
-level_ids()   { ls -1 "$LEVELS" 2>/dev/null | sort; }
+level_ids_all() { ls -1 "$LEVELS" 2>/dev/null | sort; }
+# the climb on this machine: every level with a card it can ask. the build's
+# own checks (LEARN_ALL=1) see every level, runnable here or not.
+level_ids() {
+	[ -n "${LEARN_ALL:-}" ] && { level_ids_all; return; }
+	if [ ! -f "$TMP/level_ids" ]; then
+		level_ids_all | while IFS= read -r _id; do
+			[ -n "$(q_avail "$_id" | head -1)" ] && printf '%s\n' "$_id"
+		done > "$TMP/level_ids"
+	fi
+	cat "$TMP/level_ids"
+}
 level_path()  { echo "$LEVELS/$1"; }
 
 # the two shapes every corpus file shares -- a header of `key: value` lines
@@ -136,7 +154,47 @@ blk_field() { sed -n "/^---$/q; s/^$2: \{0,1\}//p" "$1" 2>/dev/null; }   # FILE 
 blocks_nq() { awk '/^---$/ { c++ } END { print c + 0 }' "$1" 2>/dev/null; } # FILE
 
 level_field() { blk_field "$(level_path "$1")" "$2"; }
-level_nq()    { blocks_nq "$(level_path "$1")"; }
+# ---- what this machine can run ---------------------------------------------
+#
+# a card names the one command it teaches (ref:). a machine without that
+# command cannot run the card, and asking it anyway grades a person wrong for
+# a package they never installed. so a card whose command is missing is not
+# asked -- in a level, a boss, a review, the daily or a placement -- and the
+# level says what to install to get it back. a level with nothing left is not
+# on the climb at all here (level_ids), so it can never block the way up.
+
+# q_avail ID-or-FILE -- the block indices this machine can ask, one per line.
+# cached per file: the corpus does not change while learn runs.
+q_avail() {
+	local f c; case "$1" in */*) f=$1 ;; *) f=$(level_path "$1") ;; esac
+	c="$TMP/avail.$(printf '%s' "$f" | cksum | cut -d' ' -f1)"
+	if [ ! -f "$c" ]; then
+		awk '/^---$/ { n++; next } n && /^ref:/ { sub(/^ref: */, ""); print n "\t" $1 }' "$f" 2>/dev/null > "$c.refs"
+		blocks_nq "$f" | { read -r _n; seq 1 "${_n:-0}"; } > "$c.all"
+		cut -f2 "$c.refs" | sort -u | while IFS= read -r _x; do
+			has_cmd "$_x" || printf '%s\n' "$_x"
+		done > "$c.miss"
+		awk -F'\t' 'FILENAME == ARGV[1] { miss[$1] = 1; next }
+			FILENAME == ARGV[2] { if ($2 in miss) gone[$1] = 1; next }
+			!($1 in gone)' "$c.miss" "$c.refs" "$c.all" > "$c"
+	fi
+	cat "$c"
+}
+# q_missing ID -- the commands whose cards were left out, space-separated.
+q_missing() { q_avail "$1" >/dev/null; tr '\n' ' ' < "$TMP/avail.$(printf '%s' "$(level_path "$1")" | cksum | cut -d' ' -f1).miss"; }
+q_ok() { q_avail "$1" | grep -qxF -- "$2"; }
+# q_needs_note ID -- the one line under a level that lost cards here.
+q_needs_note() {
+	local m c; m=$(q_missing "$1"); [ -n "$m" ] || return 0
+	for c in $m; do note "not here: $c -- $(pkg_hint "$c")"; done
+}
+
+level_nq_all() { blocks_nq "$(level_path "$1")"; }
+# how many cards this machine can ask in a level (every one under LEARN_ALL)
+level_nq() {
+	[ -n "${LEARN_ALL:-}" ] && { level_nq_all "$1"; return; }
+	q_avail "$1" | grep -c .
+}
 # the human-facing level number: files are zero-padded (00-hello, 01-...) so they
 # sort, but a learner reads "level 0", "level 1", not "level 00". 00-hello is
 # level 0 on purpose -- the rung before level 1, where you are not doing the shell
@@ -208,6 +266,8 @@ passed_set() { _p=$(tr '\n' ' ' 2>/dev/null < "$PASSED"); echo " $_p "; }
 gate_open() { # GATE SET -- an ungated item is open; otherwise its level must have fallen
 	case "$1" in ''|-) return 0 ;; esac
 	case "$2" in *" $1 "*) return 0 ;; esac
+	# a gate level this machine cannot run is not on its climb: nothing waits on it
+	[ -d "$LEVELS" ] && [ -f "$LEVELS/$1" ] && ! level_ids | grep -qxF -- "$1" && return 0
 	return 1
 }
 
@@ -327,7 +387,8 @@ inprog_load() { # ID FP NQ
 		|| { inprog_clear "$id"; return 1; }
 	for n; do
 		case "$n" in *[!0-9]*) inprog_clear "$id"; return 1 ;; esac
-		[ "$n" -ge 1 ] && [ "$n" -le "$nq" ] || { inprog_clear "$id"; return 1; }
+		if [ -f "$(level_path "$id")" ]; then q_ok "$id" "$n"
+		else [ "$n" -ge 1 ] && [ "$n" -le "$nq" ]; fi || { inprog_clear "$id"; return 1; }
 	done
 	INPROG_LEFT="$*"
 	return 0
@@ -681,6 +742,9 @@ ask() {                      # ask LEVEL INDEX ; returns 0 right, 1 wrong, 2 qui
 }
 
 # pick COUNT distinct numbers from 1..MAX, in random order
+# shuf_lines -- stdin in a random order, drawn from this shell's RANDOM.
+shuf_lines() { awk -v s="$RANDOM" 'BEGIN { srand(s) } { print rand() "\t" $0 }' | sort -n | cut -f2; }
+
 shuffle_n() {
 	seq 1 "$1" | awk -v s="$RANDOM" 'BEGIN { srand(s) } { print rand() "\t" $0 }' |
 		sort -n | cut -f2 | head -n "$2"
@@ -693,11 +757,20 @@ shuffle_n() {
 boss_round() {
 	local id=$1 bname nq n right=0 asked=0 rc
 	bname=$(level_field "$id" boss)
-	nq=$(level_nq "$id")
+	nq=$(level_nq_all "$id")
 	# returning 0 here marked the level passed with no boss fought, and a
 	# passed level counts toward the gauntlet unlock. loud instead.
 	[ -n "$bname" ] || die "level $id has no boss: line"
 	[ "$nq" -ge 5 ] || die "level $id has $nq questions -- a boss draws 5"
+	# five of the cards this machine can ask, four to pass. a level that lost
+	# cards to a missing package and has fewer than five left draws them all
+	# and forgives one miss, so the boss is never a fight you cannot win here.
+	local draw need=4 bn=5
+	q_avail "$id" > "$TMP/boss.avail"
+	bn=$(grep -c . "$TMP/boss.avail")
+	[ "$bn" -gt 5 ] && bn=5
+	[ "$bn" -lt 5 ] && need=$(( bn > 1 ? bn - 1 : 1 ))
+	draw=$(shuf_lines < "$TMP/boss.avail" | head -n "$bn")
 
 	BOSS_LIMIT=$(boss_limit "$id")
 
@@ -711,7 +784,7 @@ boss_round() {
 	echo
 	printf '%s%s%s\n' "$R$B" "$BANNER" "$N"
 	printf '  %sBOSS%s  %s%s%s%s\n' "$R$B" "$N" "$B" "$bname" "$N" \
-		"$(printf '%*s' $(( COLS > 40 ? COLS - 32 - ${#bname} : 1 )) '')${D}${BOSS_LIMIT}s  pass: 4 of 5${N}"
+		"$(printf '%*s' $(( COLS > 40 ? COLS - 32 - ${#bname} : 1 )) '')${D}${BOSS_LIMIT}s  pass: $need of $bn${N}"
 	level_field "$id" flavor | say
 	printf '%s%s%s\n' "$R" "$BANNER" "$N"
 	note "no hints. no reference. the clock does not stop."
@@ -719,10 +792,10 @@ boss_round() {
 
 	MODE=boss
 	local k=0
-	for n in $(shuffle_n "$nq" 5); do
+	for n in $draw; do
 		k=$((k + 1))
 		cls
-		statusbar "BOSS: $bname" "no hints$([ $((COLS - ${#bname})) -ge 78 ] && echo '  quit: leave')" "$k" "5" "$right"
+		statusbar "BOSS: $bname" "no hints$([ $((COLS - ${#bname})) -ge 78 ] && echo '  quit: leave')" "$k" "$bn" "$right"
 		ask "$id" "$n"; rc=$?
 		[ "$rc" = 2 ] && { MODE=learn; return 2; }
 		[ "$rc" = 0 ] && right=$((right + 1))
@@ -732,14 +805,14 @@ boss_round() {
 	MODE=learn
 
 	cls
-	if [ "$right" -ge 4 ]; then
-		statusbar "BOSS: $bname" "defeated" "$right" "5" ""
+	if [ "$right" -ge "$need" ]; then
+		statusbar "BOSS: $bname" "defeated" "$right" "$bn" ""
 		printf '\n  %s%s falls.%s  %s of %s.\n' "$G$B" "$bname" "$N" "$right" "$asked"
 		return 0
 	fi
-	statusbar "BOSS: $bname" "held" "$right" "5" ""
+	statusbar "BOSS: $bname" "held" "$right" "$bn" ""
 	printf '\n'
-	no "$bname holds. $right of 5 -- need 4."
+	no "$bname holds. $right of $bn -- need $need."
 	return 1
 }
 
@@ -773,6 +846,7 @@ run_level() {
 		level_field "$id" brief | say
 		echo
 		note "next: $nq cards, then a boss -- 4 of 5 under a $(boss_limit "$id")s clock"
+		q_needs_note "$id"
 		level_briefed "$id"
 		pause_card || return 2
 	fi
@@ -790,9 +864,9 @@ run_level() {
 		order=$INPROG_LEFT; right=$INPROG_RIGHT; total=$INPROG_DONE; k=$total
 		lsub="$lsub  resumed"
 	elif level_is_passed "$id"; then
-		order=$(shuffle_n "$nq" "$nq")
+		order=$(q_avail "$id" | shuf_lines)
 	else
-		order=$(seq 1 "$nq")
+		order=$(q_avail "$id")
 	fi
 	inprog_save "$id" "$fp" "$right" "$total" $order
 	while :; do
@@ -930,6 +1004,9 @@ review() {
 			path=$(level_path "$lvl")
 		fi
 		[ -f "$path" ] || continue
+		# a card for a command this machine does not have waits, it is not
+		# failed: it comes back the day the package does.
+		if [ "$lvl" = scn ]; then q_ok "$path" "$idx" || continue; else q_ok "$lvl" "$idx" || continue; fi
 		# a card whose template no longer matches its block is stale -- the
 		# file was edited since. skip it rather than ask the wrong thing. the
 		# stored tpl is card_key's backtick/tab-stripped form, so Q_TPL must be
@@ -971,7 +1048,7 @@ place() {
 		nq=$(level_nq "$lvl")
 		[ "$nq" -gt 0 ] || continue
 		rung_i=$((rung_i + 1))
-		rnd "$nq"; idx=$((REPLY + 1))
+		rnd "$nq"; idx=$(q_avail "$lvl" | sed -n "$((REPLY + 1))p")
 		cls
 		statusbar "placement" "rung $(level_num "$lvl")" "$rung_i" "10" ""
 		ask "$lvl" "$idx"; rc=$?
@@ -1018,7 +1095,7 @@ daily() {
 	rnd $(( nl - lo )); lvl=$(level_ids | sed -n "$(( lo + REPLY + 1 ))p")
 	nq=$(level_nq "$lvl")
 	[ "$nq" -gt 0 ] || { no "no daily today: level $lvl has no questions."; return 1; }
-	rnd "$nq"; idx=$((REPLY + 1))
+	rnd "$nq"; idx=$(q_avail "$lvl" | sed -n "$((REPLY + 1))p")
 	BOSS_LIMIT=$(boss_limit "$lvl")   # the clock that level's own boss runs
 	cls
 	hdr "daily" "$day"
@@ -1432,7 +1509,11 @@ playground() {
 	cls
 	hdr "playground" "seed $seed"
 	note "the tree the cards run against. nothing in it survives the exit."
-	[ -n "$DROP" ] && note "you are nobody here -- the rest of the machine is not yours to touch."
+	case "$WALL_KIND" in
+		nobody) note "you are nobody here -- the rest of the machine is not yours to touch." ;;
+		bwrap)  note "walled: the rest of the machine is read-only in here, and offline." ;;
+		*)      note "$(wall_note)" ;;
+	esac
 	note "exit, or ctrl-d, to come back."
 	note "try: ls, then cat any file it lists"
 	rule
@@ -1442,7 +1523,7 @@ playground() {
 	[ -n "$tty_" ] && stty sane 2>/dev/null
 	# shellcheck disable=SC2086
 	( cd "$SANDBOX" 2>/dev/null || exit 1
-	  HOME="$SANDBOX" TMPDIR="$SANDBOX" exec $DROP "$SHELLBIN" -i )
+	  HOME="$SANDBOX" TMPDIR="$SANDBOX" exec $WALL_I "$SHELLBIN" -i )
 	[ -n "$tty_" ] && stty "$tty_" 2>/dev/null
 	# the next question rebuilds: the learner has been writing in here.
 	SANDBOX_DIRTY=1
@@ -1648,6 +1729,12 @@ menu() {
 		esac
 	done
 }
+
+# the build's own checks see the whole corpus, runnable here or not
+case "${1:-}" in
+	selftest|lint|coverage|refcheck|order|compose|necessity) LEARN_ALL=1 ;;
+	challenge|project|c) case "${2:-}" in check|lint) LEARN_ALL=1 ;; esac ;;
+esac
 
 case "${1:-}" in
 	'')       # interactive: the menu. piped (a build probe, a script): resume
