@@ -1,0 +1,315 @@
+name: memory
+intro: Local variables live on the stack: made when a function is
+intro: entered, gone when it returns. Returning a pointer to one is
+intro: undefined behaviour -- the address outlives the data. When data
+intro: must outlive the function, or its size is not known until runtime,
+intro: ask the heap with `malloc` (from `<stdlib.h>`).
+intro:
+intro:     int *v = malloc(n * sizeof *v);
+intro:     if (v == NULL) { /* out of memory: say so, exit 1 */ }
+intro:     /* ... use v[0] .. v[n-1] ... */
+intro:     free(v);
+intro:
+intro: Every malloc needs exactly one free, by whoever owns the block.
+intro: Decide who owns it and write it in a comment. Using a block after
+intro: free, or freeing it twice, is undefined behaviour -- it often
+intro: seems to work until it corrupts something else.
+---
+q: rep.c -- repeat a string
+lesson: `sizeof *v` keeps the size right if the type changes. Check EVERY
+lesson: allocation: malloc returns NULL when it fails, and writing through
+lesson: NULL is undefined. `calloc(n, size)` zeroes the block and refuses
+lesson: an n * size that overflows; with malloc you check it yourself:
+lesson: `if (n > SIZE_MAX / sizeof *v)` fail (SIZE_MAX is in <stdint.h>). A
+lesson: wrapped multiply gives a small block that you then write far past --
+lesson: a classic exploit.
+spec: Takes TEXT and a count N and prints TEXT repeated N times, then a
+spec: newline: `rep ab 3` prints `ababab`. Build it in memory from
+spec: malloc, print it, free it.
+spec:
+spec: TEXT repeated N times (not counting the newline) may be at most
+spec: 1048576 bytes. Larger prints `rep: too big`; an N that is not a whole
+spec: number, is negative or does not fit a long prints `rep: bad count`;
+spec: both to standard error, exit 1. N is a long and the length a size_t:
+spec: cast N after you know it is not negative. Check the size with a
+spec: division, not a multiply that could wrap. TEXT may be empty (len is
+spec: 0): don't divide by it. Empty TEXT prints an empty line for any valid
+spec: N.
+spec: Any other argument count prints nothing and exits 2.
+file: rep.c
+need: - strtol(argv[2], &end, 10): bad if end == s, *end != '\0', errno,
+need:   or n < 0;   strlen(text) is in <string.h>
+need: - size check by DIVISION: len > 0 && n > MAX / len
+need:   (a multiply could wrap)
+need: - char *out = malloc(total + 1);  NULL = failed;  free(out) once
+need: - memcpy(out + i * len, text, len) copies len bytes to that spot
+need: - out[total] = '\0' closes the string
+start: #include <errno.h>
+start: #include <stdio.h>
+start: #include <stdlib.h>
+start: #include <string.h>
+start: 
+start: #define MAXOUT 1048576
+start: 
+start: int main(int argc, char *argv[])
+start: {
+start: 	if (argc != 3)
+start: 		return 2;
+start: 
+start: 	const char *text = argv[1];
+start: 
+start: 	/* parse argv[2]; refuse too big; malloc, fill, print, free */
+start: 	printf("%s\n", text);
+start: 	return 0;
+start: }
+prog: #include <errno.h>
+prog: #include <stdio.h>
+prog: #include <stdlib.h>
+prog: #include <string.h>
+prog: 
+prog: #define MAXOUT 1048576
+prog: 
+prog: int main(int argc, char *argv[])
+prog: {
+prog: 	if (argc != 3)
+prog: 		return 2;
+prog: 
+prog: 	char *end;
+prog: 	errno = 0;
+prog: 	long n = strtol(argv[2], &end, 10);
+prog: 	if (errno != 0 || end == argv[2] || *end != '\0' || n < 0) {
+prog: 		fprintf(stderr, "rep: bad count\n");
+prog: 		return 1;
+prog: 	}
+prog: 
+prog: 	const char *text = argv[1];
+prog: 	size_t len = strlen(text);
+prog: 	if (len > 0 && (unsigned long)n > MAXOUT / len) {
+prog: 		fprintf(stderr, "rep: too big\n");
+prog: 		return 1;
+prog: 	}
+prog: 
+prog: 	size_t total = len * (size_t)n;
+prog: 	char *out = malloc(total + 1);
+prog: 	if (out == NULL) {
+prog: 		fprintf(stderr, "rep: out of memory\n");
+prog: 		return 1;
+prog: 	}
+prog: 	for (long i = 0; i < n && len > 0; i++)
+prog: 		memcpy(out + (size_t)i * len, text, len);
+prog: 	out[total] = '\0';
+prog: 	printf("%s\n", out);
+prog: 	free(out);
+prog: 	return 0;
+prog: }
+case: rep ab 3
+case: rep x 0
+case: rep '' 1000000000
+case: rep abcd 262144 | wc -c
+case: rep abcd 262145 2>&1; echo $?
+case: rep ab -1 2>&1; echo $?
+case: rep ab; echo $?
+case: rep abcd 4611686018427387905 2>&1; echo $?
+case: rep ab x 2>&1; echo $?
+hint: total is len * n plus one for the NUL; refuse before multiplying if n is bigger than the limit divided by len
+---
+q: revall.c -- all of stdin, backwards
+lesson: To grow a buffer, double it with `realloc`, through a TEMPORARY:
+lesson:
+lesson:     char *tmp = realloc(buf, cap * 2);
+lesson:     if (tmp == NULL) { free(buf); /* fail */ }
+lesson:     buf = tmp;
+lesson:
+lesson: Write `buf = realloc(buf, ...)` and a failure overwrites buf with
+lesson: NULL: the old block leaks and you crash. Doubling keeps the total
+lesson: copying small.
+spec: Read ALL of standard input -- any length -- and write its bytes
+spec: back out in reverse order. `abc\n` goes in, `\ncba` comes out: no
+spec: newline is added. Empty input writes nothing.
+spec:
+spec: Keep the input in a heap buffer that starts small and doubles with
+spec: realloc (through a temporary) when full. If memory runs out, free
+spec: what you hold, print `revall: out of memory` to standard error and
+spec: exit 1. Free the buffer before you exit.
+file: revall.c
+need: - size_t cap = 16, len = 0;  char *buf = malloc(cap);  NULL = fail
+need: - int c; while ((c = getchar()) != EOF) { buf[len++] = (char)c; }
+need: - full (len == cap): char *tmp = realloc(buf, cap * 2);
+need:   NULL -> free(buf) and fail; else buf = tmp; cap *= 2
+need: - buf[len - 1] is the last byte; count len down to 0
+need: - on failure: free(buf), say so on stderr, return 1; free before exit
+start: #include <stdint.h>
+start: #include <stdio.h>
+start: #include <stdlib.h>
+start: 
+start: int main(void)
+start: {
+start: 	size_t cap = 16, len = 0;
+start: 	char *buf = malloc(cap);
+start: 	int c;
+start: 
+start: 	if (buf == NULL)
+start: 		return 1;
+start: 	while ((c = getchar()) != EOF) {
+start: 		if (len == cap)
+start: 			break; /* grow buf here instead */
+start: 		buf[len++] = (char)c;
+start: 	}
+start: 	/* print buf backwards */
+start: 	free(buf);
+start: 	return 0;
+start: }
+prog: #include <stdint.h>
+prog: #include <stdio.h>
+prog: #include <stdlib.h>
+prog: 
+prog: int main(void)
+prog: {
+prog: 	size_t cap = 16, len = 0;
+prog: 	char *buf = malloc(cap);
+prog: 	if (buf == NULL)
+prog: 		goto oom;
+prog: 
+prog: 	int c;
+prog: 	while ((c = getchar()) != EOF) {
+prog: 		if (len == cap) {
+prog: 			if (cap > SIZE_MAX / 2)
+prog: 				goto oom;
+prog: 			char *tmp = realloc(buf, cap * 2);
+prog: 			if (tmp == NULL)
+prog: 				goto oom;
+prog: 			buf = tmp;
+prog: 			cap *= 2;
+prog: 		}
+prog: 		buf[len++] = (char)c;
+prog: 	}
+prog: 	while (len > 0)
+prog: 		putchar(buf[--len]);
+prog: 	free(buf);
+prog: 	return 0;
+prog: 
+prog: oom:
+prog: 	free(buf);
+prog: 	fprintf(stderr, "revall: out of memory\n");
+prog: 	return 1;
+prog: }
+case: printf 'abc\n' | revall
+case: printf 'x' | revall
+case: seq 1 100 | revall
+case: revall < /dev/null; echo $?
+case: seq 1 60000 | revall | wc -c
+hint: a char buffer with len and cap; when len reaches cap, realloc to double through a temp, then walk back from the end
+---
+q: sortnums.c -- sort numbers from stdin
+lesson: For an array of other things, multiply by the element size:
+lesson:
+lesson:     int *w2 = realloc(w, cap * 2 * sizeof *w);
+lesson:
+lesson: `qsort(base, n, size, cmp)` sorts any array; cmp gets two
+lesson: `const void *` and returns <0, 0 or >0. You hand `cmp` over by name
+lesson: and qsort calls it for you (unit 13 digs into this). A `const void *`
+lesson: is a pointer to anything; cast it to what it really points at:
+lesson:
+lesson:     static int cmp(const void *a, const void *b)
+lesson:     {
+lesson:         long x = *(const long *)a;
+lesson:         long y = *(const long *)b;
+lesson:         return (x > y) - (x < y);
+lesson:     }
+spec: Read whole numbers from standard input, one per line, any count,
+spec: and print them sorted ascending, one per line. Empty input prints
+spec: nothing. Values span the full `long` range.
+spec:
+spec: Store them in a heap array of long that grows by doubling, and sort
+spec: with `qsort`. The comparator must not subtract (a - b overflows).
+spec: Free the array before you exit.
+spec:
+spec: A line that is not a whole number (blank included) prints
+spec: `sortnums: line L: bad number` to standard error (L counts from 1),
+spec: prints nothing to standard output, and exits 1. Lines are at most
+spec: 60 characters. Running out of memory prints `sortnums: out of
+spec: memory` to standard error and exits 1.
+file: sortnums.c
+need: - long *v = malloc(cap * sizeof *v);  NULL = fail;  free(v) at end
+need: - grow: long *tmp = realloc(v, cap * 2 * sizeof *v);
+need:   NULL -> free(v) and fail; else v = tmp; cap *= 2
+need: - qsort(v, n, sizeof *v, cmp);  cmp(const void *a, const void *b)
+need:   gets: long x = *(const long *)a;  return (x > y) - (x < y);
+need:   never a - b (it overflows)
+need: - fgets + strtol(line, &end, 10), errno = 0 first
+start: #include <errno.h>
+start: #include <stdio.h>
+start: #include <stdlib.h>
+start: 
+start: int main(void)
+start: {
+start: 	size_t cap = 8, n = 0;
+start: 	long *v = malloc(cap * sizeof *v);
+start: 	char line[64];
+start: 
+start: 	if (v == NULL)
+start: 		return 1;
+start: 	while (fgets(line, sizeof line, stdin) != NULL) {
+start: 		/* parse line; grow v when n == cap; v[n++] = x */
+start: 	}
+start: 	/* sort v with qsort */
+start: 	for (size_t i = 0; i < n; i++)
+start: 		printf("%ld\n", v[i]);
+start: 	free(v);
+start: 	return 0;
+start: }
+prog: #include <errno.h>
+prog: #include <stdio.h>
+prog: #include <stdlib.h>
+prog: 
+prog: static int cmp_long(const void *a, const void *b)
+prog: {
+prog: 	long x = *(const long *)a;
+prog: 	long y = *(const long *)b;
+prog: 	return (x > y) - (x < y);
+prog: }
+prog: 
+prog: int main(void)
+prog: {
+prog: 	size_t cap = 8, n = 0;
+prog: 	long *v = malloc(cap * sizeof *v);
+prog: 	if (v == NULL)
+prog: 		goto oom;
+prog: 
+prog: 	char line[64];
+prog: 	for (int lineno = 1; fgets(line, sizeof line, stdin) != NULL; lineno++) {
+prog: 		char *end;
+prog: 		errno = 0;
+prog: 		long x = strtol(line, &end, 10);
+prog: 		if (errno != 0 || end == line || (*end != '\n' && *end != '\0')) {
+prog: 			fprintf(stderr, "sortnums: line %d: bad number\n", lineno);
+prog: 			free(v);
+prog: 			return 1;
+prog: 		}
+prog: 		if (n == cap) {
+prog: 			long *tmp = realloc(v, cap * 2 * sizeof *v);
+prog: 			if (tmp == NULL)
+prog: 				goto oom;
+prog: 			v = tmp;
+prog: 			cap *= 2;
+prog: 		}
+prog: 		v[n++] = x;
+prog: 	}
+prog: 	qsort(v, n, sizeof *v, cmp_long);
+prog: 	for (size_t i = 0; i < n; i++)
+prog: 		printf("%ld\n", v[i]);
+prog: 	free(v);
+prog: 	return 0;
+prog: 
+prog: oom:
+prog: 	free(v);
+prog: 	fprintf(stderr, "sortnums: out of memory\n");
+prog: 	return 1;
+prog: }
+case: printf '3\n1\n2\n' | sortnums
+case: printf '5\n-2\n5\n0\n' | sortnums
+case: printf '9223372036854775807\n-9223372036854775808\n0\n' | sortnums
+case: seq 30 -1 1 | sortnums
+case: printf '1\nx\n3\n' | sortnums 2>&1; echo $?
+case: sortnums < /dev/null; echo $?
+hint: grow the array when n hits cap, compare with two greater-than tests instead of subtracting, and qsort it at the end

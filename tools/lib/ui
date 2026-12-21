@@ -1,0 +1,1196 @@
+# ui -- terminal output. square, dense, no motion.
+#
+# colour is a courtesy, never information: every state it marks is also marked
+# by a character, so NO_COLOR and a dumb terminal lose nothing.
+#
+# ONE SLOT PER LINE, and the selftest reads this block: it is the only place a
+# colour's meaning is written down, and a comment nothing checks is not a rule.
+#
+#   R  wrong
+#   G  correct, and every count going the right way
+#   Y  the miss -- the answer you did not give, the habit worth dropping, and
+#      the warning before something is wiped
+#   U  a section heading inside a screen; the screen's own title is hdr(), bold
+#   M  contrast -- the vs row, and nothing else
+#   C  what you type: a command, a flag, an operator, an expansion, a key
+#   W  live text -- a label, a prompt, a value: what is being said to you now
+#   D  the frame, and everything quiet
+#   V  reverse video -- the one MARK, the same on every terminal that has it
+#   B  bold -- the one title style: hdr(), the status bar, a ref page, a card
+#   BL blink -- two digits counting down, and nothing else
+#   N  reset, which every mark above closes with
+#
+# one meaning per colour, and the selftest holds the three marks apart. a slot
+# that grows a second meaning is a slot that says nothing: yellow meant the
+# answer AND a streak AND a row label AND "this erases your save" -- a colour
+# that is celebration and destruction at once is worse than no colour, since
+# only one of those can be undone. streaks are counts going the right way and
+# went to green with every other such count; the row label went to W.
+#
+# ON MONO those twelve slots become FOUR appearances, because four is what the
+# hardware has. this is the other half of the doctrine and it was never written
+# down, so read it before adding a meaning:
+#
+#   reverse    R wrong, M contrast, V/HI_ON a name
+#   bold       G correct, Y the miss, C what you type, W live text, B a title
+#   underline  LIT_ON a literal, U a heading (bold on top)
+#   nothing    D
+#
+# five meanings on bold and three on reverse. that is only survivable because
+# each one is ALSO carried by something that is not a colour, which is the rule
+# at the top of this file doing its work: ok()'s +, no()'s -, reveal()'s prompt
+# character, the vs row's leading "vs", a flag's leftmost column, a title's
+# rule. a new bold meaning with no such marker is invisible on a vt320 even
+# though the code looks right, and nothing but this paragraph will tell you.
+#
+# three tiers, because xos is driven from a linux console, over ssh from
+# whatever the far end runs, and down a serial line from whatever is bolted to
+# the other end of that. COLOUR is the terminal's own eight rather than a
+# 256-colour ramp: those always exist, and they arrive in the reader's scheme
+# instead of fighting it -- 1..7 above, 0 only ever through V, which swaps
+# foreground and back, and 8 only as D, for the reason written at D itself.
+# MONO is a vt320: no colour, and it drops every colour escape without a
+# word, so the whole channel would vanish silently -- bold, underline and
+# reverse carry the same distinctions. NONE is NO_COLOR, TERM=dumb, or
+# output that is not a terminal.
+
+# _ui_tier TERM -- sets _tier AND _csi, and _unk for a name nothing here
+# knows. a function so the choice can be tested; nothing below this line can
+# be, since all of it needs a real terminal. the table below names what
+# terminfo says of every terminal the arsenal ships; a name outside it is
+# plain (no escape at all) until the terminal answers a cursor-position
+# question, further down. the old default was colour, and it was wrong the
+# expensive way: a terminal wrongly sent colour prints every escape as text,
+# one wrongly denied it loses only the colour. the list is closed rather than
+# merely current -- DEC's line ended in the nineties.
+#
+# _csi is the SECOND question, and it is not the same question. every tier above
+# none assumes the terminal parses CSI -- ESC [ -- and DEC's line did not always.
+# the vt50 and vt52 predate ANSI entirely: their cursor move is ESC Y, their
+# clear is ESC H ESC J, and terminfo gives them no bold, no underline, no blink,
+# no reverse and no sgr0, because they have none. ESC [ is not a command they
+# know, so the bytes AFTER it print as text -- every marked name in the
+# curriculum spraying `0;7m` into the prose, and cls() writing `H2J3J` across
+# the screen before the first question. they were matched by vt* and handed the
+# mono tier, which is the one classification in this file that was simply wrong.
+#
+# written out rather than globbed, and this is the whole reason: `vt52*` also
+# matches vt520 (mono, full SGR) and vt525 (colour), so the obvious pattern
+# demotes two terminals that have everything. the arm goes FIRST so nothing
+# below can claim them.
+# _ui_known TERM -- what terminfo says of every terminal the arsenal ships an
+# entry for: CSI if its cursor address is one, colour if it has eight colours
+# to set. written by arsenal/build-terminfo.sh from those very entries; a name
+# not in it returns 1 and the patterns in _ui_tier decide. _UI_NOCSI and
+# _UI_ANSIKIN after it are what terminfo says of every other name it knows,
+# the lists /etc/shrc, busybox and abduco carry. edit the script, not the
+# table.
+# BEGIN terms
+_ui_known() {
+	case "$1" in
+		linux|ansi|vt525|xterm|xterm-color|xterm-256color|screen|screen-256color|tmux|tmux-256color|dvtm|dvtm-256color|foot|alacritty|st-256color) _tier=colour; _csi=1 ;;
+		vt100|vt102|vt220|vt320|vt330|vt340|vt420|vt510|vt520|wy75|wy85|wy185|wy370|wy520|tvi955) _tier=mono; _csi=1 ;;
+		dumb|vt52|wy50|wy60|wy99gt|wy120|wy160|wy325|wy350|tvi910|tvi912|tvi920c|tvi925|tvi950|adm3a|adm5|h19|hz1500|ibm3151|qvt101) _tier=none; _csi=0 ;;
+		*) return 1 ;;
+	esac
+}
+_UI_NOCSI="9term MtxOrb MtxOrb162 MtxOrb204 aaa-rv-unk aas1901 abm80 abm85 abm85e abm85h act4 act5 addrinfo adds980 adm11 adm1178 adm12 adm1a adm2 adm20 adm21 adm22 adm3 adm31 adm3a adm42 adm5 aepro aj510 aj830 alto-h19 altos4 altos7 altos7pc ampex175 ampex210 ampex232 ampex232w ampex80 annarbor4080 ansi-mr apollo apple-80 apple-ae apple-soroc apple-uterm apple-uterm-vb apple-videx apple-videx2 apple-videx3 apple-vm80 apple2e apple80p appleII appleIIgs atari-old att4420 att5310 att5620-s avatar avatar0 aws awsc bantam basis beacon beehive beehive3 beehive4 bg1.25 bg1.25nv bg1.25rv bg2.0 bg2.0rv bitgraph blit bobcat c100 c108 ca22851 cad68-2 cad68-3 cbblit cbunix cci cdc456 cdc721 cdc721ll cdc752 cdc756 cg7900 citoh coco3 commodore contel300 contel301 cops10 ct8500 ctrm cyb110 cyb83 d132 d200 d210-dg d211-dg d216-dg d216-unix d216-unix-25 d217-unix d217-unix-25 d220-dg d230c-dg d400 d410-dg d412-dg d412-unix d412-unix-25 d412-unix-s d412-unix-sr d412-unix-w d413-unix d413-unix-25 d413-unix-s d413-unix-sr d413-unix-w d414-unix d414-unix-25 d414-unix-s d414-unix-sr d414-unix-w d430c-dg d430c-dg-ccc d430c-unix d430c-unix-25 d430c-unix-25-ccc d430c-unix-ccc d430c-unix-s d430c-unix-s-ccc d430c-unix-sr d430c-unix-sr-ccc d430c-unix-w d430c-unix-w-ccc d470c-dg d555-dg d577-dg delta dg-generic dg200 dg211 dg450 dg6053 diablo1620 diablo1640 diablo1740-lm digilog djgpp203 dku7102-old dm1520 dm2500 dm3025 dm3045 dm80 dmchat dmterm dp3360 dp8242 dt100 dt100w dt110 dt80-sas dtc300s dtc382 dumb dw1 dw2 dw3 dw4 dwk elks emu ep40 ep48 esprit ex155 excel62 f100 f110 f200 f200vi falco fos fox gator-52 gator-52t glasstty gsi gt40 gt42 h19 h19k ha8675 ha8686 hmod1 hp110 hp150 hp2 hp236 hp2382a hp2392 hp2397a hp2621 hp2621b hp2621p hp2622 hp2623 hp2624 hp2624b-10p-p hp2624b-p hp2626 hp2627a hp2627c hp262x hp2640a hp2640b hp2641a hp2645 hp2648 hp300h hp700-wy hp70092 hp9837 hp9845 hp98550 hpex hpgeneric hpsub hpterm hz1000 hz1420 hz1500 hz1510 hz1520 hz1552 hz2000 i100 ibm-apl ibm-pc ibm-system1 ibm3101 ibm3151 ibm3161 ibm3162 ibm3164 ibm327x ibm5081-c ibm8514-c ibmaed ibmapa8c ibmega ibmmono ibmvga icl6404 ifmr ims950 infoton infoton2 intertube intertube2 intext kaypro kermit kt7 kt7ix ln03 lpr megatek memhp mgr microb mime mime2a mime314 mime3a mime3ax minitel1 minitel1b mm340 modgraph2 msk227 msk22714 msk227am mt70 mterm ncr160vppp ncr160vpwpp ncr160wy60pp ncr160wy60wpp ncr260vppp ncr260vpwpp ncr260wy325pp ncr260wy325wpp ncr260wy350pp ncr260wy350wpp ncr260wy60pp ncr260wy60wpp ncr7900i ncr7900iv ncr7901 ndr9500 nec5520 newhp newhpkeyboard nextshell northstar oblit oc100 oldpc3 omron osborne osexec otek4112 owl p19 pc-coherent pc-venix pckermit pckermit120 pe1251 pe7000c pe7000m pilot pmcons prism2 prism4 prism5 pro350 psterm pt100 pt210 pt250 pty qdss qnx qnxm qnxt qnxt2 qnxtmono qnxw qume5 qvt101 qvt102 rbcomm rca regent regent100 regent20 regent25 regent40 regent60 rtpc sb1 sb2 sbi scanset screwpoint scrhp sibo simterm soroc120 soroc140 st52 stv52 stv52pc superbee-xsb superbeeic superbrain swtp synertek t10 t1061 t1061f t16 t3700 t3800 tandem6510 tandem653 tek tek4013 tek4014 tek4015 tek4023 tek4024 tek4025-17 tek4025-17-ws tek4025-cr tek4025-ex tek4025a tek4025ex tek4107 tek4113 tek4207-s teletec terminet1200 ti700 ti703 ti924 ti924w ti926 ti931 trs16 trs2 tt52 tty33 tty37 tty40 tty43 tvi803 tvi9065 tvi910 tvi912 tvi912b tvi912cc tvi920b tvi920c tvi921 tvi924 tvi925 tvi92B tvi92D tvi950 tvipt tw52 unknown vanilla vc303 vc303a vc404 vc414 vc415 vi200 vi50 vi500 vi50adm vi55 viewdata viewpoint vp60 vp90 vremote vt52 wsiris wy100 wy100q wy120 wy160 wy30 wy325 wy350 wy370-tek wy50 wy60 wy99f wy99fa wy99gt wyse-vp xerox1720 xerox820 xterm-vt52 z100 z100bw z29 zen30 zen50 ztx"
+_UI_ANSIKIN="elks-ansi emu-220 excel62-w h19-a minitel1b-80 minitel1b-nb mterm-ansi"
+# END terms
+
+_ui_tier() {
+	_csi=1 _unk=0
+	_ui_known "$1" && return 0
+	# terminfo's other spelling (dec-vt100)
+	case "$1" in dec-*) _ui_tier "${1#dec-}"; return 0 ;; esac
+	# every other name terminfo knows: _UI_NOCSI reads no CSI, nor does a
+	# variant of one (hp2621-48); _UI_ANSIKIN reads it though its model does
+	# not (h19-a), and is asked below, having no tier here
+	case " $_UI_ANSIKIN " in *" $1 "*) _tier=none; _csi=0; _unk=1; return 0 ;; esac
+	case " $_UI_NOCSI " in *" $1 "*|*" ${1%%-*} "*) _tier=none; _csi=0; return 0 ;; esac
+	case "$1" in
+		# a variant of a known model (wy60-25, vt420-w, wy520-48) is that
+		# model; a -m/-mono/-nc one is it without colour
+		*-m|*-mono|*-nc)      _ui_tier "${1%-*}"
+		                      [ "$_tier" = colour ] && _tier=mono; return 0 ;;
+		*-*)                  _ui_known "${1%%-*}" && return 0 ;;
+	esac
+	case "$1" in
+		# pre-ANSI: vt05, vt50, vt52, vt55, vt61 -- a vt and exactly two
+		# digits. never vt52*, which is the vt520 and the vt525 too
+		vt[0-9][0-9]|vt[0-9][0-9][!0-9]*)
+		                      _tier=none; _csi=0 ;;   # no CSI at all
+		# dumb has no CSI either -- terminfo gives it cr, bel and a line feed
+		# and nothing else -- so it joins them, and _csi becomes the ONE owner
+		# of this question. the checks below used to ask `TERM != dumb`
+		# separately, which is how the pre-ANSI terminals slipped past them.
+		dumb|'')              _tier=none; _csi=0 ;;
+		vt525*)               _tier=colour ;;   # the one DEC vt with colour text
+		vt*)                  _tier=mono ;;     # and the rest of that line
+		# a wyse, televideo or adm the lists let through reads CSI (the
+		# tvi970, the adm36), and none of them sets colour as ANSI does
+		wy*|tvi*|adm*)        _tier=mono ;;
+		# the names a modern terminal goes by that the table has no row for
+		# (screen.vt320, rxvt-unicode, xterm-kitty, putty, cygwin, konsole,
+		# any -256color or -direct): all of them read CSI and have colour.
+		screen*|tmux*|xterm*|rxvt*|st|st-*|linux*|foot*|alacritty*|dvtm*|kitty*|konsole*|putty*|cygwin*|*-256color|*-direct|*-16color)
+		                      _tier=colour ;;
+		# a name nothing here knows -- one newer than this terminfo, or
+		# made up. plain until it says otherwise: a terminal that reads no escape
+		# prints every sequence as text, and one that does loses only colour
+		# for the length of a question, which the probe below (asked once,
+		# before the palette is built) puts right.
+		*)                    _tier=none; _csi=0; _unk=1 ;;
+	esac
+}
+_ui_tier "${TERM:-dumb}"
+[ -z "${NO_COLOR:-}" ] || _tier=none
+[ -t 1 ] || _tier=none
+
+# the control characters this file is built from, made in ONE subshell: a
+# $(printf) apiece was twenty forks before the first screen drew, a fifth of a
+# second on a phone. ESC opens every sequence below; HI and LIT are the two
+# in-band marks (further down), EOT the Ctrl-D a raw read sees.
+read -r ESC HI1 HI2 LIT1 LIT2 EOT <<EOF
+$(printf '\033 \001 \002 \005 \006 \004')
+EOF
+
+# an unknown name is plain until the terminal says it reads CSI: ask where the
+# cursor is. an answer (ESC [ row ; col R) is a terminal that parses escapes --
+# the modern ones whose names this table never heard of -- and it gets the
+# colour tier; silence leaves the plain one, which is also what a hardware
+# terminal that prints the question as text needs. the question is wiped with
+# plain characters, since a terminal that is not CSI would not know an escape
+# to wipe it with. a pipe or a missing tty asks nothing.
+if [ "$_unk" = 1 ] && [ -t 0 ] && [ -t 1 ]; then
+	_stty=$(stty -g 2>/dev/null) || _stty=
+	if [ -n "$_stty" ] && stty raw -echo 2>/dev/null; then
+		printf '\033[6n'
+		_cpr=
+		while IFS= read -r -t 0.3 -n 1 _c 2>/dev/null; do
+			_cpr="$_cpr$_c"
+			case "$_c" in R) break ;; esac
+		done
+		stty "$_stty" 2>/dev/null
+		printf '\r          \r'
+		case "$_cpr" in
+			*"$ESC"'['*R) _tier=colour; _csi=1; [ -z "${NO_COLOR:-}" ] || _tier=none ;;
+		esac
+	fi
+	unset _stty _cpr _c
+fi
+
+# _ui_colours TIER -- the whole palette, and a function for the same reason the
+# three marks are: a value set inline with the tier cannot be asserted without a
+# terminal, and the build runs the selftest under NO_COLOR, where every one of
+# these is the empty string. that is precisely how the doctrine block above went
+# unwatched while three of its slots drifted. now the selftest reads the block
+# back and holds it against what this function produces.
+_ui_colours() {
+	if [ "$1" = none ]; then
+		N= B= V= BL= R= G= Y= M= C= W= D=
+		return 0
+	fi
+	N="${ESC}[0m"  B="${ESC}[1m"  V="${ESC}[7m"
+	# the fourth attribute a vt320 has, and the only one nothing wanted. it
+	# is unreadable under anything you have to read, which is exactly what
+	# makes it right for two digits counting down and nothing else.
+	#
+	# it is also NOTHING on the machine's own screen. xos boots an EFI
+	# framebuffer console -- FB_EFI and FRAMEBUFFER_CONSOLE, no VGA_CONSOLE --
+	# and fbcon has no blink timer, because blinking was a VGA text-mode
+	# attribute. so blink is real on a vt320 and on foot, and a no-op on the
+	# display in front of you. it may therefore only ever be ADDITIVE: the
+	# clock's last five seconds are red AND blinking AND two digits counting
+	# down, and the red and the digits are what carry it locally. blink alone
+	# would be a signal that does not exist where it matters most.
+	BL="${ESC}[5m"
+	if [ "$1" = colour ]; then
+		R="${ESC}[31m"
+		G="${ESC}[32m"
+		Y="${ESC}[33m"
+		M="${ESC}[35m"
+		C="${ESC}[36m"
+		W="${ESC}[37m"
+		# dim has to name a colour. a bare \033[2m keeps the terminal's DEFAULT
+		# foreground, which under most schemes is brighter than the 37 live text
+		# uses -- the quiet rows then read as the loudest thing on the screen.
+		D="${ESC}[90m"
+	else
+		# the loud half reverses, the quiet half bolds. dim is the exception: a
+		# vt-series terminal has no faint, so quiet text is simply NOT bold --
+		# the same idea by the only means the hardware has. headings: _ui_head.
+		R=$V  M=$V
+		G=$B  Y=$B  C=$B  W=$B  D=
+	fi
+}
+_ui_colours "$_tier"
+
+# _ui_head TIER -- the mark on a section heading, and a function for the same
+# reason the other two marks are: a heading has to be ONE shape on every tier
+# that has attributes, and only a function can be asserted without a terminal.
+# it used to be set inline with the colours -- 1;34 here, a bare 4 on mono --
+# which is how it came to be byte-for-byte the literal mark on the vt320, with
+# nothing in the build watching.
+#
+# be honest about what the 1 buys, though: this file argues two paragraphs down
+# that a vt320 renders bold as a shade more phosphor, and that is why the name
+# mark is reverse. the same argument applies here -- 1;4 against the literal's
+# 0;4 differs only in the part that barely shows. what actually separates them
+# on DEC glass is STRUCTURAL: a heading owns its row, a literal is a word inside
+# a sentence, and the two never share a line. the selftest holds that.
+# the bold is the courtesy for xterm-mono, linux-nc and screen.vt320, which is
+# most of this tier in practice; the blue rides on top where there is colour.
+_ui_head() {
+	case "$1" in
+		none) U= ;;
+		mono) U="${ESC}[1;4m" ;;
+		*)    U="${ESC}[1;4;34m" ;;
+	esac
+}
+_ui_head "$_tier"
+
+# a rolled name inside a question: the file, the directory, the word the answer
+# has to type back letter for letter. it is the one thing in a sentence that is
+# not English, and until it was marked "make build the directory you're standing
+# in" opened with what read as the command `make`.
+#
+# reverse video, and the SAME reverse video on every tier that has attributes --
+# one look down a serial line and on a modern terminal, because a mark that
+# changes with the terminal is two marks to learn. it was bold, which a vt320
+# renders as a shade more phosphor: invisible on the hardware the tier exists
+# for, which put the name back into the prose. where there are no attributes at
+# all -- NO_COLOR, dumb, a pipe -- the mark becomes the quotes a person would
+# have typed, because the distinction is the sentence and it cannot be dropped.
+#
+# 0 before the 7: the mark must not inherit what it sits in. a name in the dim
+# hint panel would otherwise swap DIM against the background and come out a grey
+# smear; reset first and the swap is always the terminal's own two colours.
+# one sequence either way, and SGR 0 has existed since the vt100.
+#
+# the fence itself. the two bytes are chosen for what they are not: \001 and
+# \002 cannot be typed, appear in no pool and mean nothing to a terminal, so no
+# value can be mistaken for a fence and no fence can survive into a file or an
+# answer unnoticed. they live here, next to the mark they become and next to the
+# literal fence they must never collide with -- sub() in lib/ctx writes them.
+# a note on what is NOT here: no 22, 24, 25 or 27 -- the codes that turn one
+# attribute off and leave the others. a vt100 has none of them; only the vt200
+# line added them, and this file's floor is the vt100. so every mark closes with
+# a full SGR 0.
+#
+# that costs something real, and it is a deliberate trade: on mono there is no
+# way to return TO an attribute after an inner span. ok() opens bold and an
+# embedded ${D}...${N} inside its message closes that bold early, because the
+# only close available is "all off". the alternative is a reset the floor cannot
+# parse, so the span ends early and the line is still readable. if you ever
+# reach for 24m to fix a nested span, that is what you are trading away.
+# HI1 and HI2 are \001 and \002, read in with ESC above.
+
+# _ui_hi TIER -- a function for the same reason _ui_tier is one: so the one
+# thing that must be identical across tiers can be asserted without a terminal.
+_ui_hi() {
+	case "$1" in
+		none) HI_ON="'"                  HI_OFF="'" ;;
+		*)    HI_ON="${ESC}[0;7m"  HI_OFF=    ;;
+	esac
+}
+_ui_hi "$_tier"
+
+# hi_expand BASE -- fences to marks, on stdin. BASE is the styling of the text
+# the name sits in, which the closing mark has to hand back: a name inside the
+# dim hint panel must leave the rest of that row dim, not reset to live text.
+#
+# with no colour the marks are quotes, and a possessive on a marked name came
+# out 'notes.txt''s -- two quotes, one of them the mark. the closing quote
+# yields to the apostrophe: 'notes.txt's.
+hi_expand() {
+	case "$HI_OFF" in
+		"'") sed -e "s/$HI1/$HI_ON/g" -e "s/$HI2'/'/g" -e "s/$HI2/$HI_OFF$N${1:-}/g" ;;
+		*)   sed -e "s/$HI1/$HI_ON/g" -e "s/$HI2/$HI_OFF$N${1:-}/g" ;;
+	esac
+}
+
+# hi_strip -- the same text with the fences gone: what gets measured, matched
+# and written down. every width, every grader and every ledger sees this one.
+hi_strip() { tr -d "$HI1$HI2"; }
+
+# ---- literal text inside prose --------------------------------------------
+#
+# the second mark, and the other half of the same problem: a teaching page is
+# English with commands buried in it. "pwd prints the directory you are standing
+# in" is a sentence until you already know pwd is a command -- the one word on
+# the line that is not English, unmarked. questions solve this for a rolled
+# name; briefs never went through that path and printed flat.
+#
+# TWO KINDS of not-English, and the split is what the word IS, not where it
+# came from (2026-09-22 -- it used to be rolled-by-the-question against
+# hardcoded-by-the-author, a distinction the reader cannot see and never asked
+# about). SYNTAX is what you type as a command: a command name, a flag, an
+# operator, a redirection, an expansion, a key you press. A NAME is everything
+# the syntax is pointed AT: a path, a filename, a glob, a value you type back,
+# a word you expect in the output. so
+#
+#   list src/main.c and src/util.c with ls src/[mu]*.c
+#        ------name-     ------name-      -syn ------name--
+#
+# reads as one command aimed at three names, which is the sentence. marking all
+# four the same made a nine-word question four-ninths block pattern and said
+# the glob and the command were the same kind of thing.
+#
+# the source markup is the backtick, because it already was: ref/* prose has
+# written `command -v` and `set -u` since it was written, and so does level 28's
+# brief. a NAME doubles it -- ``src/main.c`` -- which is the same markup saying
+# the same thing, only louder, and cannot collide with the single form. pairs
+# only, and inside one line -- a literal split across two brief: lines leaves a
+# lone backtick, which prints as itself rather than opening a mark that never
+# closes. the corpus gate catches it either way.
+#
+# UNDERLINE on every tier that has attributes, and cyan on top where there is
+# colour. the vt320 is the floor this is drawn for: it renders bold as a shade
+# more phosphor -- the reason the name mark is reverse -- so bold would put the
+# literal straight back into the prose on the one terminal that needs it most.
+# reverse is taken, and a page with ten reversed words is a block pattern, not a
+# sentence. underline carries the distinction, cyan is the courtesy on top of
+# it: NO_COLOR and a vt320 lose nothing, which is the rule the whole file keeps.
+# where there are no attributes at all the mark is the backtick the author
+# typed -- the same degradation the name mark makes to quotes.
+#
+# what to mark, when writing a brief: what you would TYPE. a command named as a
+# command (`pwd`, `ls -l`), a flag (`-i`), an operator (`>>`, `2>&1`, `&&`), an
+# expansion (`$HOME`, `${NAME:-WORD}`), a path, a value you would type back
+# (`755`, `rwxr-xr-x`). not English that happens to be a command name -- "it
+# walks a tree and tests every entry" is prose, "`find` searches FOR them" is
+# the command -- and not jargon: stdin, glob and regex are words, not literals.
+# LIT1 and LIT2 are \005 and \006, read in with ESC above.
+
+# _ui_lit TIER -- a function for the same reason _ui_hi is one: the two marks
+# must never converge, and that can only be asserted without a terminal.
+_ui_lit() {
+	case "$1" in
+		none) LIT_ON='`'                       LIT_OFF='`' ;;
+		mono) LIT_ON="${ESC}[0;4m"     LIT_OFF= ;;
+		*)    LIT_ON="${ESC}[0;4;36m"  LIT_OFF= ;;
+	esac
+}
+_ui_lit "$_tier"
+
+# fence -- backtick markup to fences, on stdin: ``name`` to the NAME fence a
+# rolled value gets, `syntax` to the literal one. one byte per mark, so the text
+# is still its own width: wrap() knows these bytes are zero-width and every line
+# lands where it landed before anything was marked.
+#
+# the doubled form goes first and consumes both of its pairs, so the single pass
+# behind it never sees the inner backticks. [^`] in the first pattern is what
+# keeps ``a`` `b` from fusing into one span across the gap.
+fence() {
+	sed -e 's/``\([^`]*\)``/'"$HI1"'\1'"$HI2"'/g' \
+	    -e 's/`\([^`]*\)`/'"$LIT1"'\1'"$LIT2"'/g'
+}
+
+# lit_strip -- the text with the fences gone: what gets measured or written down.
+lit_strip() { tr -d "$LIT1$LIT2"; }
+
+# lit_expand BASE -- fences to marks, on stdin, the mirror of hi_expand. BASE is
+# the styling of the text the literal sits in, which the closing mark hands back
+# for the same reason a name's does.
+lit_expand() { sed -e "s/$LIT1/$LIT_ON/g" -e "s/$LIT2/$LIT_OFF$N${1:-}/g"; }
+
+# expand BASE -- both marks at once, for the callers that print whole prose.
+# the two touch disjoint bytes, so the order between them does not matter.
+expand() { hi_expand "${1:-}" | lit_expand "${1:-}"; }
+
+# synchronised output: the editor reprints the whole answer line on every
+# keystroke, which can tear or flicker on a slow or remote terminal. wrapping a
+# redraw in these markers tells the terminal to paint it in one frame. unknown
+# to older terminals THAT PARSE CSI, which ignore the private mode. a terminal
+# that does not parse CSI at all prints the parameters, so this asks _csi.
+#
+# DEC's own line (the mono tier) is left out as well. none of them has a mode
+# 2026 or an ED 3, a vt420 ignores both -- and on a 19200 baud line the two
+# frame markers were sixteen of the thirty-one bytes a keystroke cost, and
+# the extra erase one more wait on every new screen. CLS_SEQ is the clear.
+CLS_SEQ='\033[H\033[2J\033[3J'
+if [ "$_csi" = 0 ] || [ ! -t 1 ]; then
+	SYNC_BEG= SYNC_END=
+elif [ "$_tier" = mono ]; then
+	SYNC_BEG= SYNC_END= CLS_SEQ='\033[H\033[2J'
+else
+	SYNC_BEG="${ESC}[?2026h" SYNC_END="${ESC}[?2026l"
+fi
+
+# does this terminal speak UTF-8? no TERM name can answer that -- the encoding
+# belongs to the terminal, not to the system it is attached to -- so ask it.
+# print one character that is two bytes in UTF-8 and two PRINTABLE characters
+# in latin-1, then ask where the cursor landed: column 2 means it decoded the
+# character, anything further means it drew the bytes. it is erased either way.
+#
+# U+00B7 and not a block: every three-byte character has continuation bytes in
+# 0x80..0x9f, which an eight-bit terminal reads as C1 CONTROLS -- probing with
+# a block would set a tab stop on the very terminal the probe exists to find.
+# both bytes of this one print.
+#
+# an answer decides it; silence leaves the tier's own guess standing. a
+# terminal that replies is telling us something, one that does not (a slow
+# link, no cursor report) is telling us nothing, and a terminal old enough to
+# have no colour is old enough to have no UTF-8 either.
+case "$_tier" in
+	colour) UNI=1 ;;
+	*)      UNI=0 ;;
+esac
+if [ "$_tier" != none ] && [ -t 0 ]; then
+	_stty=$(stty -g 2>/dev/null) || _stty=
+	if [ -n "$_stty" ] && stty raw -echo 2>/dev/null; then
+		printf '\r·\033[6n'
+		# read -t, not the terminal's own min/time: busybox ash -- the shell
+		# this actually runs under -- ignores VMIN and VTIME and blocks for a
+		# newline the reply never sends. that hung learn before its first
+		# prompt on every terminal that stays quiet, and only the host's shell,
+		# which does honour them, made it look fine. a byte at a time, so an
+		# answer costs nothing and silence costs the timeout once.
+		_cpr=
+		while IFS= read -r -t 0.3 -n 1 _c 2>/dev/null; do
+			_cpr="$_cpr$_c"
+			case "$_c" in R) break ;; esac
+		done
+		stty "$_stty" 2>/dev/null
+		printf '\r\033[K'
+		case "$_cpr" in *';2R'*) UNI=1 ;; *R) UNI=0 ;; esac
+	fi
+	unset _stty _cpr _c
+fi
+unset _tier   # _csi stays: cls(), the clock and SYNC_* all ask it
+
+# progress-bar cells and the separator between two short labels. every ascii
+# substitute is exactly one display column, and the separator degrades to the
+# whitespace it already sits in: "|" and "." both read as something else in a
+# curriculum that teaches the pipe and the sentence.
+if [ "$UNI" = 1 ]; then
+	BAR_F='█' BAR_E='░' SEP=' · '
+else
+	BAR_F='#' BAR_E='-' SEP='  '
+fi
+
+# Ctrl-D. under -icanon the terminal stops turning it into end-of-file and
+# hands it over as a byte like any other, so the one place that reads a bare
+# keypress has to recognise it -- the help screen says Ctrl-D leaves.
+# EOT is \004, read in with ESC above.
+
+# a literal newline. $(printf '\n') cannot produce one -- command substitution
+# strips them -- so it is written out.
+NL='
+'
+
+# the terminal's size, and what is built from it. asked at load and again by
+# cls(), before every new screen: a phone turned on its side, text pinched
+# bigger or a window dragged changes it mid-session, and a size taken once at
+# start put every wrap and every climb of the line editor out from then on --
+# the answer reprinted over the question, card after card. the editor asks it
+# too, the moment the size changes under a question (_ed_resize, lib/edit).
+# one stty a screen; the rest is rebuilt only when the answer is new.
+term_size() {
+	local _sz _bars
+	_sz=$(stty size 2>/dev/null)
+	[ "${_TERM_SZ+set}" = set ] && [ "$_sz" = "$_TERM_SZ" ] && return 0
+	_TERM_SZ=$_sz
+	# terminal width. ash does not export COLUMNS the way bash does, so trusting
+	# it alone pinned every session to 80 and made the rules wrap on any other
+	# size. ask the terminal itself, then fall back.
+	COLS=${COLUMNS:-}
+	[ -n "$COLS" ] || COLS=${_sz##* }
+	[ "$COLS" -ge 40 ] 2>/dev/null || COLS=80
+	# never draw past 100 columns -- a full-width rule on an ultrawide terminal
+	# is noise, not structure.
+	[ "$COLS" -le 100 ] 2>/dev/null || COLS=100
+
+	# COLS above is a typography choice; the line editor needs the terminal's
+	# real size. it has to know where the terminal ACTUALLY wraps -- assuming
+	# 100 on a 160-column window made every climb-back land a row short and
+	# reprint the answer over the question -- and how much room is left below
+	# the prompt.
+	TERM_LINES=${_sz%% *} TERM_COLS=${_sz##* }
+	[ "$TERM_COLS" -ge 20 ] 2>/dev/null || TERM_COLS=${COLUMNS:-80}
+	[ "$TERM_LINES" -ge 8 ] 2>/dev/null || TERM_LINES=${LINES:-24}
+
+	# the two full-width bars, built in one pass: each is the same string every
+	# time it is drawn, and building them where they are drawn was a fork per
+	# header, per card, per panel open, and four per boss. neither exceeds the
+	# real terminal -- the editor counts the rows its panel fills, and a bar
+	# that wrapped would put that count out and climb back over the question.
+	# RULE carries its own colour, since it is always dim; BANNER does not,
+	# since it is drawn in two.
+	_bars=$(awk -v n="$(( COLS < TERM_COLS ? COLS : TERM_COLS ))" \
+		'BEGIN{while(n-->0){r=r"-";b=b"="}printf "%s\n%s", r, b}')
+	RULE="$D${_bars%%"$NL"*}$N"
+	BANNER=${_bars#*"$NL"}
+}
+term_size
+
+rule() { printf '%s\n' "$RULE"; }
+
+# the character a shell puts at the front of its prompt: # for root, $ for
+# anyone else. xos boots as root and busybox prints "# " there, so a learner
+# drilling against a $ would be learning a prompt this machine never shows.
+# asked of the system rather than pinned, since learn also runs on a host where
+# the answer is the other one.
+PROMPT_CH='$'
+[ "$(id -u 2>/dev/null || echo 1)" = 0 ] && PROMPT_CH='#'
+
+# the answer prompt: a bare prompt character at the far left, white while you
+# type and reversed the moment you drop to vi normal mode -- the same mark a
+# name in the question wears, and the same one /etc/shrc puts on the shell's own
+# prompt. built here where the V/W globals are in scope -- inside the editor R
+# is the right-of-cursor buffer, so it cannot see them.
+#
+# the space sits OUTSIDE the reverse, or the mode reads as a two-cell block
+# instead of a character. either way the prompt is two columns wide, which the
+# editor hardcodes when it counts the rows the answer line spends. and the
+# reverse opens off a reset, like every other mark here: the row above it may
+# be a dim hint panel, and a mode marker that came out grey-on-grey once would
+# be a mode marker nobody trusts again.
+PROMPT_INS=$(printf '%s%s %s' "$W" "$PROMPT_CH" "$N")
+PROMPT_NORM=$(printf '%s%s%s%s ' "$N" "$V" "$PROMPT_CH" "$N")
+
+# the title is bold, not coloured, and it is the ONE title style: statusbar(),
+# the ref page and the ref card all draw their subject the same way. each of
+# 1-7 says one thing now, and magenta says contrast -- the vs line, the one
+# row on a card whose whole job is "not the other one". a title is not a
+# contrast. a heading INSIDE a screen is U; this is the screen.
+#
+# and what marks a title is not the bold -- on mono B, G, Y, C and W are all
+# \033[1m, so bold says "one of five things" there. it is the RULE BENEATH IT:
+# hdr() prints the title then rule(), statusbar() does the same, and the ref
+# page sets its name between two of them. that reads on every tier including
+# the one with no attributes at all, which is the only kind of mark this file
+# is allowed to rely on.
+hdr() {
+	# the subtitle takes a line of its own where the two would run past the
+	# edge: a level's name and its count wrapped mid-word at 40 columns
+	local s=' '; [ $((${#1} + 1 + ${#2})) -lt "${TERM_COLS:-80}" ] || s=$NL
+	printf '\n%s%s%s%s%s\n' "$B" "$1" "$N" "$s" "${D}$2$N"
+	rule
+}
+
+# say -- prose, wrapped to the terminal, never past 76 columns. blank lines
+# stay blank: indenting them left trailing-whitespace lines all through the text.
+# wrap W -- `fold -s -w W`, in awk, because fold is NOT a shipped applet.
+#
+# it was called anyway, in say() and in the reference panel, and on the build
+# host the GNU one on PATH answered -- so every gate passed while on the image
+# itself every level brief, every mission intro and every panel row printed
+# nothing at all. the teaching page of all thirty levels was blank and the
+# build could not see it. learn may only call what xos ships; that is the
+# whole premise of the corpus and it has to hold for learn's own code too.
+#
+# the break is fold -s's: the last blank at or before column W, kept at the
+# end of the line it ends, and a word longer than W cut at W rather than run
+# over. selftest holds this against the real fold wherever one exists, so the
+# brief-height gate keeps measuring what the image will actually draw.
+#
+# all FOUR fences are ZERO WIDTH here, and that is the whole reason the brief
+# can be marked at all: counting them would cost a marked line two columns of
+# its 76 for every mark on it, re-wrapping the paragraph for typography and
+# pushing the two briefs already at 20 rows past the screen G50 holds them to.
+# a mark changes how a line LOOKS, never which lines exist. text carrying no
+# fence takes the same path it always did, byte for byte -- selftest holds both
+# halves of that against the real fold.
+wrap() {
+	awk -v w="$1" -v f="$LIT1$LIT2$HI1$HI2" '
+		function vlen(s,   t) { t = s; gsub("[" f "]", "", t); return length(t) }
+		{
+			line = $0
+			while (vlen(line) > w) {
+				# the raw index of the w-th VISIBLE character: where an
+				# unmarked line would have been measured to.
+				vc = 0; rw = length(line)
+				for (i = 1; i <= length(line); i++) {
+					c = substr(line, i, 1)
+					if (index(f, c) == 0) vc++
+					if (vc == w) { rw = i; break }
+				}
+				cut = 0
+				for (i = rw; i >= 1; i--) {
+					c = substr(line, i, 1)
+					if (c == " " || c == "\t") { cut = i; break }
+				}
+				if (cut == 0) { print substr(line, 1, rw); line = substr(line, rw + 1) }
+				else          { print substr(line, 1, cut); line = substr(line, cut + 1) }
+			}
+			print line
+		}
+	'
+}
+
+# say -- fence first, wrap at the text's own width, indent, then expand: the
+# marks become escapes only once nothing is left to measure. handing wrap whole
+# escape sequences to count is what tears a paragraph.
+#
+# wrap keeps the space it broke on, because it must agree with fold -s (G50
+# measures briefs with the host's fold); what is printed drops it, or every
+# wrapped line ends in a blank that a copy or a narrow terminal trips on.
+#
+# on a screen narrower than the text was written for, the lines are joined back
+# into paragraphs first (reflow); at 78 columns and up the text is wrapped as
+# it was written, line by line, which is what G50 measures.
+say() {
+	if [ "${COLS:-80}" -lt 78 ]; then reflow; else cat; fi \
+		| fence | wrap $(( COLS < 78 ? COLS - 2 : 76 )) \
+		| sed -e 's/ *$//' -e '/./s/^/  /' | expand
+}
+
+# help_table -- stdin to stdout, every line kept inside the screen: the help
+# pages. a line holding a tab is a row, "what<TAB>what it does". the rows of one
+# paragraph line up, their first column two past its widest, and a description
+# too long for the screen wraps at a word, under itself; where that would
+# leave it fewer than 24 columns it starts a line of its own, four in. a line
+# with no tab is prose, wrapped at a word under its own indent. written as one
+# string a row, help ran past 80 columns and the terminal cut words in two.
+help_table() {
+	awk -v w="$(( (COLS < TERM_COLS ? COLS : TERM_COLS) - 1 ))" '
+	function fill(text, line, ind,    tok) {
+		while (match(text, /^ *[^ ]+/)) {
+			tok = substr(text, 1, RLENGTH); text = substr(text, RLENGTH + 1)
+			if (line ~ /^ *$/) { sub(/^ +/, "", tok); line = line tok }
+			else if (length(line) + length(tok) <= w) line = line tok
+			else { print line; sub(/^ +/, "", tok); line = ind tok }
+		}
+		print line
+	}
+	{ L[NR] = $0; P[NR] = p; if ($0 == "") p++
+	  t = index($0, "\t"); if (t && t + 1 > cw[p] + 0) cw[p] = t + 1 }
+	END {
+		for (i = 1; i <= NR; i++) {
+			l = L[i]; t = index(l, "\t")
+			if (!t) { match(l, /^ */); s = substr(l, 1, RLENGTH); fill(substr(l, RLENGTH + 1), s, s); continue }
+			c = cw[P[i]]
+			if (w - c < 24) { print substr(l, 1, t - 1); fill(substr(l, t + 1), "    ", "    ") }
+			else fill(substr(l, t + 1), sprintf("%-" c "s", substr(l, 1, t - 1)), sprintf("%" c "s", ""))
+		}
+	}'
+}
+
+# reflow -- prose lines joined back into paragraphs, for say or wrap to break
+# at the screen's width: briefs and lessons are written at 70-76 columns, and
+# cut again at a phone's 52 every other line came out a stub. a line joins the
+# one before it only when that one ran long (the author wrapped it); a short
+# line is a break they meant -- a list of cases, an example. a blank line,
+# code (indented), a `- ` item and a line that is one `literal` stand alone.
+reflow() {
+	awk '
+		/^$/ || /^[ \t]/ || /^- / || /^`[^`]*`[.,;]?$/ { if (p != "") print p; p = ""; print; n = 0; next }
+		{ if (p != "" && n >= 45) p = p " " $0; else { if (p != "") print p; p = $0 }; n = length($0) }
+		END { if (p != "") print p }
+	'
+}
+
+# _ref_rows FILE -- the page with every flag row tab-separated. busybox writes
+# most of them as "\t-n N\tdescription", but a dozen use a plain space instead
+# ("-k N[,M] Sort by Nth field"), and a renderer that trusts the tab prints
+# those as one long flag and lands the next column ragged. a row hand-aligned
+# with a run of spaces ("abduco -n NAME CMD   start ...", every arsenal page)
+# splits at the first such run: the author drew that gap as the column. else
+# the split: the flag, then any following word carrying no lowercase letter
+# (CMD, ARG, N[,M], +, ;) belongs to it -- the description starts at the first
+# real word. lives here, not in explain, because arsenal draws the same page.
+_ref_rows() {
+	awk '
+		/^\t/ && $0 !~ /\t.*\t/ {
+			l = $0; sub(/^\t+/, "", l)
+			if (match(l, /[^ ]   */)) {
+				print "\t" substr(l, 1, RSTART) "\t" substr(l, RSTART + RLENGTH); next
+			}
+			n = split(l, t, " "); f = t[1]; i = 2
+			while (i <= n && t[i] !~ /[a-z]/) { f = f " " t[i]; i++ }
+			d = ""
+			for (; i <= n; i++) d = d (d == "" ? "" : " ") t[i]
+			print "\t" f (d == "" ? "" : "\t" d); next
+		}
+		{ print }' "$1"
+}
+
+# ref_page FILE [VS] -- a reference page, framed and tab-aligned: `learn ref`
+# and arsenal's ref and Tab panel all draw it, so a page reads the same in both
+# schools. the raw file is busybox --help with hard tabs that render at whatever
+# tabstop the terminal happens to use; this pins the flag column to one width
+# and wraps the whole thing in rules, top and bottom.
+ref_page() {
+	_ref_rows "$1" |
+	awk -v B="$B" -v N="$N" -v D="$D" -v C="$C" -v M="$M" \
+	    -v LON="$LIT_ON" -v LOFF="$LIT_OFF$N" \
+	    -v W="$(( (COLS < TERM_COLS ? COLS : TERM_COLS) - 1 ))" \
+	    -v RL="$RULE" -v vs="${2:-}" '
+		function pad(s,w,   r){ r=s; while(length(r)<w) r=r" "; return r }
+		function fcol(s,w){ return pad(s,w-1) " " }
+		# a ref page has written its literals in backticks since it was
+		# written -- `command -v`, `set -u`. same mark here as in a brief,
+		# so the convention is one convention wherever prose is read. pairs
+		# only: segs never cuts a line inside one.
+		function lit(s,   o){
+			while (match(s, /`[^`]*`/)) {
+				o = o substr(s, 1, RSTART-1) LON substr(s, RSTART+1, RLENGTH-2) LOFF
+				s = substr(s, RSTART+RLENGTH)
+			}
+			return o s
+		}
+		# the columns a line shows: its literal fences are not drawn
+		function dlen(s,   t){ t=s; gsub(/`/,"",t); return length(t) }
+		# S cut at a space into SEG[1..n], the first at most W1 columns and
+		# the rest at most W2. a line that fits is kept as written, every
+		# space of it: at 80 columns a page is drawn byte for byte as before.
+		function segs(s, w1, w2,   n, tok, cur, cw) {
+			if (dlen(s) <= w1) { SEG[1] = s; return 1 }
+			n = 0; cur = ""; cw = w1
+			while (match(s, /^ *(`[^`]*`[^ ]*|[^ ]+)/)) {
+				tok = substr(s, 1, RLENGTH); s = substr(s, RLENGTH + 1)
+				if (cur == "") sub(/^ +/, "", tok)
+				else if (dlen(cur) + dlen(tok) > cw) { SEG[++n] = cur; cw = w2; sub(/^ +/, "", tok); cur = "" }
+				cur = cur tok
+			}
+			SEG[++n] = cur
+			return n
+		}
+		# S drawn from column I on, the first line after HEAD (already that
+		# wide on screen), each one after it I spaces in
+		function hang(head, s, i,   n, k) {
+			n = segs(s, W - i, W - i)
+			printf "%s%s\n", head, lit(SEG[1])
+			for (k = 2; k <= n; k++) printf "%s%s\n", pad("", i), lit(SEG[k])
+		}
+		# a flag with its gloss under it, or none: the row alone, kept as
+		# written where it fits, else wrapped at its own indent
+		function flag(f,   k, n, j) {
+			if (dlen(f) <= W - 2) { printf "  %s%s%s\n", C, f, N; return }
+			match(f, /^ */); k = RLENGTH
+			n = segs(substr(f, k + 1), W - 2 - k, W - 2 - k)
+			for (j = 1; j <= n; j++) printf "  %s%s%s%s\n", pad("", k), C, SEG[j], N
+		}
+		{ line[NR]=$0 }
+		END {
+			# measure the flag column across every tab-led row
+			maxw=0
+			for(i=2;i<=NR;i++){
+				l=line[i]; if(l !~ /^\t/) continue
+				sub(/^\t+/,"",l)
+				if(match(l,/\t+/)) l=substr(l,1,RSTART-1)
+				if(length(l)>maxw) maxw=length(l)
+			}
+			if(maxw>18) maxw=18
+			col=maxw+2
+			# too narrow a screen to leave a description 20 columns beside
+			# its flag: every flag takes a line, its gloss the lines under it
+			under = W - 2 - col < 20
+
+			print RL
+			printf "  %s%s%s\n", B, line[1], N            # what the page is about
+			for(i=2;i<=NR;i++) if(line[i] ~ /^Usage:/){
+				u = W - 9 < 24 ? 4 : 9
+				n = segs(substr(line[i],8), W - 9, W - u)
+				printf "  %susage:%s %s\n", D, N, SEG[1]
+				for (k = 2; k <= n; k++) printf "%s%s\n", pad("", u), SEG[k]
+				break }
+			# magenta, the same as the card in lib/explain draws it: the row
+			# holds this command against the one you might have reached for
+			# instead, and dim says the opposite -- that it is frame. the card
+			# was fixed and the page was not, so one string had two colours.
+			if(vs != "") { n = segs(vs, W - 2, W - 2); for (k = 1; k <= n; k++) printf "  %s%s%s\n", M, SEG[k], N }
+			print RL
+
+			started=0
+			for(i=2;i<=NR;i++){
+				l=line[i]
+				if(l ~ /^Usage:/) continue
+				if(l==""){ if(started) print ""; continue }   # no leading blank
+				started=1
+				if(l ~ /^\t/){                                 # a flag / example row
+					sub(/^\t+/,"",l)
+					if(match(l,/\t+/)){ f=substr(l,1,RSTART-1); d=substr(l,RSTART+RLENGTH) }
+					else { f=l; d="" }
+					# the flag column is already the typed colour, so a
+					# literal there needs no mark of its own -- only its
+					# fences go; the gloss marks its literals like prose.
+					gsub(/`/,"",f)
+					if(d=="") flag(f)
+					else if(under) { flag(f); hang("      ", d, 6) }
+					else {
+						h = 2 + length(fcol(f,col))
+						# a flag wider than its column, on a screen with no room
+						# left beside it for the gloss (or its first word): the
+						# gloss goes under, at the column
+						n = segs(d, W - h, W - 2 - col)
+						if (W - h < 10 || dlen(SEG[1]) > W - h) { flag(f); hang(pad("", 2 + col), d, 2 + col) }
+						else {
+							printf "  %s%s%s%s\n", C, fcol(f,col), N, lit(SEG[1])
+							for (k = 2; k <= n; k++) printf "%s%s\n", pad("", 2 + col), lit(SEG[k])
+						}
+					}
+				} else {                                       # prose
+					# below 78 columns the breaks as written go: a line
+					# that ran long joins the next, as reflow does for a brief
+					last = l
+					while (W < 77 && dlen(last) >= 45 && i < NR && line[i+1] != "" \
+						&& line[i+1] !~ /^[\t ]/ && line[i+1] !~ /^Usage:/) { i++; last = line[i]; l = l " " last }
+					# the meat: plain but for its literals. an indented line
+					# keeps its indent on every line it wraps to
+					match(l, /^ */); k = RLENGTH
+					hang("  " pad("", k), substr(l, k + 1), 2 + k)
+				}
+			}
+			print RL
+		}'
+}
+
+ok()   { printf '  %s+%s %s\n' "$G" "$N" "$1"; }
+no()   { printf '  %s-%s %s\n' "$R" "$N" "$1"; }
+# a note longer than the screen breaks between words, not where the edge falls
+note() {
+	if [ "${#1}" -le $(( ${TERM_COLS:-80} - 2 )) ]; then printf '  %s%s%s\n' "$D" "$1" "$N"
+	else printf '%s\n' "$1" | wrap $(( ${TERM_COLS:-80} - 2 )) | sed -e 's/ *$//' -e "s/^/  $D/" -e "s/\$/$N/"; fi
+}
+
+# the answer a miss or a skip reveals, shown the way you would have typed it:
+# a dim prompt at the far left, the command in yellow -- the same shape as the
+# live prompt, so the eye reads it as "this is what belonged on that line".
+reveal() { printf '%s%s %s%s%s%s\n' "$D" "$PROMPT_CH" "$N" "$Y" "$1" "$N"; }
+
+# ---- flashcard screen -----------------------------------------------------
+#
+# one card at a time: the screen clears, a status bar names where you are, the
+# question runs, and a pause lets you read the result before the next clear.
+# every one of these is a no-op when output is not a terminal, so the build's
+# probes and any piped run stay linear and never block.
+
+# clear the screen AND the scrollback, so you cannot scroll up to the last card
+# _csi, not TERM: a vt52 has no ED and no CUP, so this wrote H2J3J across the
+# screen -- before the first question, on every card.
+cls() { term_size; [ -t 1 ] && [ "$_csi" = 1 ] && printf "$CLS_SEQ"; return 0; }
+
+# a green fill bar: $1 done, $2 total, $3 cells wide. filled cells green, the
+# rest dim -- the one moving element in the whole ui, and it does not animate,
+# it just reflects where you are.
+bar() {
+	local d=$1 t=$2 w=${3:-16} f i
+	[ "$t" -gt 0 ] 2>/dev/null || t=1
+	[ "$d" -ge 0 ] 2>/dev/null || d=0
+	f=$(( d * w / t )); [ "$f" -gt "$w" ] && f=$w
+	printf '%s' "$G"; i=0
+	while [ "$i" -lt "$f" ]; do printf '%s' "$BAR_F"; i=$((i + 1)); done
+	printf '%s' "$D"
+	while [ "$i" -lt "$w" ]; do printf '%s' "$BAR_E"; i=$((i + 1)); done
+	printf '%s' "$N"
+}
+
+# ---- a home menu: both schools draw theirs with these ----------------------
+
+# held_line HELD TOTAL BEATEN -- the progress line under the title. the bar
+# gives way first on a narrow screen, so the line never wraps.
+held_line() {
+	local w=$(( ${TERM_COLS:-80} - 25 ))
+	[ "$w" -le 20 ] || w=20; [ "$w" -ge 5 ] || w=5
+	printf '  '; bar "$1" "$2" "$w"
+	printf ' %s%s/%s held%s  %s(%s beaten)%s\n' "$D" "$1" "$2" "$N" "$D" "$3" "$N"
+}
+
+# _mi KEY NAME WORDS -- one item; _mi_off the same, dimmed, for one locked.
+# a line the terminal would wrap keeps its key and name, and loses the words
+# after them: on a narrow screen the menu is still one line an item.
+# on a screen too short for one an item -- a phone on its side, a 12-line
+# terminal -- _mi_grid lays them across without their words, in the fewest
+# columns that keep every key on screen above the prompt: the title is what
+# scrolls away. _mi_end closes the last row and goes back to one an item.
+_MI_COLS=0 _MI_N=0
+_mi_grid() { # ITEMS -- how many the menu is about to print
+	# a cell is 13: two spaces, the key, a space, nine for the name. a row
+	# stops a column short of the edge, where a terminal without xenl wraps.
+	local c=2 max=$(( (${TERM_COLS:-80} - 1) / 13 ))
+	# one an item takes the items and nine lines: header, bars, rule, prompt
+	[ "${TERM_LINES:-24}" -lt $(($1 + 9)) ] && [ "$max" -ge 2 ] || return 0
+	while [ "$c" -lt "$max" ] && [ $(( ($1 + c - 1) / c )) -gt $(( ${TERM_LINES:-24} - 2 )) ]; do
+		c=$((c + 1)); done
+	_MI_COLS=$c _MI_N=0
+}
+_mi_fit() { [ $((7 + ${#1} + (${#2} > 10 ? ${#2} : 10) + 1 + ${#3})) -le "${TERM_COLS:-80}" ]; }
+_mi() { _mi_put "$C$B" "$W" "$@"; }
+# a locked item is one dim run, not three: fewer bytes down a serial line
+_mi_off() { _mi_put "$D" - "$@"; }
+_mi_put() {
+	local d=$5
+	if [ "$_MI_COLS" -gt 0 ]; then
+		_MI_N=$((_MI_N + 1))
+		if [ "$2" = - ]; then printf '  %s%s %-9s%s' "$1" "$3" "$4" "$N"
+		else printf '  %s%s%s %s%-9s%s' "$1" "$3" "$N" "$2" "$4" "$N"; fi
+		[ $((_MI_N % _MI_COLS)) -ne 0 ] || echo
+		return 0
+	fi
+	_mi_fit "$3" "$4" "$d" || d=
+	if [ "$2" = - ]; then printf '   %s%s   %-10s %s%s\n' "$1" "$3" "$4" "$d" "$N"
+	else printf '   %s%s%s   %s%-10s%s %s%s%s\n' "$1" "$3" "$N" "$2" "$4" "$N" "$D" "$d" "$N"; fi
+}
+_mi_end() { [ $((_MI_N % (_MI_COLS > 0 ? _MI_COLS : 1))) -eq 0 ] || echo; _MI_COLS=0 _MI_N=0; }
+
+# place_prompt WORD NUM NAME WHERE FRESH -- continue's question: which level
+# (or mission) and how far in, then the keys. continue was the one key that
+# committed on press; n throws the run away, and says so -- "(Y/n)" read as
+# "no, go back". what runs off the right edge goes to a line of its own: the
+# terminal cut "from the top" at a 40-column edge as "th" and "e top".
+place_prompt() {
+	local sep=' -- ' keys="enter continues   n starts over (wipes)   any other key back"
+	[ "$5" = 1 ] && keys="enter starts   any other key back"
+	[ $((9 + ${#1} + ${#2} + ${#3} + ${#4})) -lt "${TERM_COLS:-80}" ] || sep="$NL    "
+	if [ $((2 + ${#keys})) -ge "${TERM_COLS:-80}" ]; then
+		while case $keys in *'   '*) ;; *) false ;; esac; do
+			keys="${keys%%   *}$NL  ${keys#*   }"; done
+	fi
+	printf '  %s%s %s  %s%s%s%s%s%s\n' "$W" "$1" "$2" "$3" "$N" "$D" "$sep" "$4" "$N"
+	printf '  %s%s%s ' "$W" "$keys" "$N"
+}
+
+# the top bar: bold title, dim subtitle, then a green progress bar with its
+# count and (optional) running score on the right, then a rule. every segment's
+# visible width is known here, so the coloured escapes never shear the layout.
+statusbar() {   # $1 title  $2 sub  $3 done  $4 total  $5 right(optional)
+	# kept, so a question can be drawn again whole when the screen changes size
+	SB_LAST_T=$1 SB_LAST_S=$2 SB_LAST_D=$3 SB_LAST_N=$4 SB_LAST_R=${5:-}
+	[ -t 1 ] || return 0
+	# right is optional, and says so above: under set -u a caller that leaves it
+	# off -- daily did -- dies here rather than drawing a bar without a score.
+	local title="$1" sub="$2" done="$3" tot="$4" right="${5:-}" bw=16 lt rt padw w w2
+	lt="  $title  $sub"
+	rt=" $done/$tot"
+	[ -n "$right" ] && rt="$rt  +$right"
+	# the bar gives way to a narrow screen -- shorter, then gone -- and then
+	# the subtitle, cut, before the line does: wrapped, it took a second row
+	# the panel's room is not counted on, and the gap the clock ticks in (six
+	# cells) closed first, so a phone held upright ran a boss with no clock
+	w=$(( COLS < TERM_COLS ? COLS : TERM_COLS ))
+	padw=$(( w - ${#lt} - ${#rt} - 6 ))
+	if [ "$padw" -lt 0 ]; then
+		padw=$(( ${#sub} + padw ))
+		if [ "$padw" -gt 0 ]; then
+			# whole pieces of it: they are set apart by two spaces
+			w2=$sub; sub=$(printf '%.*s' "$padw" "$sub")
+			case "$w2" in "$sub"|"$sub  "*) ;; *) sub=${sub%  *} ;; esac
+		else
+			sub=
+		fi
+		lt="  $title  $sub"
+		padw=$(( w - ${#lt} - ${#rt} - 6 ))
+	fi
+	[ "$padw" -lt "$bw" ] && bw=$padw
+	[ "$bw" -ge 4 ] || bw=0
+	padw=$(( w - ${#lt} - bw - ${#rt} ))
+	[ "$padw" -ge 1 ] 2>/dev/null || padw=1
+	# where a clock may tick: the gap this bar is about to pad, two columns past
+	# the subtitle. published rather than guessed at, because only this function
+	# knows the widths -- and zeroed when the gap is too narrow to hold one, so
+	# a clock never lands on top of the bar.
+	# and only where the terminal can be addressed at all: the clock is drawn by
+	# CUP between a DECSC/DECRC pair, none of which a pre-ANSI terminal has. one
+	# gate here covers the ticker, the cell and clock_stop, because all three
+	# already ask whether this column exists.
+	SB_CLOCK_COL=0
+	[ "$padw" -ge 6 ] && [ "$_csi" = 1 ] && SB_CLOCK_COL=$(( ${#lt} + 3 ))
+	printf '  %s%s%s  %s%s%s%*s' "$B" "$title" "$N" "$D" "$sub" "$N" "$padw" ''
+	[ "$bw" = 0 ] || bar "$done" "$tot" "$bw"
+	printf ' %s%s/%s%s' "$D" "$done" "$tot" "$N"
+	[ -n "$right" ] && printf '  %s+%s%s' "$G" "$right" "$N"
+	printf '\n'
+	rule
+}
+statusbar_again() { statusbar "${SB_LAST_T:-}" "${SB_LAST_S:-}" "${SB_LAST_D:-0}" "${SB_LAST_N:-1}" "${SB_LAST_R:-}"; }
+
+# ---- the clock ------------------------------------------------------------
+#
+# a timed question used to print "30s" once and then sit silently on a blocking
+# read, so the one number the mode is built around never moved. it moves now: a
+# child redraws the seconds in the cell statusbar left for it, once a second,
+# with the cursor saved and restored around every tick so the line being typed
+# is never touched. it is killed the moment the read returns, and it never
+# starts where there is no terminal to draw on -- selftest runs a boss round,
+# and nothing automated may gain a child or a second of wall clock from this.
+#
+# the bar is always drawn onto a freshly cleared screen, so its row is 1.
+CLOCK_ROW=1
+SB_CLOCK_COL=0
+CLOCK_PID=
+CLOCK_LINE=
+
+_clock_cell() {  # LEFT -- the seconds, dim, and loud for the last five
+	local c=$D
+	[ "$1" -le 5 ] && c="$R$BL"
+	printf '%s\0337\033[%d;%dH%s%2ds%s\0338%s' "$SYNC_BEG" \
+		"$CLOCK_ROW" "$SB_CLOCK_COL" "$c" "$1" "$N" "$SYNC_END"
+}
+
+# card_clock SECS -- a timed card's clock: SECS, plus typing time for an answer
+# longer than a short command line -- a second per three characters past 30.
+# the clock is there to stop a learner looking things up, not to fail one who
+# knows a 100-character sqlmap line and cannot type it in thirty seconds.
+card_clock() {
+	local a
+	a=$(printf '%s\n' "${Q_ANSWERS:-}" | head -1)
+	echo $(( $1 + (${#a} > 30 ? (${#a} - 30) / 3 : 0) ))
+}
+
+# clock_read SECS -- read one line under a visible clock. the line lands in
+# CLOCK_LINE. 0 a line, 1 out of time, 3 the learner left.
+#
+# it used to be a cooked-mode read -t: kernel erase and nothing else, no Esc,
+# no h l w b, no dw, and a prompt that looked exactly like the editor's. the
+# editor runs here now, with the question's deadline; what a boss withholds is
+# the hint and the reference, not the ability to fix a typo. the panels stay
+# refused (_ed_panel_load, and the Tab key itself) and so does history.
+clock_read() {
+	local secs=$1 rc dl left
+	CLOCK_PID=
+	dl=${ED_DEADLINE:-}
+	[ -n "$dl" ] || dl=$(( $(date +%s) + secs ))
+	# the ticker counts down what is LEFT of the question, not the limit it
+	# started with. handing it $secs on a re-entry drew :30 again over a
+	# deadline that had ten seconds on it -- a clock that lies the one way a
+	# clock must not.
+	left=$(( dl - $(date +%s) ))
+	[ "$left" -gt 0 ] 2>/dev/null || left=0
+	[ "$left" -le "$secs" ] || left=$secs
+	_clock_child "$left"
+	if [ -t 0 ]; then
+		read_line "$dl"; rc=$?
+		CLOCK_LINE="$REPLY_LINE"
+		case "$rc" in
+			0) rc=0 ;;
+			2) rc=1 ;;      # the deadline
+			*) rc=3 ;;      # q, Ctrl-D, EOF
+		esac
+	else
+		# the build's own probes, and any pipe: the editor is not there to
+		# draw its prompt, so this branch keeps the one it always had.
+		printf '%s%s%s ' "$W" "$PROMPT_CH" "$N"
+		IFS= read -t "$secs" -r CLOCK_LINE; rc=$?
+		[ "$rc" = 0 ] || rc=1
+	fi
+	clock_stop
+	return $rc
+}
+
+# the ticker, in its own function so clock_read reads as one thing. it never
+# starts where there is no terminal to draw on: selftest runs a boss round,
+# and nothing automated may gain a child or a second of wall clock from this.
+_clock_child() {
+	local left=$1
+	[ -t 0 ] && [ -t 1 ] && [ "$SB_CLOCK_COL" -gt 0 ] || return 0
+	( while [ "$left" -gt 0 ]; do
+		_clock_cell "$left"; sleep 1; left=$((left - 1))
+	  done ) &
+	CLOCK_PID=$!
+	return 0
+}
+
+# stop the ticker and take the cell back. safe to call with no clock running,
+# which is what makes it safe on the interrupt path.
+clock_stop() {
+	[ -n "$CLOCK_PID" ] || return 0
+	kill "$CLOCK_PID" 2>/dev/null
+	wait "$CLOCK_PID" 2>/dev/null
+	CLOCK_PID=
+	# a child killed between its ?2026h and its ?2026l leaves the terminal in
+	# synchronised-output mode, which looks exactly like a frozen screen. one
+	# idempotent sequence of insurance, on the path the interrupt takes too.
+	printf '%s' "$SYNC_END"
+	# this had no terminal check at all -- not a tier, not a TERM, not a -t --
+	# so a ctrl-c down a pipe wrote cursor motion into whatever was reading it.
+	[ "$SB_CLOCK_COL" -gt 0 ] && [ "$_csi" = 1 ] && [ -t 1 ] \
+		&& printf '\0337\033[%d;%dH   \0338' "$CLOCK_ROW" "$SB_CLOCK_COL"
+	return 0
+}
+
+# ---- keys ------------------------------------------------------------------
+#
+# one key from the keyboard, whole. an arrow, Prev, Next or a function key is
+# ESC and then two to five more bytes, and a reader that took only the ESC
+# left the rest in the line: Up at "[enter] next" put "[A" in the next answer,
+# Right at the menu opened the c track, Remove typed a tilde. a DEC keyboard
+# (the lk401) sends ESC [ n ~ for its editing keypad and F6 on, ESC [ A..D for
+# the arrows, or ESC O A..D once the terminal is in application cursor mode; it
+# has no Esc key at all, so ^[ is what a person types, and no Home, End or Alt.
+#
+# key_read sets KEY to the byte pressed (empty for Enter), or a NAME when the
+# key was a sequence. a name is more than one character, so it can never be
+# taken for a key:
+#
+#   up down left right   the arrows, either flavour
+#   prev next            Prev Screen and Next Screen, ESC [ 5 ~ and ESC [ 6 ~
+#   esc                  a bare Esc (nothing followed it for a third of a second)
+#   escx                 Esc and a key typed straight after it; KEY_X is that key
+#   other                any other sequence, swallowed whole: Remove, Insert,
+#                        F6-F20, a modified arrow
+#
+# returns 1 at end of input, which is how the callers already ended.
+KEY= KEY_X=
+
+# key_rest -- the ESC was just read, so say what it began. the bytes of one
+# sequence arrive back to back, a character time apart at the slowest line
+# there is; nothing for 0.3s is a bare Esc. every read is capped, so a
+# sequence that stops half way is "other" and never a hang.
+key_rest() {
+	local _b _s= _n=0
+	KEY=esc KEY_X=
+	IFS= read -rsn1 -t 0.3 _b 2>/dev/null || return 0
+	case "$_b" in
+		'[')
+			while [ "$_n" -lt 16 ]; do
+				IFS= read -rsn1 -t 0.3 _b 2>/dev/null || { KEY=other; return 0; }
+				_n=$((_n + 1))
+				case "$_b" in
+					[0-9:\;\<\=\>\?]|' ') _s="$_s$_b" ;;
+					*) break ;;
+				esac
+			done
+			KEY=other
+			case "$_b" in
+				A) [ -n "$_s" ] || KEY=up ;;
+				B) [ -n "$_s" ] || KEY=down ;;
+				C) [ -n "$_s" ] || KEY=right ;;
+				D) [ -n "$_s" ] || KEY=left ;;
+				'~') case "$_s" in 5) KEY=prev ;; 6) KEY=next ;; esac ;;
+			esac ;;
+		O)
+			IFS= read -rsn1 -t 0.3 _b 2>/dev/null || { KEY=other; return 0; }
+			case "$_b" in A) KEY=up ;; B) KEY=down ;; C) KEY=right ;; D) KEY=left ;; *) KEY=other ;; esac ;;
+		"$ESC") ;;
+		*) KEY=escx KEY_X=$_b ;;
+	esac
+	return 0
+}
+
+# key_read -- block for one key (see above). callers that read the terminal
+# by name redirect the call: key_read < /dev/tty.
+key_read() {
+	IFS= read -rsn1 KEY 2>/dev/null || { KEY=; return 1; }
+	[ "$KEY" != "$ESC" ] || key_rest
+	return 0
+}
+
+# between cards: one keypress moves on, q leaves. the prompt names only the
+# key you came here to press -- q is there for whoever reaches for it, and a
+# card screen is not the place to advertise the exit.
+#
+# -icanon rather than raw: it gives the single character without waiting for a
+# newline, and it KEEPS isig, so Ctrl-C still interrupts instead of arriving as
+# a byte that reads like any other key. the terminal is put back either way.
+# non-interactive returns at once so nothing automated ever hangs here.
+pause_card() {
+	[ -t 0 ] || return 0
+	printf '\n  %s[enter] next%s ' "$D" "$N"
+	_pc_tty=$(stty -g 2>/dev/null) || _pc_tty=
+	if [ -n "$_pc_tty" ] && stty -icanon -echo 2>/dev/null; then
+		IFS= read -r -n 1 _pc 2>/dev/null || _pc=q
+		# an arrow or an editing key is three or four bytes: take the whole
+		# of it, or the rest lands in the next question's answer line
+		[ "$_pc" != "$ESC" ] || { key_rest; _pc=$KEY; }
+		stty "$_pc_tty" 2>/dev/null
+		echo
+	else
+		IFS= read -r _pc 2>/dev/null || _pc=q
+	fi
+	unset _pc_tty
+	case "$_pc" in q|Q|quit|"$EOT") return 2 ;; esac
+	return 0
+}

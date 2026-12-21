@@ -1,0 +1,110 @@
+name: files
+boss: magic
+base: 20
+flavor: A blob with no story -- what is it, and what does it hold.
+brief: Nothing here trusts a filename. `file` reads the bytes and says what a
+brief: blob actually is. `jq` pulls one answer out of a wall of json. `rg`
+brief: finds a word across a whole tree of files, fast. `zstd` opens the
+brief: compressed data almost everything arrives in. `mandoc` turns a raw
+brief: manual page into something you can read. Five small tools, one habit:
+brief: look inside before you trust a name or an extension.
+brief:
+brief: on the stick itself, put ``sh ~/tools/xexec`` in front of every tool name
+brief: you meet here.
+tools: file jq rg zstd mandoc
+---
+setup: a download finished and its name tells you nothing -- find out what it actually is before you open it
+q: {a file just showed up named|you found a blob called} @bin@ -- find out what it actually is, with `file`
+a: file @bin@
+out: gzip compressed data
+ref: file
+teach: file
+eg: file /bin/busybox
+hint: file, then the path -- it reads the bytes, not the name
+seed: mkdir -p "$(dirname @bin@)"
+seed: printf '\037\213\010\000\000\000\000\000\000\003garbagepayloadbytes' > @bin@
+---
+q: ``photo.jpg`` {says it is a picture -- check what it really is|claims to be an image -- confirm whether that holds|has a picture's name -- verify the real type}, with `file`
+a: file photo.jpg
+out: ASCII text
+ref: file
+teach: file
+hint: same command -- file never trusts the extension it was given
+seed: printf 'just words, no picture\n' > photo.jpg
+---
+setup: a scan result came back as json -- you want the list inside it as plain lines, not quoted json
+q: ``sample.json`` has a ``tools`` array -- {print each entry on its own line|list every value in it, one per line|pull out each item, one line at a time}, with `jq`
+a: jq -r '.tools[]' sample.json
+out: ^mandoc$
+cmp: ref
+ref: jq
+teach: jq
+eg: jq -r '.[]' list.json
+hint: -r for raw strings, ``.tools[]`` walks the array
+seed: printf '{"host":"scanhost","tools":["file","jq","rg","zstd","mandoc"],"count":5}\n' > sample.json
+---
+setup: the same json has a single field you need the bare value of, no quotes around it
+q: ``sample.json`` holds a ``host`` field -- {read out its value|find out which host it names|get just that one value, unquoted}, with `jq`
+a: jq -r '.host' sample.json
+out: ^scanhost$
+ref: jq
+teach: jq
+hint: -r again -- on a string field it strips the quotes jq would otherwise print
+seed: printf '{"host":"scanhost","tools":["file","jq","rg","zstd","mandoc"],"count":5}\n' > sample.json
+---
+setup: you're hunting for where a word shows up across a whole tree of files, and need the exact line
+q: @dir@ might hide the word ``secret`` somewhere -- {find every match and show its line number|track down each hit, with line numbers attached|search the whole tree and show each hit with its line number}, with `rg`
+a: rg -n secret @dir@
+out: creds.txt:2:secret=hunter2
+ref: rg
+teach: rg
+eg: rg -n password /etc
+hint: rg -n, the word, then the directory
+seed: mkdir -p @dir@
+seed: printf 'user: admin\npass: hidden\n' > @dir@/notes.txt
+seed: printf 'line one\nsecret=hunter2\nline three\n' > @dir@/creds.txt
+seed: printf 'nothing here\n' > @dir@/readme.txt
+---
+setup: you don't need the matching lines, just a list of which files to go look at next
+q: list only the {filenames|paths} under @dir@ that mention ``secret``, with `rg`
+a: rg -l secret @dir@
+out: creds\.txt$
+ref: rg
+teach: rg
+eg: rg -l password /etc
+hint: -l instead of -n -- names only, no line numbers or text
+seed: mkdir -p @dir@
+seed: printf 'user: admin\npass: hidden\n' > @dir@/notes.txt
+seed: printf 'line one\nsecret=hunter2\nline three\n' > @dir@/creds.txt
+seed: printf 'nothing here\n' > @dir@/readme.txt
+---
+setup: you want a peek inside a compressed file without leaving a decompressed copy lying around
+q: `note.txt.zst` is compressed -- {print what's really inside it to the screen|show its original contents without saving a file|read out the plain text hiding underneath}, with `zstd`
+a: zstd -d -c note.txt.zst
+out: hello from the stick
+state: gone:note.txt
+ref: zstd
+teach: zstd
+eg: zstd -d -c archive.tar.zst
+hint: -d to decompress, -c to write to stdout instead of a file
+seed: printf '%s' 'KLUv/SQlKQEAdGhlIG5vdGUgcmVhZHM6IGhlbGxvIGZyb20gdGhlIHN0aWNrCna2YjI=' | base64 -d > note.txt.zst
+---
+setup: this time you actually want the decompressed file kept on disk, not just shown once
+q: {this time the result should land on disk, not the screen|keep the decompressed copy as a real file next to the original|skip stdout this time -- write the plain file out} -- decompress `note.txt.zst`, no ``-c``, with `zstd`
+a: zstd -d note.txt.zst
+state: exists:note.txt
+ref: zstd
+teach: zstd
+eg: zstd -d archive.tar.zst
+hint: -d alone writes the decompressed file next to the .zst
+seed: printf '%s' 'KLUv/SQlKQEAdGhlIG5vdGUgcmVhZHM6IGhlbGxvIGZyb20gdGhlIHN0aWNrCna2YjI=' | base64 -d > note.txt.zst
+---
+setup: a manual page you pulled off another machine is raw markup, not something you can read yet
+q: `demo.1` is {raw manual source, not yet readable -- turn it into a proper page|unformatted troff source -- make it readable|just roff markup right now -- render it into a real page}, with `mandoc`
+a: mandoc demo.1
+out: DEMO\(1\)
+ref: mandoc
+teach: mandoc
+eg: mandoc ls.1
+hint: mandoc and the path -- no flags needed just to read it
+seed: printf '.TH DEMO 1\n.SH NAME\ndemo \\- a stand-in manual page\n.SH DESCRIPTION\nThis is a rendered manual page.\n' > demo.1

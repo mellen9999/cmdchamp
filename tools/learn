@@ -1,0 +1,1521 @@
+#!/bin/sh
+# learn -- the graded arsenal school: SRS cards, three-tier grading (text match /
+# run-and-judge / state), answers run inside the jail (lib/jail) instead of base
+# learn's nobody-sandbox. reuses base learn's engine where the shape is identical
+# (blk_load, ask, run_level, boss_round -- see the fort's learn/learn) and drops
+# what the fort has and p3 does not, and adds back the parts p3 can: the vi-mode
+# line editor and its Tab reference panel (lib/edit, copied and parity-checked)
+# read the pages in ref/, so Tab opens a command's reference here exactly as it
+# does in the fort. a miss is graded and revealed at once rather than held open
+# for retries -- as base learn's boss mode already does.
+#
+#   arsenal learn              the menu (continue, practice, review, daily, ...)
+#   arsenal learn 04-web       a mission by name (or `4` by number)
+#   arsenal learn review       the cards that are due, or the weakest
+#   arsenal learn daily        one card a day, under the clock
+#   arsenal learn stats        mastery, what is due, the streak, the leeches
+#   arsenal learn brief 4      reprint a mission's brief
+#   arsenal learn reset        erase all progress (--yes skips the question)
+#   arsenal learn selftest     check every card; run-grade the ones that carry
+#                              an assertion (out:/state:/status:), when the tool is present
+set -u
+
+AROOT="${ARSENAL_ROOT:-$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)}"
+ROOT="$AROOT"                 # lib/ctx reads pools/phrases off $ROOT, not $AROOT
+REF="$AROOT/ref"              # the reference pages the tab panel reads
+LEVELS="$AROOT/levels"
+SHELLBIN=/bin/sh
+STATE="${XDG_STATE_HOME:-$HOME/.local/state}/arsenal-learn"
+CARDS="$STATE/cards"
+# which bosses have actually fallen (resume reads this to find the next
+# mission), the mid-mission place ledger (one file per level), the daily
+# streak, and which briefs have been read. same shapes as the fort's; see the
+# ported helpers below.
+PASSED="$STATE/passed"
+INPROG="$STATE/inprogress"
+DAILY="$STATE/daily"
+BRIEFED="$STATE/briefed"
+EDIT_HIST="$STATE/edit-hist"   # the vi line editor's own history
+REF_CMD="arsenal learn ref"    # what the panel's cut marker tells you to run
+
+die() { echo "arsenal learn: $*" >&2; exit 1; }
+
+mkdir -p "$STATE" 2>/dev/null || die "cannot create $STATE"
+mkdir -p "$LEVELS" 2>/dev/null || die "cannot create $LEVELS"
+
+level_ids()   { ls -1 "$LEVELS" 2>/dev/null | sort; }
+# `list` is how the fort counts this school, on its stats page and its menu
+# header. the mission names are all it needs, so it answers before the libs
+# load and the card ledger is walked: that was a quarter second a time on a
+# phone, spent on nothing the answer uses.
+[ "${1:-}" = list ] && { level_ids; exit 0; }
+
+# this run's pid in the name, so a later run can tell a dead one's leftovers
+# from a live one's (tmp_sweep)
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/arslearn.$$.XXXXXX") || die "cannot create tmp"
+JAIL_LEDGER="$TMP/jails"
+cleanup() {
+	jail_teardown 2>/dev/null
+	jail_reap 2>/dev/null
+	lab_down 2>/dev/null
+	rm -rf "$TMP" 2>/dev/null
+}
+trap cleanup EXIT
+trap '[ -t 0 ] && stty sane 2>/dev/null; cleanup; trap - EXIT; exit 130' INT
+trap 'cleanup; trap - EXIT; exit 143' TERM
+# a hangup (a phone's session swiped closed, a serial line pulled) ended the
+# school past its EXIT trap: on the fort that left a jail's tmpfs mounted
+trap 'cleanup; trap - EXIT; exit 129' HUP
+
+# the shell grammar the panel glosses is the fort's own table: one source, read
+# from beside the school once installed, from the repo's learn/ in a dev tree.
+SYNTAX="$AROOT/syntax"
+[ -f "$SYNTAX" ] || SYNTAX="$AROOT/../learn/syntax"
+for _l in ui ctx cards coach jail grade lab edit panel; do
+	[ -f "$AROOT/lib/$_l" ] || die "missing lib/$_l"
+	. "$AROOT/lib/$_l"
+done
+
+ctx_init
+tmp_sweep
+cards_init
+# rehome before decay (a reworded/moved card gets its review row back before
+# the calendar erodes anything), then erode what has gone stale. no migrate:
+# arsenal has no older on-disk schema to replay. matches learn/learn's launch.
+cards_rehome
+cards_decay
+
+# where carried tool binaries live: on the stick they are in ~/tools (installed
+# by provision), on a dev host they are staged in ~/.local/share/xos-arsenal.
+# ARSENAL_BIN overrides. tool_path resolves a tool name to a binary, searching
+# those and finally $PATH (so a busybox stand-in resolves in the sample level).
+ARSENAL_BIN="${ARSENAL_BIN:-$HOME/tools:$HOME/.local/share/xos-arsenal}"
+# tool_carried is the first half alone: the carried build or nothing. a tool
+# found only on $PATH is a NAMESAKE -- same name, the host's version -- fine to
+# practise on, never something a card's truth can be held against.
+tool_carried() {
+	local d
+	IFS=:
+	for d in $ARSENAL_BIN; do
+		[ -x "$d/$1" ] && { printf '%s\n' "$d/$1"; unset IFS; return 0; }
+	done
+	unset IFS
+	return 1
+}
+tool_path() { tool_carried "$1" || command -v "$1" 2>/dev/null; }
+
+# level_jail ID -- (re)build the jail for a level: tear the previous one down,
+# resolve the level's `tools:` names to binaries, stage them onto the read-only
+# exec tmpfs, and rebind SANDBOX to the fresh scratch. a level with no tools:
+# stages nothing (busybox applets on PATH still work). lib/grade's check_state
+# reads $SANDBOX; lib/jail calls the same tree $JAIL_SCRATCH -- binding here is
+# the one introduction the two ported-apart libs need.
+level_jail() {
+	local t paths="" p spec
+	jail_teardown 2>/dev/null
+	lab_down 2>/dev/null
+	# JAIL_MISSING names the level's tools: that this host has no binary for.
+	# the stick (provision stages all of them) leaves it empty and selftest runs
+	# every card for real; a dev host missing a carried tool cannot run-grade the
+	# cards that use it, so selftest notes+skips those rather than failing on an
+	# absence that is not a card bug. see selftest_graded's tier-2 block.
+	# JAIL_NAMESAKE names the ones this host has only as its own package. the
+	# learner still gets them staged, but selftest will not run-grade a card
+	# against them: a host upgrade (minisign 0.12 -> 2.0 began writing
+	# .minisig2) turned a correct card red on the one machine that upgraded.
+	JAIL_MISSING="" JAIL_NAMESAKE=""
+	for t in $(level_field "$1" tools); do
+		spec=$(tree_spec "$t")
+		# a tree tool (python, cc) only runs from its staged tree -- a DIRECTORY.
+		# tool_path's host fallback can return a lone file (/usr/bin/python): that
+		# stages as a single binary under the wrong name, with no python3 shim, so
+		# the jail cannot run the card and the run-grade FAILs on a dev host that
+		# never carried the tree. count a tree present only when its path is the
+		# real dir; otherwise it is missing and its card is noted+skipped.
+		if p=$(tool_path "$t") && [ -n "$p" ] && { [ -z "$spec" ] || [ -d "$p" ]; }; then
+			paths="$paths $p"
+			tool_carried "$t" >/dev/null || JAIL_NAMESAKE="$JAIL_NAMESAKE $t${spec:+ ${spec#*|}}"
+		else
+			# a missing tree tool is invoked in cards by its shim name(s), not the
+			# tools: name (python -> python3), so record those too or selftest's
+			# absent-tool skip would miss them and FAIL on a host without the tree.
+			[ -n "$spec" ] && t="$t ${spec#*|}"
+			JAIL_MISSING="$JAIL_MISSING $t"
+		fi
+	done
+	# shellcheck disable=SC2086
+	jail_init $paths || die "jail_init failed for $1"
+	SANDBOX=$(jail_scratch)
+	# stand up the loopback targets this level asks for (lab: web auth).
+	# shellcheck disable=SC2086
+	lab_ensure $(level_field "$1" lab) || note "lab: a target for $1 did not come up"
+}
+
+MODE=learn
+
+# ---- levels -----------------------------------------------------------------
+# the same header + `---`-block grammar as learn/levels/*, minus the fields
+# only base learn's projects/scenarios ever used.
+level_path()  { echo "$LEVELS/$1"; }
+blk_field()   { sed -n "/^---$/q; s/^$2: \{0,1\}//p" "$1" 2>/dev/null; }   # FILE KEY
+blocks_nq()   { awk '/^---$/ { c++ } END { print c + 0 }' "$1" 2>/dev/null; }
+level_field() { blk_field "$(level_path "$1")" "$2"; }
+level_nq()    { blocks_nq "$(level_path "$1")"; }
+level_no()    { _n=${1%%-*}; echo "${_n#0}"; }
+
+# resolve_level ARG -- a level id as typed ("01-recon"), a bare number ("1",
+# "08") matched against the zero-padded prefix, or a bare name ("pro")
+# matched against what follows it. echoes the id, or nothing.
+resolve_level() {
+	[ -f "$LEVELS/$1" ] && { printf '%s\n' "$1"; return 0; }
+	case "$1" in
+		'') return 1 ;;
+		# a name: lowercase letters, digits and dashes only, so it can sit
+		# in a grep pattern safely
+		*[!0-9]*) case "$1" in *[!a-z0-9-]*) return 1 ;; esac
+		          level_ids | grep "^[0-9]*-$1\$" | head -1
+		          return 0 ;;
+	esac
+	# a number: busybox printf reads a leading 0 as octal ('08' is an error),
+	# so the zeros come off before it is padded again
+	_n=$1
+	while [ "${#_n}" -gt 1 ] && [ "${_n#0}" != "$_n" ]; do _n=${_n#0}; done
+	level_ids | grep "^$(printf '%02d' "$_n")-" | head -1
+}
+
+# ---- progress ledgers -------------------------------------------------------
+# ported from learn/learn: the passed ledger (which bosses have fallen) and the
+# in-progress ledger (the cards a half-finished mission still owes). arsenal has
+# no placement/act/scenario layer, so those halves are dropped -- everything
+# below reads only $PASSED/$INPROG/$STATE and level_path/level_nq, all bound
+# above. every write is a same-directory rename: the tether can cut power
+# between a truncate and a write, and a half-written ledger is worse than none.
+_ledger_add() { # FILE ID
+	mkdir -p "$STATE" 2>/dev/null || return 0
+	ledger_put "$1" _ledger_with "$1" "$2"
+	return 0
+}
+_ledger_with() { { cat "$1" 2>/dev/null; echo "$2"; } | sort -u; }
+level_passed()    { _ledger_add "$PASSED" "$1"; inprog_clear "$1"; }
+level_is_passed() { grep -qxF -- "$1" "$PASSED" 2>/dev/null; }
+# which briefs have been read. the brief is the mission's teaching page, so it
+# is owed until it has been on screen once -- not merely until a place exists
+# on disk: keying it off the in-progress record skipped it for anyone whose
+# first run stopped before a card was answered. learn/learn's model.
+level_briefed()    { _ledger_add "$BRIEFED" "$1"; }
+level_is_briefed() { grep -qxF -- "$1" "$BRIEFED" 2>/dev/null; }
+# the first mission whose boss has not yet fallen -- where a bare `arsenal
+# learn` resumes, instead of always restarting at 01.
+resume_target()   { for _id in $(level_ids); do level_is_passed "$_id" || { printf '%s\n' "$_id"; return 0; }; done; return 1; }
+
+# one file per level, holding the cards it still owes you: quitting a mission
+# mid-way used to reshuffle and re-ask the whole thing next run. one line,
+# rewritten after each answer: <fingerprint> <right> <answered> <cards to ask>...
+_inprog_file() { printf '%s.%s\n' "$INPROG" "$1"; }
+# the level's CONTENT, not its name: an edited level renumbers its cards, and
+# resuming into the old numbering would ask a card the file no longer has.
+level_fp() { md5sum 2>/dev/null < "$(level_path "$1")" | cut -d' ' -f1; }
+inprog_save() { # ID FP RIGHT ANSWERED REMAINING...
+	local f; f=$(_inprog_file "$1"); shift
+	mkdir -p "$STATE" 2>/dev/null || return 0
+	ledger_put "$f" printf '%s\n' "$*"
+	return 0
+}
+inprog_clear() { rm -f "$(_inprog_file "$1")" 2>/dev/null; return 0; }
+# sets INPROG_LEFT/RIGHT/DONE, or returns 1 with nothing to resume. every field
+# is proved before any of it is believed -- a truncated, stale or hand-edited
+# place starts the level over rather than indexing past its end.
+inprog_load() { # ID FP NQ
+	INPROG_LEFT=""; INPROG_RIGHT=0; INPROG_DONE=0
+	local id=$1 fp=$2 nq=$3 f line n
+	f=$(_inprog_file "$id")
+	[ -f "$f" ] || return 1
+	IFS= read -r line < "$f" 2>/dev/null || line=""
+	set -f; set -- $line; set +f
+	# three fields is a whole record: fingerprint, right, answered, nothing
+	# owed -- the place a learner standing at the boss is in, and it has to load
+	# or walking away from a boss costs the mission.
+	[ $# -ge 3 ] && [ "$1" = "$fp" ] || { inprog_clear "$id"; return 1; }
+	case "$2$3" in *[!0-9]*) inprog_clear "$id"; return 1 ;; esac
+	INPROG_RIGHT=$2; INPROG_DONE=$3
+	shift 3
+	[ $(($# + INPROG_DONE)) -eq "$nq" ] && [ "$INPROG_RIGHT" -le "$INPROG_DONE" ] \
+		|| { inprog_clear "$id"; return 1; }
+	for n; do
+		case "$n" in *[!0-9]*) inprog_clear "$id"; return 1 ;; esac
+		[ "$n" -ge 1 ] && [ "$n" -le "$nq" ] || { inprog_clear "$id"; return 1; }
+	done
+	INPROG_LEFT="$*"
+	return 0
+}
+
+# blk_load FILE INDEX -- ported from learn/learn:405 (blk_load). fills
+# Q_ANSWERS/Q_OUT/Q_STATE/Q_STATUS/Q_REF/Q_CMP/Q_HINT/Q_PROMPT the same way;
+# Q_TPL/Q_PROMPT_HI are the unrendered template and the marked-up render,
+# same roles as the fort, Q_SETUP too (the why-you-would line above the
+# prompt). dropped: Q_REFS/Q_PREDICT and every project: field -- nothing here
+# uses them yet.
+#
+# added: Q_SEED and the SEEDFN wiring (not in base learn -- base learn's
+# fixtures build one generic pool-driven tree for every question; arsenal's
+# jail has no such tree, so a card that needs one describes it itself). a
+# `seed:` line is shell code, rendered with render_tokens (no {a|b|c} pick,
+# no HI marks -- it is never shown, only run), and every seed: line in a
+# block joins into one script, same way multiple brief: lines join into one
+# paragraph. blk_load wraps that script in a shell function and points the
+# global SEEDFN at it; jail_run (lib/jail) already knows how to call SEEDFN
+# -- runs it as root, before the drop, cwd = the scratch -- so this is pure
+# wiring, no change to jail or grade. a card with no seed: sets SEEDFN empty,
+# which jail_run also already treats as "nothing to seed".
+blk_load() {
+	local blk seed
+	roll
+	seed=$(( RANDOM + $2 ))
+
+	# where the card lives, so the panel never offers this card's own line as
+	# an example of its command (lib/panel's ref_examples refuses its source).
+	Q_SRC="${1##*/}:$2"
+	blk="$TMP/blk"
+	awk -v n="$2" 'BEGIN { c = 0 } /^---$/ { c++; next } c == n' "$1" > "$blk"
+
+	Q_TPL=$(sed -n 's/^q: \{0,1\}//p' "$blk")
+	Q_PROMPT_HI=$(printf '%s\n' "$Q_TPL" | fence | render_named "$seed")
+	Q_PROMPT=$(printf '%s\n' "$Q_PROMPT_HI" | hi_strip | lit_strip)
+	Q_ANSWERS=$(sed -n 's/^a: \{0,1\}//p' "$blk" | render "$seed")
+	Q_OUT=$(sed -n 's/^out: \{0,1\}//p' "$blk" | render "$seed" | head -1)
+	Q_STATE=$(sed -n 's/^state: \{0,1\}//p' "$blk" | render "$seed")
+	Q_STATUS=$(sed -n 's/^status: \{0,1\}//p' "$blk" | head -1)
+	Q_PRE=$(sed -n 's/^pre: \{0,1\}//p' "$blk" | render "$seed" | head -1)
+	Q_REF=$(sed -n 's/^ref: \{0,1\}//p' "$blk" | head -1)
+	Q_CMP=$(sed -n 's/^cmp: \{0,1\}//p' "$blk" | head -1)
+	Q_HINT=$(sed -n 's/^hint: \{0,1\}//p' "$blk" | render_named "$seed" | head -1)
+	Q_SETUP=$(sed -n 's/^setup: \{0,1\}//p' "$blk" | render_named "$seed")
+
+	Q_SEED=$(sed -n 's/^seed: \{0,1\}//p' "$blk" | render_tokens)
+
+	# inject the live lab address. the servers get a fresh loopback port each
+	# run, so the target can only be a token the card carries -- @url@/@port@ for
+	# the web target, @aurl@/@aport@ for the auth target -- filled here from the
+	# lab vars (empty when no lab is up; a non-lab card has no such token, so
+	# this is a no-op for it). # is the sed delimiter: a url has slashes.
+	_ls="s#@weburl@#${LAB_URL}#g;s#@authurl@#${LAB_AURL}#g;s#@webport@#${LAB_PORT}#g;s#@authport@#${LAB_APORT}#g"
+	Q_PROMPT_HI=$(printf '%s' "$Q_PROMPT_HI" | sed "$_ls")
+	Q_PROMPT=$(printf '%s' "$Q_PROMPT" | sed "$_ls")
+	Q_ANSWERS=$(printf '%s\n' "$Q_ANSWERS" | sed "$_ls")
+	Q_OUT=$(printf '%s' "$Q_OUT" | sed "$_ls")
+	Q_HINT=$(printf '%s' "$Q_HINT" | sed "$_ls")
+	Q_SETUP=$(printf '%s' "$Q_SETUP" | sed "$_ls")
+	Q_SEED=$(printf '%s' "$Q_SEED" | sed "$_ls")
+
+	if [ -n "$Q_SEED" ]; then
+		eval "_card_seed() {
+$Q_SEED
+}"
+		SEEDFN=_card_seed
+	else
+		SEEDFN=
+	fi
+
+	[ -n "$Q_PROMPT" ]
+}
+
+# ---- the question loop --------------------------------------------------
+# ported from learn/learn (ask), and held to the same rules: a miss in learn
+# mode is quiet, graded once, and the card stays until you write it, with each
+# miss earning the ? panel more -- the hint, the shape, the answer (rescue_text,
+# lib/coach). it used to take one try and print the answer, the opposite of the
+# school it follows. `?` opens the hint panel and Tab the reference page for
+# the card's tool, either key again closing it -- the fort's two panels.
+# ref_panel_text ANSWER -- the Tab panel, held to the fort's contract
+# (learn/lib/explain): a card, not the page. the name and usage of every
+# command the answer runs (the card's ref: first) and its one-line summary;
+# the rows for the flags this answer types, pinned with a `>`; then, as the
+# room allows, two example lines from other cards (lib/panel), the shell
+# syntax the answer uses (lib/panel), and the remaining rows, cut with a count
+# that names the whole page. never the card's own answer: busybox pages list
+# flags, but arsenal pages list whole command lines, so a row that IS an
+# accepted answer would hand it over -- the panel drops it, and the examples
+# refuse this card's lines the same way. the prose stays on `arsenal learn ref`.
+ref_panel_text() {
+	local refs r n each left rows head pinned syn ex budget=${PANEL_ROWS:-0} w=${TERM_COLS:-${COLS:-80}}
+	[ -n "${Q_REF:-}" ] && [ -f "$REF/$Q_REF" ] || { note "no reference for this one"; return 0; }
+	refs=$(_panel_refs "$1")
+	n=$(printf '%s\n' "$refs" | grep -c .)
+	printf '%s\n' "$1" | answer_flags > "$TMP/panel.flags"
+	printf '%s\n' "${Q_ANSWERS:-}" > "$TMP/panel.ans"
+	printf '%s\n' "$1" > "$TMP/panel.line"
+	head=""; pinned=""
+	for r in $refs; do
+		head="${head:+$head
+}$(_panel_card "$r" head)"
+		pinned="$pinned$(_panel_card "$r" pinned)"
+	done
+	syn=$(explain_syntax "$1" "" 1) || syn=
+	ex=$(ref_examples "$Q_REF" "${Q_ANSWERS:-}" "" "$(_answer_pins "$Q_REF")") || ex=
+	# the fort's budget, in the fort's order: the names and pinned rows always
+	# show, a row per page is held for its other rows, then the syntax and the
+	# examples each fit whole or not at all, and what is left of the rows is
+	# split evenly between the pages.
+	each=0
+	if [ "$budget" -gt 0 ]; then
+		left=$(( budget - $(printf '%s\n' "$head" | _prows "$w") - n ))
+		[ -z "$pinned" ] || left=$(( left - $(printf '%s' "$pinned" | _prows "$w") ))
+		rows=0; [ -z "$syn" ] || rows=$(( 1 + $(printf '%s\n' "$syn" | _prows "$w") ))
+		if [ "$rows" -le "$left" ]; then left=$(( left - rows )); else syn=; fi
+		if [ -n "$ex" ]; then
+			rows=$(printf '%s\n' "$ex" | _prows "$w")
+			if [ "$rows" -le "$left" ]; then left=$(( left - rows )); else ex=; fi
+		fi
+		each=$(( (left + n) / n )); [ "$each" -ge 1 ] || each=1
+	fi
+	printf '%s\n' "$head"
+	for r in $refs; do
+		_panel_card "$r" pinned
+		_panel_card "$r" "$each"
+	done
+	[ -n "$ex" ] && printf '%s\n' "$ex"
+	[ -n "$syn" ] && printf '  %sshell syntax%s\n%s\n' "$U" "$N" "$syn"
+	return 0
+}
+
+# _answer_pins CMD -- the flags the answer passes CMD, space-separated: what
+# ref_examples puts first, as the fort's pin_keys does for a busybox page.
+_answer_pins() { awk -v c="$1" '$1 == c { printf "%s ", $2 }' "$TMP/panel.flags" 2>/dev/null; }
+
+# _panel_refs ANSWER -- the pages the panel opens: the card's ref:, then the
+# commands the answer runs, deduplicated, and only the ones with a page.
+_panel_refs() {
+	{ printf '%s\n' "$Q_REF"; printf '%s\n' "$1" | answer_cmds; } |
+		awk -v r="$REF" 'NF && !seen[$1]++ { f = r "/" $1; if ((getline j < f) >= 0) { close(f); print $1 } }'
+}
+
+# _panel_card CMD head|pinned|MAX -- one part of a command's card: the name
+# line and summary, the pinned rows, or up to MAX of the other rows (0 all),
+# the last row spent saying how many were cut. a row's keys are its dashed
+# words, as the fort keys them; a key matches an answer's flag with any
+# `=value` taken off both, so --format=raw-md5 pins the --format=TYPE row. an
+# arsenal row can be a whole usage (gobuster `dir -u URL -w LIST` beside
+# `vhost -u URL -w LIST`), so it pins only when the answer passes EVERY flag
+# in it, types its subcommand word if it leads with one, and uses its && or |
+# if it chains commands.
+_panel_card() {
+	_ref_rows "$REF/$1" |
+	awk -v c="$1" -v max="$2" -v cols="${TERM_COLS:-${COLS:-80}}" -v rc="${REF_CMD:-learn ref}" \
+	    -v fl="$TMP/panel.flags" -v an="$TMP/panel.ans" -v al="$TMP/panel.line" \
+	    -v B="$B" -v N="$N" -v D="$D" -v C="$C" '
+		function pad(s, w,   r) { r = s; while (length(r) < w) r = r " "; return r }
+		function norm(s) { gsub(/[ \t]+/, " ", s); sub(/^ /, "", s); sub(/ $/, "", s); return s }
+		function bare(k) { sub(/=.*/, "", k); return k }
+		function clip(s, w) {
+			if (w < 4 || length(s) <= w) return substr(s, 1, w < 1 ? 0 : w)
+			s = substr(s, 1, w - 2); sub(/[ ,][^ ,]*$/, "", s)
+			sub(/[ .,|]+$/, "", s); return s ".."
+		}
+		function typed(s) { gsub(/[A-Z][A-Z_0-9]+/, D "&" C, s); return C s N }
+		function pinned(f,   t, k, i, j, hit) {
+			k = split(f, t, /[ ,]+/); hit = 0; j = 1
+			if (t[1] == c) j = 2
+			# a row that chains commands is that whole chain, not its flags
+			if (match(f, /&&|\|\||[|;]/) && !index(aline, substr(f, RSTART, RLENGTH))) return 0
+			# a leading lowercase word is a subcommand: the answer must type it
+			if (j <= k && t[j] ~ /^[a-z][a-z0-9-]*$/ && !(t[j] in aw)) return 0
+			for (i = j; i <= k; i++) if (t[i] ~ /^-./) {
+				if (!(bare(t[i]) in pin)) return 0
+				hit = 1
+			}
+			return hit
+		}
+		function row(p, f, d,   w) {
+			w = (length(f) > fw ? length(f) + 2 : fw + 2)
+			if (d == "") printf "%s%s%s%s\n", p, C, f, N
+			else printf "%s%s%s%s%s\n", p, C, pad(f, w), N, clip(d, cols - w - 4)
+		}
+		BEGIN {
+			while ((getline l < fl) > 0) { split(l, t, " "); if (t[1] == c) pin[bare(t[2])] = 1 }
+			while ((getline l < an) > 0) if (norm(l) != "") ans[norm(l)] = 1
+			while ((getline l < al) > 0) { aline = aline " " l; k = split(l, t, " "); for (i = 1; i <= k; i++) aw[t[i]] = 1 }
+		}
+		{ line[NR] = $0 }
+		END {
+			for (i = 2; i <= NR; i++) {
+				l = line[i]
+				if (l ~ /^Usage:/) { usage = substr(l, 8); continue }
+				if (l == "") { blank = 1; if (para != "") done = 1; continue }
+				# the summary is the first sentence of the first prose paragraph:
+				# arsenal pages wrap their prose, so its first LINE stops
+				# mid-clause where a fort page ends a sentence.
+				if (l !~ /^\t[^\t]/) { if (blank && !done) para = para (para == "" ? "" : " ") l; continue }
+				sub(/^\t/, "", l); f = l; d = ""
+				if (match(l, /\t+/)) { f = substr(l, 1, RSTART - 1); d = substr(l, RSTART + RLENGTH) }
+				gsub(/`/, "", f); gsub(/`/, "", d)
+				if (norm(f) in ans) continue          # the answer itself
+				if (pinned(f)) { np++; PF[np] = f; PD[np] = d }
+				else { n++; F[n] = f; Dd[n] = d }
+				if (length(f) > fw && length(f) <= 16) fw = length(f)
+			}
+			summary = para
+			if (match(summary, /[.!?]( |$)/)) summary = substr(summary, 1, RSTART)
+			gsub(/`/, "", summary)
+			gsub(/[ \t]+/, " ", usage)
+			if (usage == c) usage = ""
+			else if (index(usage, c " ") == 1) usage = substr(usage, length(c) + 2)
+			if (max == "head") {
+				if (usage == "") printf "  %s%s%s\n", B, c, N
+				else printf "  %s%s%s  %s\n", B, c, N, typed(clip(usage, cols - length(c) - 6))
+				if (summary != "") print "  " clip(summary, cols - 4)
+				exit
+			}
+			if (max == "pinned") { for (i = 1; i <= np; i++) row("> ", PF[i], PD[i]); exit }
+			max += 0
+			shown = (max == 0 || n <= max ? n : max - 1)
+			for (i = 1; i <= shown; i++) row("  ", F[i], Dd[i])
+			if (n > shown) printf "  %s+%d more -- %s %s%s\n", D, n - shown, rc, c, N
+		}'
+}
+
+# show_ref TOOL -- print a whole reference page, framed and coloured. `arsenal learn ref TOOL`
+# and the non-terminal Tab fallback both use it; the interactive Tab opens the
+# panel above instead.
+show_ref() {
+	local _c=${1:-}
+	[ -n "$_c" ] || { ref_index; return 0; }
+	# a tool name, never a path: ../ would page any file the user can read.
+	case "$_c" in */*|.*) echo "arsenal learn: no reference for '$_c'" >&2; return 1 ;; esac
+	if [ ! -f "$REF/$_c" ]; then
+		echo "arsenal learn: no reference for '$_c'" >&2
+		echo "try: sh ~/tools/arsenal $_c   (its recipe playbook)" >&2
+		return 1
+	fi
+	ref_page "$REF/$_c"
+}
+
+# ref_summaries PAGE... -- "tool<TAB>summary" a page, in one awk: the one
+# description line of a tool's page, the first non-empty line after the Usage
+# line (line 1 is the name, line 2 the usage). ref_summary TOOL is one of them.
+ref_summaries() {
+	awk 'function out() { if (n != "") print n "\t" s }
+		FNR == 1 { out(); n = FILENAME; sub(/.*\//, "", n); u = 0; s = ""; next }
+		s != "" { next }
+		/^Usage:/ { u = 1; next }
+		u && NF { s = $0 }
+		END { out() }' "$@" 2>/dev/null
+}
+ref_summary() { ref_summaries "$REF/$1" | cut -f2-; }
+
+# ref_index -- `arsenal learn ref` with no tool: every page there is, a line
+# each. it is the answer to "which tools does the school drill", and the list
+# of names `ref TOOL` and Tab will open.
+ref_index() {
+	hdr "ref" "every tool the school drills"
+	# a summary that would wrap is cut back to a whole word: on a phone the
+	# list is read down its left edge, and a wrapped line breaks that edge
+	ref_summaries "$REF"/* | awk -F'\t' -v W="$W" -v N="$N" -v w="${TERM_COLS:-80}" '
+		{ n[NR] = $1; s[NR] = $2; if (length($1) > m) m = length($1) }
+		END {
+			r = w - m - 4
+			for (i = 1; i <= NR; i++) {
+				t = s[i]
+				if (length(t) > r) { t = substr(t, 1, r); sub(/ [^ ]*$/, "", t) }
+				printf "  %s%s%s %s\n", W, sprintf("%-" m "s", n[i]), N, t
+			}
+		}'
+	note "arsenal learn ref TOOL opens one"
+}
+
+# explain LINE -- break a tool line into its pieces, the mirror of the fort's
+# `learn explain`: each carried tool it names with the one-line summary from its
+# page, the fort words it leans on in plain language, and any bash-only
+# construct that would stop it running in this ash. a tool with no page here is
+# not named (the school lists what it drills); a line of pure shell says so.
+explain() {
+	[ $# -ge 1 ] || die "usage: arsenal learn explain 'TOOL LINE'"
+	local line="$*" c cmds pad gl bs
+	cmds=$(printf '%s\n' "$line" | answer_cmds | awk 'NF' | sort -u \
+		| while read -r c; do [ -f "$REF/$c" ] && printf '%s\n' "$c"; done)
+	hdr "explain" "what each piece is"
+	if [ -n "$cmds" ]; then
+		pad=$(printf '%s\n' "$cmds" | awk '{ if (length > m) m = length } END { print m + 0 }')
+		printf '%s\n' "$cmds" | while read -r c; do
+			printf "  %s%-${pad}s%s %s\n" "$W" "$c" "$N" "$(ref_summary "$c")"
+		done
+	else
+		printf '  %sno carried tool with a page here -- this is plain shell%s\n' "$D" "$N"
+		note "arsenal learn ref shows every tool the school drills"
+	fi
+	gl=$(gloss_rows "$line" 6)
+	[ -n "$gl" ] && { echo; printf '  %swords%s\n' "$U" "$N"
+		printf '%s\n' "$gl" | while IFS= read -r _r; do printf '  %s%s%s\n' "$D" "$_r" "$N"; done; }
+	bs=$(bashism_scan "$line")
+	[ -n "$bs" ] && { echo; printf '  %snot in this shell%s\n' "$U" "$N"
+		printf '%s\n' "$bs" | while IFS="$(printf '\t')" read -r _l _g; do
+			printf '  %s%-10s%s %s\n' "$D" "$_l" "$N" "$_g"; done; }
+	return 0
+}
+
+ask() {   # ask LEVEL INDEX ; returns 0 right, 1 wrong, 2 quit, 3 show the brief
+	local key input rc _m _said _lim tries=0
+	blk_load "$(level_path "$1")" "$2" || return 1
+	key=$(card_key "$1" "$2" "$Q_TPL")
+	# back from the brief it is the same card, still owed (the fort's ask)
+	[ "${ASK_AGAIN:-}" = "$1/$2" ] && tries=${ASK_TRIES:-0}
+	ASK_AGAIN= ASK_TRIES=
+
+	ED_OPEN= Q_WHY= Q_MISSES=$tries
+	# the card under the status bar, in a function the editor can have drawn
+	# again whole when the screen changes size under it (the fort's ask)
+	_ask_body() {
+		# rows above the answer line, counted as printed, so the panel fits under it
+		Q_ROWS=3
+		if [ -n "${Q_SETUP:-}" ]; then
+			_said=$(printf '%s\n' "$Q_SETUP" | say)
+			printf '%s\n' "$_said" | hi_expand; echo
+			Q_ROWS=$(( Q_ROWS + 1 + $(printf '%s\n' "$_said" | hi_strip | _prows "${COLS:-80}") ))
+		fi
+		# wrapped while fenced, between words, and its rows counted as drawn
+		# (the fort's ask): unwrapped, a narrow screen broke it mid-word
+		_said=$(printf '%s\n' "$Q_PROMPT_HI" | wrap $(( COLS < 78 ? COLS - 2 : 76 )) | sed -e 's/ *$//' -e '/./s/^/  /')
+		printf '%s\n' "$_said" | hi_expand | lit_expand
+		Q_ROWS=$(( Q_ROWS + $(printf '%s\n' "$_said" | hi_strip | lit_strip | _prows "${COLS:-80}") ))
+		if [ "$MODE" = learn ]; then
+			# counted as drawn: on a narrow screen the second one takes two rows
+			_said=$(if chord_card; then note "write the keys as words, like ctrl-x y -- enter checks it"
+				else note "type the command, enter checks it"; fi
+				note "? enter: hint${SEP}tab: ref${ASK_BRIEF:+${SEP}brief: the lesson}${SEP}quit: leave")
+			printf '%s\n' "$_said"
+			Q_ROWS=$(( Q_ROWS + $(printf '%s\n' "$_said" | _prows "${TERM_COLS:-80}") ))
+		fi
+	}
+	_ask_repaint() {
+		local _c=$CLOCK_PID
+		[ -z "$_c" ] || clock_stop
+		cls; statusbar_again; _ask_body
+		[ -z "$_c" ] || _clock_child $(( ED_DEADLINE - $(date +%s) ))
+	}
+	local ED_REPAINT=_ask_repaint
+	_ask_body
+	# a meta reply (?, blank, tab) re-asks the same line: wipe its echo so the
+	# prompt keeps its place. only on a real terminal, for the vi editor's line.
+	_meta_clear() { [ -t 0 ] && [ -t 1 ] && [ "${_csi:-1}" = 1 ] \
+		&& printf '\033[%dA\r\033[J' "${ED_ROWS_USED:-1}"; return 0; }
+
+	case "$MODE" in
+		boss) _lim=$(card_clock "$BOSS_LIMIT"); ED_DEADLINE=$(( $(date +%s) + _lim )) ;;
+		*)    ED_DEADLINE= ;;
+	esac
+	while :; do
+		if [ "$MODE" = boss ]; then
+			# thirty seconds: long enough to type what you know, too short to
+			# look it up -- the editor is here, but the hint and reference are not.
+			clock_read "$_lim"; rc=$?
+			[ "$rc" = 3 ] && return 2
+			if [ "$rc" != 0 ]; then
+				[ -t 0 ] || echo
+				no "out of time."
+				reveal "$(printf '%s\n' "$Q_ANSWERS" | head -1)"
+				card_grade "$key" 0
+				return 1
+			fi
+			input=$(printf '%s' "$CLOCK_LINE" | tr -d '\t')
+		else
+			# full vi-mode line editing with the Tab reference panel, on a
+			# terminal; a plain read when stdin is not one (the build's checks).
+			read_line || return 2
+			input="$REPLY_LINE"
+		fi
+
+		case "$input" in
+			quit) return 2 ;;
+			'')   _meta_clear; continue ;;
+			'?'|hint|help)
+				if [ "$MODE" != learn ]; then note "no hints under the clock."
+				elif [ -t 0 ] && [ "$_csi" = 1 ]; then
+					if [ "$ED_OPEN" = hint ]; then ED_OPEN=; else ED_OPEN=hint; fi
+					_meta_clear
+				else
+					if [ -n "${Q_HINT:-}" ]; then note "$(printf '%s' "$Q_HINT" | hi_expand "$D")"
+					else note "no hint. try: arsenal learn ref $Q_REF"; fi
+					rescue_text "$Q_MISSES" | while IFS= read -r _m; do note "$_m"; done
+				fi
+				continue ;;
+			# a word in the question nobody explained: one plain line, here
+			'what '*)
+				note "$(what_says "${input#what }")"
+				continue ;;
+			brief)
+				if [ "$MODE" = learn ] && [ -n "${ASK_BRIEF:-}" ]; then
+					ASK_AGAIN="$1/$2" ASK_TRIES=$tries
+					return 3
+				fi
+				note "no brief here${SEP}try: arsenal learn brief N"
+				continue ;;
+			"$E_TAB"|man|tab)
+				if [ "$MODE" != learn ]; then note "no reference under the clock."
+				elif [ -t 0 ] && [ "$_csi" = 1 ]; then
+					if [ "$ED_OPEN" = ref ]; then ED_OPEN=; else ED_OPEN=ref; fi
+					_meta_clear
+				else show_ref "$Q_REF"; fi
+				continue ;;
+		esac
+		# a key chord has more than one spelling: ctrl+g, Ctrl-G and ^g are
+		# the same two keys as the card's ctrl-g.
+		chord_card && input=$(chord_norm "$input")
+
+		if correct "$input"; then
+			# right after a miss is still the miss it was -- the fort's rule
+			[ "$tries" -gt 0 ] && { ok "correct${SEP}${D}counted as a miss${N}"; return 1; }
+			card_grade "$key" 1
+			# the card's SRS mastery after this pass -- NOT which grading tier it took.
+			# 2 = mastered (held), 1 = learning, 0/unseen = just start.
+			case $(card_tier "$key") in
+				2) _m="  ${D}mastered${N}" ;;
+				1) _m="  ${D}learning${N}" ;;
+				*) _m= ;;
+			esac
+			ok "correct${_m}"
+			[ "$MODE" = learn ] && coach_right "$input" 2>/dev/null
+			return 0
+		fi
+
+		# graded once, on the first miss -- not once per try
+		[ "$tries" = 0 ] && card_grade "$key" 0
+		tries=$((tries + 1)); Q_MISSES=$tries
+		if [ "$MODE" != learn ]; then
+			no "wrong"
+			reveal "$(printf '%s\n' "$Q_ANSWERS" | head -1)"
+			return 1
+		fi
+		# learn mode: the miss is quiet and the card stays until you write it.
+		# the diagnosis waits under ? -- except on a chord, where the command
+		# walker would read ctrl-g as a program it "wants to run".
+		if chord_card; then Q_WHY=
+		else Q_WHY=$(coach_miss "$input" 2>/dev/null); fi
+		_meta_clear
+		_said=$(rescue_note "$tries")
+		if [ -n "$_said" ] && [ -t 0 ]; then
+			note "$_said"
+			Q_ROWS=$(( Q_ROWS + 1 ))
+		fi
+	done
+}
+
+# chord_card -- the card's answer is keys to press (ctrl-g c), not a command.
+chord_card() { case "$(printf '%s\n' "$Q_ANSWERS" | head -1)" in ctrl-*) return 0 ;; esac; return 1; }
+
+# chord_norm LINE -- a chord as the cards write it: lower case, ctrl- joined by
+# a dash. ctrl+g, Ctrl-G, CTRL g, ^g and C-g all come out ctrl-g.
+chord_norm() {
+	printf '%s\n' "$1" | tr 'A-Z' 'a-z' | sed -e 's/ctrl *[-+ ] *\(.\)/ctrl-\1/g' \
+		-e 's/\^\(.\)/ctrl-\1/g' -e 's/\(^\| \)c-\(.\)/\1ctrl-\2/g' -e 's/  */ /g' -e 's/^ //;s/ $//'
+}
+
+# pick COUNT distinct numbers from 1..MAX, in random order -- verbatim from
+# learn/learn:642.
+shuffle_n() {
+	seq 1 "$1" | awk -v s="$RANDOM" 'BEGIN { srand(s) } { print rand() "\t" $0 }' |
+		sort -n | cut -f2 | head -n "$2"
+}
+
+boss_limit() { echo $(( 30 + $(level_no "$1") / 3 )); }
+
+# boss_round ID -- five questions from the level just finished, no hints,
+# four of five to pass. ported from learn/learn:651, cut down the same way
+# ask() was: no splash-screen clock ticker (that lives in lib/edit), just a
+# plain timed read per question via ask()'s own boss branch.
+boss_round() {
+	local id=$1 bname nq n right=0 asked=0 rc k=0
+	bname=$(level_field "$id" boss)
+	nq=$(level_nq "$id")
+	# returning 0 here marked the mission passed with no boss fought. loud
+	# instead, as the fort's; selftest fails the same two shapes at build time.
+	[ -n "$bname" ] || die "level $id has no boss: line"
+	[ "$nq" -ge 5 ] || die "level $id has $nq questions -- a boss draws 5"
+
+	BOSS_LIMIT=$(boss_limit "$id")
+	# the fort's splash, byte for byte: its own screen between two red bars,
+	# red because red is the thing that can go against you.
+	cls
+	echo
+	printf '%s%s%s\n' "$R$B" "$BANNER" "$N"
+	printf '  %sBOSS%s  %s%s%s%s\n' "$R$B" "$N" "$B" "$bname" "$N" \
+		"$(printf '%*s' $(( COLS > 40 ? COLS - 32 - ${#bname} : 1 )) '')${D}${BOSS_LIMIT}s  pass: 4 of 5${N}"
+	level_field "$id" flavor | say
+	printf '%s%s%s\n' "$R" "$BANNER" "$N"
+	note "no hints. no reference. the clock does not stop."
+	pause_card || return 2
+
+	MODE=boss
+	for n in $(shuffle_n "$nq" 5); do
+		k=$((k + 1))
+		cls
+		statusbar "BOSS: $bname" "no hints" "$k" 5 "$right"
+		ask "$id" "$n"; rc=$?
+		[ "$rc" = 2 ] && { MODE=learn; return 2; }
+		[ "$rc" = 0 ] && right=$((right + 1))
+		asked=$((asked + 1))
+		pause_card || { MODE=learn; return 2; }
+	done
+	MODE=learn
+
+	cls
+	if [ "$right" -ge 4 ]; then
+		statusbar "BOSS: $bname" "defeated" "$right" 5 ""
+		printf '\n  %s%s falls.%s  %s of %s.\n' "$G$B" "$bname" "$N" "$right" "$asked"
+		return 0
+	fi
+	statusbar "BOSS: $bname" "held" "$right" 5 ""
+	printf '\n'
+	no "$bname holds. $right of 5 -- need 4."
+	return 1
+}
+
+# base_note ID -- every mission leans on the base course, and its `base: N`
+# header names the base level that teaches what its answers are built from
+# (01 drives abduco, which base level 16 introduces). when the base school's
+# own ledger has not seen that level fall, say so on the brief -- a note,
+# never a lock: someone who knows the shell already should not be held back.
+base_note() {
+	local b
+	b=$(level_field "$1" base)
+	[ -n "$b" ] || return 0
+	grep -q "^0*$b-" "${XDG_STATE_HOME:-$HOME/.local/state}/learn/passed" 2>/dev/null && return 0
+	note "best after base level $b -- learn $b teaches what this one uses"
+}
+
+# run_level ID -- ported from learn/learn:707, cut down: no act overlay, no
+# scenario/project unlocks (arsenal has none). the in-progress ledger and the
+# boss-fall -> passed write ARE kept: a half-finished mission resumes at the
+# cards it still owes, and a mission whose boss falls is recorded so a bare
+# `arsenal learn` moves on to the next one.
+run_level() {
+	local id=$1 nq i k right=0 total=0 rc lname lsub fp order rest
+	nq=$(level_nq "$id")
+	[ "$nq" -gt 0 ] || { note "mission $id has no questions yet"; return 0; }
+	lname=$(level_field "$id" name)
+	lsub="mission $(level_no "$id")"
+	fp=$(level_fp "$id")
+	level_jail "$id"
+
+	# the brief teaches once, on its own screen; after that the header alone, so
+	# a resume is the questions, not the lecture. `arsenal learn brief N`
+	# reprints it.
+	if ! level_is_briefed "$id"; then
+		cls
+		hdr "$lname" "$lsub  ${nq} questions"
+		level_field "$id" brief | say
+		echo
+		base_note "$id"
+		note "next: $nq cards, then a boss -- 4 of 5 under a $(boss_limit "$id")s clock"
+		level_briefed "$id"
+		pause_card || return 2
+	fi
+	# a resumed mission keeps its order and its score and goes straight to the
+	# cards still owed. the first time through they come as written, easy to
+	# hard; once the boss has fallen, shuffled -- the fort's rule.
+	if inprog_load "$id" "$fp" "$nq"; then
+		order=$INPROG_LEFT; right=$INPROG_RIGHT; total=$INPROG_DONE
+		lsub="$lsub  resumed"
+	elif level_is_passed "$id"; then
+		order=$(shuffle_n "$nq" "$nq")
+	else
+		order=$(seq 1 "$nq")
+	fi
+	k=$total
+	inprog_save "$id" "$fp" "$right" "$total" $order
+
+	while :; do
+		set -f; set -- $order; set +f
+		[ $# -gt 0 ] || break
+		i=$1; shift; rest="$*"
+		k=$((k + 1))
+		cls
+		statusbar "$lname" "$lsub" "$k" "$nq" "$right"
+		ASK_BRIEF=1 ask "$id" "$i"; rc=$?
+		# `brief` typed at the card: the teaching page, then the same card
+		if [ "$rc" = 3 ]; then
+			cls
+			hdr "$lname" "$lsub  the brief again"
+			level_field "$id" brief | say
+			pause_card || return 2
+			k=$((k - 1))
+			continue
+		fi
+		# quitting mid-card leaves it owed: the place on disk still has it at
+		# the head, because it was never answered.
+		[ "$rc" = 2 ] && return 2
+		[ "$rc" = 0 ] && right=$((right + 1))
+		total=$((total + 1))
+		order=$rest
+		inprog_save "$id" "$fp" "$right" "$total" $order
+		pause_card || return 2
+	done
+	# keep the record in its terminal shape -- everything answered, nothing
+	# owed -- so a boss walked away from resumes AT the boss, not the whole
+	# mission. level_passed (on a win) is the only thing that clears it.
+	inprog_save "$id" "$fp" "$right" "$total"
+
+	cls
+	statusbar "$lname" "$lsub" "$total" "$nq" "$right"
+	printf '\n  %s%s/%s%s\n' "$B" "$right" "$total" "$N"
+	note "next: the boss -- 4 of 5, no hints"
+	pause_card || return 2
+
+	while :; do
+		boss_round "$id"; rc=$?
+		[ "$rc" = 0 ] && { level_passed "$id"; return 0; }
+		[ "$rc" = 2 ] && return 2
+		# a fallen learner gets straight back in, or back out -- the fort's
+		# choice. EOF (a probe, a closed pipe) declines, so nothing hangs.
+		printf '  %sretry the boss? [y/N]%s ' "$D" "$N"
+		IFS= read -r k 2>/dev/null || k=""
+		case "$k" in y|Y|yes) echo; continue ;; esac
+		return "$rc"
+	done
+}
+
+# review [N] -- the due cards (soonest first), or the weakest when nothing is
+# due, N at a time. ported from learn/learn:852, minus the scenario branch:
+# every arsenal key is a plain <level>/<idx>#<template>. the one thing base
+# learn's review never had to do -- restage the jail when the queue crosses
+# into a new level -- arsenal must, because a level's tools are staged once per
+# level, not per answer; without it a run-graded card from one mission would be
+# judged in another mission's jail.
+review() {
+	local n=${1:-20} line key lvl rest idx rc sub=due nc k=0 seenlvl=
+	[ -s "$CARDS" ] || { note "no cards yet -- answer some missions first"; return 0; }
+	cards_due | head -n "$n" > "$TMP/rev"
+	nc=$(grep -c . "$TMP/rev")
+	if [ "$nc" -eq 0 ]; then
+		sub=weakest
+		note "nothing due -- the weakest cards instead."
+		cards_sort_weak < "$CARDS" | head -n "$n" > "$TMP/rev"
+		nc=$(grep -c . "$TMP/rev")
+	fi
+	[ "$nc" -gt 0 ] || { note "nothing to review."; return 0; }
+	# the list is read on fd 3 because ask() owns stdin.
+	while IFS= read -r line <&3; do
+		key=$(printf '%s\n' "$line" | cut -f1)
+		lvl=${key%%/*}; rest=${key#*/}; idx=${rest%%#*}
+		[ -f "$(level_path "$lvl")" ] || continue
+		# a card whose template no longer matches its block is stale -- the file
+		# was edited since. skip it rather than ask the wrong thing. rebuild the
+		# key through card_key and compare whole keys: the stored tpl is already
+		# card_key's backtick/tab-stripped form, so comparing Q_TPL raw would
+		# call every marked-up card stale and skip it. (only Q_TPL is read here,
+		# which is roll-independent, so the pre-jail load is safe.)
+		blk_load "$(level_path "$lvl")" "$idx" >/dev/null 2>&1 || continue
+		[ "$(card_key "$lvl" "$idx" "$Q_TPL")" = "$key" ] || continue
+		# restage the jail on entering a new level (see the header note).
+		[ "$lvl" = "$seenlvl" ] || { level_jail "$lvl"; seenlvl=$lvl; }
+		k=$((k + 1))
+		cls
+		statusbar "review" "$sub" "$k" "$nc" ""
+		ask "$lvl" "$idx"; rc=$?
+		[ "$rc" = 2 ] && return 0
+		pause_card || return 0
+	done 3< "$TMP/rev"
+}
+
+# daily -- one card from the top third of the curriculum, under boss rules (no
+# hints, the clock), the same one for everybody on a given UTC day. ported from
+# learn/learn:944; keeps the day-streak ledger. like review it stages the jail
+# itself -- nothing upstream did.
+daily() {
+	local day nl lo lvl nq idx rc
+	# label and seed must agree on "today": date +%s is UTC seconds regardless
+	# of TZ, so the label goes UTC too or the same-one-everywhere claim breaks
+	# for anyone west of UTC after 5pm.
+	day=$(date -u +%Y-%m-%d 2>/dev/null || echo today)
+	RANDOM=$(( $(date +%s 2>/dev/null || echo 0) / 86400 ))
+	nl=$(level_ids | grep -c .)
+	[ "$nl" -gt 0 ] || { no "no missions yet."; return 1; }
+	lo=$(( nl * 2 / 3 ))
+	# draw in THIS shell: a subshell re-seeds RANDOM from its own pid.
+	rnd $(( nl - lo )); lvl=$(level_ids | sed -n "$(( lo + REPLY + 1 ))p")
+	nq=$(level_nq "$lvl")
+	[ "$nq" -gt 0 ] || { no "no daily today: $lvl has no questions."; return 1; }
+	rnd "$nq"; idx=$((REPLY + 1))
+	BOSS_LIMIT=$(boss_limit "$lvl")
+	level_jail "$lvl"
+	cls
+	statusbar "daily" "$day  no hints" 1 1 ""
+	MODE=boss
+	ask "$lvl" "$idx"; rc=$?
+	MODE=learn
+	[ "$rc" = 2 ] && return 0
+	# a persistent day-streak, keyed on the UTC day NUMBER so there is no
+	# date-string math. the first daily of a new day advances or breaks it;
+	# re-opening the same day just shows what stands.
+	local dnum lastd dstreak dbest
+	dnum=$(( $(date +%s 2>/dev/null || echo 0) / 86400 ))
+	[ -f "$DAILY" ] && read -r lastd dstreak dbest < "$DAILY" 2>/dev/null || true
+	lastd=${lastd:-0}; dstreak=${dstreak:-0}; dbest=${dbest:-0}
+	if [ "$lastd" != "$dnum" ]; then
+		if [ "$rc" = 0 ]; then
+			[ "$lastd" = "$((dnum - 1))" ] && dstreak=$((dstreak + 1)) || dstreak=1
+		else
+			dstreak=0
+		fi
+		[ "$dstreak" -gt "$dbest" ] && dbest=$dstreak
+		mkdir -p "$STATE" 2>/dev/null || true
+		ledger_put "$DAILY" printf '%s %s %s\n' "$dnum" "$dstreak" "$dbest"
+	fi
+	rule
+	printf '  %sdaily %s%s  %s%s\n' "$B" "$day" "$N" \
+		"$([ "$rc" = 0 ] && echo correct || echo wrong)" \
+		"$([ "$dstreak" -ge 2 ] && printf '  %s%s-day streak%s' "$G" "$dstreak" "$N")"
+	pause_card || return 0
+}
+
+# selftest -- the authoring net. for every card: it renders, it has an answer
+# and a hint, and its OWN first listed answer grades correct (so a broken
+# out:/state:/seed/ref is caught the moment it is written). bosses are unique and
+# a bossed level has >=5 questions. tier-2 cards run their answer -- as nobody on
+# the stick (root), as the current user on a dev host (JAIL_DROP=""); either way
+# the output/state is judged, so a card that cannot pass itself fails the build.
+# runs nothing interactive.
+selftest_graded() {
+	local id nq i first bad=0 b bosses="" total _skip _m
+	for id in $(level_ids); do
+		nq=$(level_nq "$id")
+		[ "$nq" -gt 0 ] || { echo "FAIL $id: no questions"; bad=$((bad + 1)); continue; }
+		b=$(level_field "$id" boss)
+		[ -n "$b" ] || { echo "FAIL $id: no boss"; bad=$((bad + 1)); }
+		case " $bosses " in *" $b "*) echo "FAIL $id: duplicate boss '$b'"; bad=$((bad + 1)) ;; esac
+		bosses="$bosses $b"
+		[ "$nq" -ge 5 ] || { echo "FAIL $id: $nq question(s) -- a boss draws 5"; bad=$((bad + 1)); }
+		level_jail "$id"
+		i=1
+		while [ "$i" -le "$nq" ]; do
+			if ! blk_load "$(level_path "$id")" "$i"; then
+				echo "FAIL $id/$i: blk_load"; bad=$((bad + 1)); i=$((i + 1)); continue
+			fi
+			[ -n "$Q_ANSWERS" ] || { echo "FAIL $id/$i: no answer"; bad=$((bad + 1)); }
+			[ -n "$Q_HINT" ]    || { echo "FAIL $id/$i: no hint"; bad=$((bad + 1)); }
+			# a card graded on its text alone says why, from lib/lint's closed
+			# list -- the fort's rule (learn/lib/corpus). no field and no reason
+			# means nobody decided whether it could have been run instead.
+			if ! grep -qE '^(out|state|cmp|status):' "$TMP/blk"; then
+				case "$(sed -n 's/^why: \{0,1\}//p' "$TMP/blk" | head -1)" in
+					live-net|live-hw|root|interactive|conceptual|fixture-cost|primitive-cost) ;;
+					'') echo "FAIL $id/$i: ungraded and unexplained -- add out:/state:/status:/cmp: or a why:"; bad=$((bad + 1)) ;;
+					*)  echo "FAIL $id/$i: why: is not a reason lib/lint lists"; bad=$((bad + 1)) ;;
+				esac
+			fi
+			first=$(printf '%s\n' "$Q_ANSWERS" | head -1)
+			# self-consistency: the listed answer must grade correct (tier 1 path
+			# + the anti-cheat: proves ref: names a command the answer invokes).
+			if [ -n "$first" ] && ! correct "$first"; then
+				echo "FAIL $id/$i: own answer does not grade correct -- '$first'"; bad=$((bad + 1))
+			fi
+			# the Tab panel is the fort's card: it opens on the card's ref, its
+			# rows are aligned (no raw tab), and no row is an accepted answer --
+			# a reference that prints the line the card asks for is a cheat sheet.
+			if [ -f "$REF/${Q_REF:-}" ]; then
+				ref_panel_text "$first" | sed "s/$(printf '\033')\[[0-9;]*m//g" > "$TMP/st.panel"
+				! grep -q "$(printf '\t')" "$TMP/st.panel" \
+					|| { echo "FAIL $id/$i: the Tab panel has a raw tab"; bad=$((bad + 1)); }
+				[ "$(awk 'NR == 1 { print $1 }' "$TMP/st.panel")" = "$Q_REF" ] \
+					|| { echo "FAIL $id/$i: the Tab panel does not open on $Q_REF"; bad=$((bad + 1)); }
+				# each card's name line names the command, and may BE the answer
+				# (`abduco`); it is the title, not a row, so it is set aside once.
+				for _r in $(_panel_refs "$first"); do _panel_card "$_r" head | head -1; done \
+					| sed "s/$(printf '\033')\[[0-9;]*m//g" > "$TMP/st.heads"
+				_leak=$(printf '%s\n' "$Q_ANSWERS" | awk -v pf="$TMP/st.panel" -v hf="$TMP/st.heads" '
+					function norm(s) { gsub(/[ \t]+/, " ", s); sub(/^ /, "", s); sub(/ $/, "", s); return s }
+					BEGIN {
+						while ((getline l < hf) > 0) head[l]++
+						while ((getline l < pf) > 0) {
+							if (head[l] > 0) { head[l]--; continue }
+							sub(/^(  |> )/, "", l); sub(/   *.*/, "", l); row[norm(l)] = 1
+						}
+					}
+					norm($0) != "" && (norm($0) in row) { print; exit }')
+				[ -z "$_leak" ] || { echo "FAIL $id/$i: the Tab panel shows the answer -- '$_leak'"; bad=$((bad + 1)); }
+			fi
+			# tier-2 TRUTH: a listed answer matches tier 1 by text alone, so that
+			# never exercises out:/state:/tools. run the answer for real and hold
+			# its observable against the assertion -- this is what proves the
+			# fixture seed, the staged tool and the regex are actually right.
+			_skip="" _why="not on this host"
+			for _m in ${JAIL_MISSING:-}; do
+				case " $first " in *" $_m "*|*"/$_m "*|*"$_m;"*|*"$_m|"*) _skip=$_m ;; esac
+			done
+			for _m in ${JAIL_NAMESAKE:-}; do
+				case " $first " in *" $_m "*|*"/$_m "*|*"$_m;"*|*"$_m|"*) _skip=$_m; _why="here only as the host's own build, not the carried one" ;; esac
+			done
+			if [ -n "${Q_OUT:-}${Q_STATE:-}${Q_STATUS:-}" ] && [ -n "$first" ] && [ -n "$_skip" ]; then
+				echo "note $id/$i: skip run-grade -- '$_skip' $_why"
+			elif [ -n "${Q_OUT:-}${Q_STATE:-}${Q_STATUS:-}" ] && [ -n "$first" ]; then
+				_g=$(run_answer "$first"); _rc=$?
+				[ -z "${Q_OUT:-}" ]    || printf '%s\n' "$_g" | grep -qE -- "$Q_OUT" \
+					|| { echo "FAIL $id/$i: out:/$Q_OUT/ does not match what '$first' prints"; bad=$((bad + 1)); }
+				[ -z "${Q_STATE:-}" ]  || state_ok "$Q_STATE" "$_g" \
+					|| { echo "FAIL $id/$i: state:$Q_STATE not true after '$first'"; bad=$((bad + 1)); }
+				[ -z "${Q_STATUS:-}" ] || [ "$_rc" = "$Q_STATUS" ] \
+					|| { echo "FAIL $id/$i: status:$Q_STATUS but '$first' exited $_rc"; bad=$((bad + 1)); }
+			fi
+			i=$((i + 1))
+		done
+	done
+	# ---- the SRS wiring, not just card content -------------------------------
+	# the ledger these missions write must also be READ back: promoted, decayed,
+	# queued, rehomed, resumed. base learn proves this in its own selftest;
+	# arsenal wires the same engine, so it proves it the same way, in isolated
+	# state, so a broken launch hook or a lost resume fails the build too.
+	local _n _was _tab _first _fp _nq _rem _i _k
+	_n=$(now); _tab=$(printf '\t')
+	( CARDS="$TMP/sc"; SESSION_SEEN="$TMP/ss"; : > "$CARDS"; : > "$SESSION_SEEN"
+	  # mastery is two sittings, and a mastered card is not due today
+	  card_grade k 1; : > "$SESSION_SEEN"; card_grade k 1
+	  [ "$(cut -f2 "$CARDS")" = 2 ] || exit 1
+	  [ "$(cards_ndue)" = 0 ]       || exit 1
+	  # a row long past due by more than the grace window loses a rung, once
+	  printf 'k\t2\t%s\t%s\t7\t2\t0\n' "$_n" "$((_n - 30 * 86400))" > "$CARDS"
+	  cards_decay; [ "$(cut -f2 "$CARDS")" = 1 ] || exit 1
+	  _was=$(cat "$CARDS"); cards_decay; [ "$(cat "$CARDS")" = "$_was" ] || exit 1
+	) || { echo "FAIL srs: grade/decay/ndue"; bad=$((bad + 1)); }
+
+	# cards_rehome carries a moved card's reviews to its new block/template.
+	( STATE="$TMP/rst"; ROOT="$TMP/rhm"; LEVELS="$ROOT/levels"; KEYS="$TMP/rhm.keys"
+	  CARDS="$STATE/cards"; mkdir -p "$STATE" "$LEVELS"; rm -f "$KEYS"
+	  printf 'name: t\n---\nq: alpha\n---\nq: `beta` new\n---\nq: held\n' > "$LEVELS/zz-t"
+	  printf '# c\nzz-t\tbeta old\tbeta new\n' > "$ROOT/rekeys"
+	  printf 'zz-t/9#alpha\t2\t1\nzz-t/8#beta old\t1\t1\n' > "$CARDS"
+	  cards_rehome
+	  grep -q "^zz-t/1#alpha${_tab}2${_tab}1$" "$CARDS" || exit 1
+	  grep -q "^zz-t/2#beta new${_tab}1${_tab}1$" "$CARDS" || exit 1
+	) || { echo "FAIL srs: cards_rehome"; bad=$((bad + 1)); }
+
+	# every ledger rewrite goes through ledger_put (lib/cards): busybox awk
+	# exits 0 when a write fails, so a bare `> tmp && mv` on a full disk
+	# swaps the ledger for what fitted. learn's selftest proves ledger_put.
+	grep -n '> *"\$tmp"\|> *"[^"]*\.\(tmp\|t\|new\)[."]' "$AROOT/learn" "$AROOT"/lib/* \
+		| grep -v '| cat 2>/dev/null > "$f.tmp.$$"' \
+		&& { echo "FAIL ledger: a rewrite above skips ledger_put"; bad=$((bad + 1)); }
+	# exec and : are special builtins: a redirection of theirs that fails ends
+	# the shell. aimed at the state dir, they go via command (lib/cards)
+	awk '/^selftest[a-z_]*\(\) *\{/, /^}/ { next } { print FILENAME ":" FNR ": " $0 }' "$AROOT/learn" "$AROOT"/lib/* \
+		| grep -E '(^|[^[:alnum:]_])(:|exec)[[:space:]][^;&|]*>[^;&|]*\$\{?(CARDS|FUMBLES|STATE)' \
+		| grep -vE 'command (:|exec) ' \
+		&& { echo "FAIL state: a bare : or exec redirects onto the state dir, and a failed open ends arsenal learn"; bad=$((bad + 1)); }
+
+	# the in-progress ledger round-trips, and resume_target skips a passed level.
+	_first=$(level_ids | head -1)
+	if [ -n "$_first" ]; then
+		_fp=$(level_fp "$_first"); _nq=$(level_nq "$_first")
+		_rem=$(seq 2 "$_nq" | tr '\n' ' ')
+		( STATE="$TMP/rest"; PASSED="$STATE/passed"; INPROG="$STATE/inprogress"; mkdir -p "$STATE"
+		  # shellcheck disable=SC2086
+		  inprog_save "$_first" "$_fp" 1 1 $_rem
+		  inprog_load "$_first" "$_fp" "$_nq" || exit 1
+		  [ "$INPROG_RIGHT" = 1 ] && [ "$INPROG_DONE" = 1 ] || exit 1
+		  level_passed "$_first"
+		  [ ! -f "$INPROG.$_first" ] || exit 1            # passing clears the place
+		  [ "$(resume_target)" != "$_first" ] || exit 1   # and resume moves past it
+		) || { echo "FAIL srs: inprog/resume round-trip"; bad=$((bad + 1)); }
+
+		# review must ASK a marked-up card, not skip it as stale. the stored key
+		# is card_key's backtick-stripped form, so a raw-template compare would
+		# call every ``name``-marked card stale. seed a due row for a real
+		# backtick card and prove review renders it (the '? enter: hint' line only
+		# prints once a card is on screen).
+		_i=1
+		while [ "$_i" -le "$_nq" ]; do
+			blk_load "$(level_path "$_first")" "$_i" >/dev/null 2>&1 && case "$Q_TPL" in *'`'*) break ;; esac
+			_i=$((_i + 1))
+		done
+		if [ "$_i" -le "$_nq" ]; then
+			( STATE="$TMP/revst"; CARDS="$STATE/cards"; SESSION_SEEN="$TMP/revst.seen"; mkdir -p "$STATE"
+			  _k=$(card_key "$_first" "$_i" "$Q_TPL")
+			  printf '%s\t1\t%s\t%s\t1\t1\t0\n' "$_k" "$(now)" "$(( $(now) - 86400 ))" > "$CARDS"
+			  printf 'quit\n' | review 1 2>&1 | grep -q '? enter: hint'
+			) || { echo "FAIL srs: review skips a backtick card (stale-check too strict)"; bad=$((bad + 1)); }
+		fi
+		# the brief is owed until it has been shown, whatever the place ledger
+		# says: a first run quit before any answer left a place on disk, and
+		# keying the brief off that skipped the mission's teaching page.
+		( STATE="$TMP/brst"; PASSED="$STATE/passed"; INPROG="$STATE/inprogress"
+		  BRIEFED="$STATE/briefed"; CARDS="$STATE/cards"; SESSION_SEEN="$TMP/brst.seen"; mkdir -p "$STATE"
+		  # shellcheck disable=SC2046
+		  inprog_save "$_first" "$_fp" 0 0 $(seq 1 "$_nq")
+		  _o=$(printf 'quit\n' | run_level "$_first" 2>&1)
+		  jail_teardown 2>/dev/null; lab_down 2>/dev/null
+		  printf '%s\n' "$_o" | grep -qF "$(level_field "$_first" brief | head -1 | tr -d '`' | cut -c1-24)" || exit 1
+		  level_is_briefed "$_first" || exit 1
+		) || { echo "FAIL brief: a saved place skipped the mission brief"; bad=$((bad + 1)); }
+		# stats reads the ledger and the level files -- prove it runs clean on a
+		# seeded row (a broken held_scan join or leech format would error here).
+		( CARDS="$TMP/stc"; printf '%s/1#x\t2\t%s\t%s\t7\t2\t3\n' "$_first" "$(now)" "$(now)" > "$CARDS"
+		  stats_report >/dev/null 2>&1 ) || { echo "FAIL srs: stats_report errored"; bad=$((bad + 1)); }
+	fi
+
+	# every page drawn whole stays inside the screen at 80 and 40 columns,
+	# the fort's rule (learn/lib/selftest): a line of one word may not.
+	_m=$( C= N= D= B= M= LIT_ON= LIT_OFF= RULE=-
+		for _w in 80 40; do COLS=$_w TERM_COLS=$_w
+			for _c in "$REF"/*; do echo "@@ ${_c##*/} $_w"; ref_page "$_c" 2>/dev/null; done
+		done | awk '/^@@ / { c = $2; w = $3; next }
+			length > w - 1 && NF > 1 { print "FAIL ref " c " at " w ": runs past the screen: " $0 }')
+	[ -z "$_m" ] || { printf '%s\n' "$_m"; bad=$((bad + $(printf '%s\n' "$_m" | grep -c .))); }
+
+	total=$(level_ids | grep -c .)
+	echo "selftest: $total level(s), $bad problem(s)"
+	[ "$bad" = 0 ]
+}
+
+# lint -- the authoring ledger, reported never gated (a hard gate on wording
+# breeds filler, same call base learn made). single-phrasing and same-words say
+# whether a card can be memorised as a fixed string; unnamed-token whether the
+# answer needs a @token@ the prompt never shows (a lab @...port@ counts as named
+# when its @...url@ sibling is, since the url embeds the port); ungraded counts
+# the recognition-only cards (no safe local target), hintless the ones with no
+# hint. runs nothing, reads only the level files.
+lint_report() {
+	awk '
+		function norm(b,  x){ x=b; gsub(/`[^`]*`/,"",x); gsub(/@[a-z]+@/,"",x); gsub(/%[a-z]+%/,"",x); gsub(/[^a-zA-Z ]/," ",x); return tolower(x) }
+		function named(tk, q, hint,  sib){
+			if(index(q,tk)||index(hint,tk)) return 1
+			if(tk ~ /port@$/){ sib=tk; sub(/port@$/,"url@",sib); if(index(q,sib)||index(hint,sib)) return 1 }
+			return 0
+		}
+		BEGIN{ RS="\n---\n" }
+		/(^|\n)q:/{
+			q=""; a=""; hint=""; graded=0
+			n=split($0,L,"\n")
+			for(i=1;i<=n;i++){
+				if(L[i]~/^q: /){ t=L[i]; sub(/^q: ?/,"",t); q=(q==""?t:q" "t) }
+				else if(L[i]~/^a: /&&a==""){ a=L[i]; sub(/^a: ?/,"",a) }
+				else if(L[i]~/^hint:/)hint=L[i]
+				else if(L[i]~/^(out|state|status):/)graded=1
+			}
+			if(q=="")next
+			cards++
+			if(hint=="")hl++
+			if(!graded)ung++
+			if(q !~ /\{[^{}]*\|[^{}]*\}/)single++
+			line=q
+			while(match(line,/\{[^{}]*\|[^{}]*\}/)){ inner=substr(line,RSTART+1,RLENGTH-2); line=substr(line,RSTART+RLENGTH)
+				nb=split(inner,br,"|")
+				for(i=1;i<nb;i++)for(j=i+1;j<=nb;j++){
+					delete S; np=split(norm(br[j]),P," "); for(x=1;x<=np;x++)if(P[x]!="")S[P[x]]=1
+					c=0;t=0; na=split(norm(br[i]),A," "); for(x=1;x<=na;x++)if(A[x]!=""){t++; if(A[x] in S)c++}
+					if(t>0 && c/t>=0.75){ sw++; break }
+				}
+			}
+			s=a; delete atok
+			while(match(s,/@[a-z]+@/)){ tk=substr(s,RSTART,RLENGTH); s=substr(s,RSTART+RLENGTH); if(!named(tk,q,hint))atok[tk]=1 }
+			for(tk in atok)ut++
+		}
+		END{ printf "arsenal lint: %d cards, %d single-phrasing, %d same-words, %d unnamed-token, %d ungraded, %d hintless\n", cards, single+0, sw+0, ut+0, ung+0, hl+0 }
+	' "$LEVELS"/*
+}
+
+# stats -- where you stand: mastery per mission, what is due, the daily streak,
+# and the cards that keep getting away. reads the ledger the same way held_ids
+# does (held_scan rebuilds keys from the level files and joins the ledger, so an
+# orphaned row never reads as 6-of-5 mastered). prints plainly, no full-screen.
+stats_report() {
+	local id n m tot=0 mas=0 ndue lk ln lkey lid ltpl
+	n=$(grep -c . "$CARDS" 2>/dev/null); n=${n:-0}    # grep -c prints 0 AND fails on none
+	printf '  %smastery%s  %s cards\n' "$B" "$N" "$n"
+	held_scan > "$TMP/stmas" 2>/dev/null
+	for id in $(level_ids); do
+		n=$(level_nq "$id"); [ "$n" -gt 0 ] || continue
+		m=$(awk -v id="$id" '$1==id{print $2}' "$TMP/stmas"); m=${m:-0}
+		tot=$((tot + n)); mas=$((mas + m))
+		printf '  %s%-16s%s %s%s/%s%s\n' "$W" "$(level_field "$id" name)" "$N" \
+			"$([ "$m" = "$n" ] && printf '%s' "$G" || printf '%s' "$D")" "$m" "$n" "$N"
+	done
+	ndue=$(cards_ndue)
+	printf '  %s%-16s%s %s%s/%s%s  %s%s due%s\n' "$W" total "$N" \
+		"$([ "$mas" = "$tot" ] && printf '%s' "$G" || printf '%s' "$D")" "$mas" "$tot" "$N" \
+		"$([ "${ndue:-0}" -gt 0 ] && printf '%s' "$Y" || printf '%s' "$D")" "${ndue:-0}" "$N"
+	if [ -f "$DAILY" ]; then
+		local dd ds db; read -r dd ds db < "$DAILY" 2>/dev/null || true
+		[ -n "${ds:-}" ] && printf '  %s%-16s%s %s%s%s  %sbest %s%s\n' "$W" "daily streak" "$N" "$G" "${ds:-0}" "$N" "$D" "${db:-0}" "$N"
+	fi
+	lk=$(cards_leeches 3 | head -5)
+	if [ -n "$lk" ]; then
+		rule; note "keeps getting away"
+		printf '%s\n' "$lk" | while IFS="$(printf '\t')" read -r ln lkey; do
+			[ -n "$lkey" ] || continue
+			lid=${lkey%%/*}; ltpl=${lkey#*#}
+			# collapse a card's {a|b} to its first branch for the one-line label.
+			printf '  %s%2sx%s %s%3s%s %s\n' "$R" "$ln" "$N" "$D" "${lid%%-*}" "$N" \
+				"$(printf '%s' "$ltpl" | sed 's/{\([^{}|]*\)|[^{}]*}/\1/g' | cut -c1-56)"
+		done
+	fi
+}
+
+usage() {
+	# a tab parts a row from what it does: help_table lines the rows up and wraps
+	# each to the screen
+	help_table <<-EOF
+	at the menu: press the letter beside a line.
+	at a question: type the command, enter checks it.
+	  ?	hint -- each miss adds more: the shape, then the answer
+	  Tab	the tool's reference, Tab again to close
+	  brief	the mission's lesson again
+	  what WORD	a word the question uses, in plain words
+	  quit	leave -- your place is kept
+
+	usage: arsenal learn [mission|verb]   (or "learn arsenal" from the base school)
+	  (no arg)	the menu (piped: pick up where you left off)
+	  <name|n>	a mission by name or number
+	  review	the cards that are due, or the weakest
+	  daily	one card a day, under the clock
+	  stats	mastery, what is due, the streak, the leeches
+	  ref TOOL	the reference page for a carried tool (Tab opens it mid-drill)
+	  ref	every tool the school drills, a line each
+	  what WORD	a word the missions use, in one plain line
+	  explain 'LINE'	name each tool in a line, plus the words and shellisms
+	  brief N	reprint a mission brief
+	  reset	erase all progress (--yes skips the question)
+	EOF
+}
+
+# ---- the menu ---------------------------------------------------------------
+# ported from learn/learn's menu, cut to the modes arsenal has: no placement,
+# gauntlet, missions-as-scenarios, projects, shell or autopsy.
+
+# is there anything here to lose? the empty card file cards_init writes on a
+# first launch is not progress, so -s and not -e.
+progress_any() {
+	local f
+	for f in "$STATE"/*; do
+		case "${f##*/}" in cards.lock|'*') continue ;; esac
+		[ -s "$f" ] && return 0
+	done
+	return 1
+}
+
+# the only rm -rf here: the whole state directory, so a ledger added later can
+# never survive a wipe and seed the next game. STATE must be absolute, two
+# components deep and named arsenal-learn -- anything else is a bug or an env
+# var pointing somewhere real.
+state_wipe() {
+	case "$STATE" in /*/arsenal-learn) : ;; *) return 1 ;; esac
+	rm -rf "$STATE" 2>/dev/null || return 1
+	mkdir -p "$STATE" 2>/dev/null || return 1
+	# the card file and this session's seen-list are process state too.
+	cards_init
+	return 0
+}
+
+new_game() {
+	local k
+	printf '\n  %sa new game wipes every mission, card and saved place%s\n' "$Y" "$N"
+	printf '  %sthere is no undo -- y to wipe%s ' "$Y" "$N"
+	key_read || return 1; k=$KEY
+	echo
+	case "$k" in y|Y) : ;; *) return 1 ;; esac
+	state_wipe || { no "cannot clear $STATE"; pause_card; return 1; }
+	return 0
+}
+
+# every mission whose boss has not fallen, in order, until one is left
+# unfinished. a win holds the screen before the next brief wipes it; a loss
+# already held it on the retry question.
+resume() {
+	local id rc ran=0
+	for id in $(level_ids); do
+		level_is_passed "$id" && continue
+		ran=1
+		run_level "$id"; rc=$?
+		[ "$rc" = 0 ] || return 0
+		# a win is the one verdict nothing else holds on screen.
+		pause_card || return 0
+	done
+	[ "$ran" = 1 ] && return 0
+	cls
+	hdr "arsenal learn" "every boss has fallen"
+	note "'r' brings back the cards that are due."
+	pause_card
+	return 0
+}
+
+# continue names the mission and the place before it commits, and n there is
+# the way to throw the run away and start over (on a blank install n is just
+# the way back: there is nothing to wipe).
+resume_confirm() {
+	local id k nq lname fresh=0 where
+	id=$(resume_target) || { resume; return 0; }
+	progress_any || fresh=1
+	nq=$(level_nq "$id"); lname=$(level_field "$id" name)
+	if inprog_load "$id" "$(level_fp "$id")" "$nq" && [ -z "$INPROG_LEFT" ]; then
+		where="at the boss, $INPROG_RIGHT of $nq correct"
+	elif [ -n "$INPROG_LEFT" ]; then
+		where="$INPROG_DONE of $nq answered, $INPROG_RIGHT correct"
+	else
+		where="$nq questions, from the top"
+	fi
+	place_prompt mission "$(level_no "$id")" "$lname" "$where" "$fresh"
+	key_read || return 0; k=$KEY
+	echo
+	case "$k" in
+		''|y|Y) resume ;;
+		n|N)    [ "$fresh" = 1 ] || { new_game && resume; } ;;
+	esac
+	return 0
+}
+
+# a full-screen home steered with one key; every mode returns here, not to the
+# shell. only a bare `arsenal learn` on a terminal reaches it.
+menu() {
+	local k p t h id rc due _nx
+	level_ids > "$TMP/ids"
+	t=$(grep -c . "$TMP/ids")
+	# a write-protected stick shows your progress and keeps none of this boot's
+	local _sub="the carried tools, one card at a time"
+	[ -e /tmp/.xos-vault ] && _sub="vault: progress here is not kept"
+	while :; do
+		[ -n "${LEDGER_FAIL:-}" ] && _sub="progress is not being saved"
+		# recounted every loop: a boss just fought or a review just taken has
+		# moved all three.
+		p=$(awk 'NR == FNR { ids[$1] = 1; next } ($1 in ids) { c++ } END { print c + 0 }' \
+			"$TMP/ids" "$PASSED" 2>/dev/null); p=${p:-0}
+		held_ids > "$TMP/held" 2>/dev/null
+		h=$(awk 'NR == FNR { ids[$1] = 1; next } ($1 in ids) { c++ } END { print c + 0 }' \
+			"$TMP/ids" "$TMP/held" 2>/dev/null); h=${h:-0}
+		due=$(cards_ndue); due=${due:-0}
+
+		cls
+		hdr "arsenal learn" "$_sub"
+		held_line "$h" "$t" "$p"
+		# what to press first, so the menu is never eight equal letters (the fort's)
+		if progress_any; then
+			_nx=$(resume_target 2>/dev/null) && note "next: c continues mission $(level_no "$_nx") $(level_field "$_nx" name)" || :
+		else
+			printf '  %sstart here:%s c\n' "$Y$B" "$N"
+		fi
+		echo
+
+		_mi_grid 8
+		if progress_any; then _mi c continue "where you left off"
+		else _mi c "new game" "start at mission 1"; fi
+		_mi p practice "any mission by number"
+		_mi r review   "$([ "$due" -gt 0 ] && echo "$due due" || echo "weakest cards first")"
+		_mi d daily    "one hard card, same for all"
+		_mi f find     "any tool's reference"
+		_mi s stats    "what you've mastered"
+		_mi h help     "usage and every command"
+		_mi q quit     ""
+		_mi_end
+		rule
+		printf '  %schoose%s ' "$D" "$N"
+		key_read || break; k=$KEY
+		echo
+		case "$k" in
+			c) resume_confirm ;;
+			p) cls; printf '  %spractice which mission? (1-%s)%s ' "$W" "$t" "$N"
+			   IFS= read -r k 2>/dev/null || continue
+			   id=$(resolve_level "$k")
+			   if [ -n "$id" ] && [ -f "$LEVELS/$id" ]; then
+			   	run_level "$id"; rc=$?
+			   	[ "$rc" = 0 ] && pause_card
+			   else no "no mission $k"; pause_card; fi ;;
+			# review's own empty-ledger note returns without a pause; caught
+			# here, or the menu redraws over it and r reads as a dead key.
+			r) if [ -s "$CARDS" ]; then cls; review 20
+			   else note "no cards yet -- answer some missions first"; pause_card; fi ;;
+			d) daily || pause_card ;;
+			f) cls; printf '  %swhich tool?%s ' "$W" "$N"
+			   IFS= read -r k 2>/dev/null || continue
+			   [ -n "$k" ] && { cls; show_ref "$k"; pause_card; } ;;
+			s) cls; stats_report; pause_card ;;
+			h|'?') cls; usage; pause_card ;;
+			q|Q|"$E_EOT") break ;;
+		esac
+	done
+}
+
+# order -- a mission may only lean on a tool an earlier (or this) mission has
+# already taught. the base school gates this as G27; the arsenal school never
+# did, so a card could reach for a tool first taught two missions later. same
+# method as base learn's order(): walk the missions in sequence building the
+# taught set from teach:, and for every tool a card's ANSWER reaches for that
+# has its own ref page -- i.e. an arsenal tool, not a base busybox command the
+# base course owns and this school may assume -- require it to be taught by now.
+# a base command has no arsenal/ref page, so it is foundation, never flagged.
+order() {
+	local id c bad=0
+	: > "$TMP/seen"
+	for id in $(level_ids); do
+		sed -n 's/^teach: \{0,1\}//p' "$(level_path "$id")" | awk '{ print $1 }' >> "$TMP/seen"
+		# r2/rabin2/rax2 are argv0 aliases of radare2 (one blob), not tools in
+		# their own right -- the catalog and `arsenal` treat them so. teaching
+		# radare2 makes its aliases available in the same breath.
+		grep -qx radare2 "$TMP/seen" && printf 'r2\nrabin2\nrax2\n' >> "$TMP/seen"
+		sort -u "$TMP/seen" -o "$TMP/seen" 2>/dev/null \
+			|| { sort -u "$TMP/seen" > "$TMP/seen2"; mv "$TMP/seen2" "$TMP/seen"; }
+		# skip the xexec DOORWAY lines: xexec exists to run any carried tool, so
+		# the tool it is shown running is an illustration, not a prerequisite the
+		# learner must already know (and the prompt names it outright). a tool
+		# that is a real dependency appears in a bare answer form too, which is
+		# still checked.
+		sed -n 's/^a: \{0,1\}//p' "$(level_path "$id")" | grep -v xexec | answer_cmds | sort -u | while read -r c; do
+			[ -n "$c" ] || continue
+			# only judge arsenal tools -- a token with its own ref page
+			[ -f "$REF/$c" ] || continue
+			grep -qxF -- "$c" "$TMP/seen" \
+				|| echo "OUT OF ORDER $id: uses '$c' before any mission teaches it"
+		done
+	done > "$TMP/ord" 2>&1
+	bad=$(awk 'END { print NR }' "$TMP/ord")
+	[ "$bad" -eq 0 ] || cat "$TMP/ord" >&2
+	printf 'arsenal: %d mission(s) checked for order, %d violation(s)\n' \
+		"$(level_ids | grep -c .)" "$bad"
+	[ "$bad" -eq 0 ]
+}
+
+main() {
+	local arg=${1:-} lvl rc ndue k
+	case "$arg" in
+		selftest) selftest_graded; exit $? ;;
+		lint)     lint_report; exit 0 ;;
+		order)    order; exit $? ;;
+		ref)      shift; show_ref "${1:-}"; exit $? ;;
+		what)     shift; what_line "$@"; exit $? ;;
+		explain)  shift; explain "$@"; exit $? ;;
+		brief)    shift; [ -n "${1:-}" ] || die "usage: arsenal learn brief N"
+		          lvl=$(resolve_level "$1")
+		          [ -n "$lvl" ] || die "no mission $1"
+		          hdr "$(level_field "$lvl" name)" "mission $(level_no "$lvl")"
+		          level_field "$lvl" brief | say; exit 0 ;;
+		stats)    stats_report; exit 0 ;;
+		review)   shift; review "${1:-20}"; exit $? ;;
+		daily)    daily; exit $? ;;
+		reset)    shift
+		          # never on a slip of the finger: it is one letter from `review`.
+		          if [ "${1:-}" = --yes ]; then k=y
+		          elif [ -t 0 ]; then
+		          	printf '  %serase all progress -- cards, beaten missions, saved places? [y/N]%s ' "$Y" "$N"
+		          	IFS= read -r k 2>/dev/null || k=
+		          else k=; fi
+		          case "$k" in
+		          	y|Y|yes) state_wipe || die "cannot clear $STATE"; ok "progress cleared" ;;
+		          	*)       note "nothing erased (arsenal learn reset --yes skips the question)" ;;
+		          esac
+		          exit 0 ;;
+		-h|--help|help) usage; exit 0 ;;
+	esac
+	# a person at a terminal gets the menu; piped (a probe, a script) keeps
+	# the old straight-in resume, so nothing automated waits on a keypress.
+	[ -z "$arg" ] && [ -t 0 ] && [ -t 1 ] && { menu; exit 0; }
+	if [ -z "$arg" ]; then
+		# bare `arsenal learn` resumes at the first mission whose boss has not
+		# fallen, not always the first one.
+		lvl=$(resume_target) || lvl=$(level_ids | head -1)
+	else
+		lvl=$(resolve_level "$arg")
+	fi
+	[ -n "$lvl" ] && [ -f "$LEVELS/$lvl" ] || die "no mission ${arg:-here -- none found under $LEVELS}"
+	run_level "$lvl"; rc=$?
+	# the due queue, surfaced where a returning learner will see it: after the
+	# mission, below the boss screen, so the mastery labels connect to something.
+	ndue=$(cards_ndue)
+	[ "${ndue:-0}" -gt 0 ] && printf '  %s%s due%s -- %sarsenal learn review%s\n' "$D" "$ndue" "$N" "$W" "$N"
+	return "$rc"
+}
+
+main "$@"

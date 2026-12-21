@@ -1,0 +1,114 @@
+# scenarios -- narrative missions that compose what the levels already taught.
+#
+# a scenario plays a question file in ORDER, no boss, no random draw: real
+# machine state (/etc/passwd, /proc/mounts, this build's own ref corpus)
+# instead of the generated sandbox fixtures the levels grade against. each
+# one gates on a level: `after: NN-name` unlocks it the moment that level's
+# boss falls, so the campaign stays a guided path and never a wall.
+#
+# the format is the level format (q_load already reads a path with a slash
+# as-is, level id otherwise) minus boss:/flavor: and with `intro:` standing
+# in for `brief:` -- a scenario's opening prose, not a lesson to re-teach.
+
+SCENARIOS="$ROOT/scenarios"
+SCN_INDEX="$TMP/scn.index"
+
+scenario_ids() { ls -1 "$SCENARIOS" 2>/dev/null | sort; }
+scn_path()     { echo "$SCENARIOS/$1"; }
+scn_field()    { blk_field "$(scn_path "$1")" "$2"; }
+scn_index()    { blk_index "$SCENARIOS" "$SCN_INDEX"; }
+scn_nq()       { scn_index; awk -F'\t' -v i="$1" '$1 == i { print $3; exit }' "$SCN_INDEX"; }
+scn_after()    { scn_index; awk -F'\t' -v i="$1" '$1 == i { if ($2 != "-") print $2; exit }' "$SCN_INDEX"; }
+
+# unlocked when the level named in after: has fallen (or there is no gate)
+scn_unlocked() { local a; a=$(scn_after "$1"); [ -n "$a" ] || return 0; level_is_passed "$a"; }
+
+# the menu asks this on every draw, so it walks the index rather than forking a
+# field read and a grep per mission.
+scenarios_any_unlocked() {
+	local _id _a _nq ps
+	scn_index; ps=$(passed_set)
+	while IFS='	' read -r _id _a _nq _rest; do
+		gate_open "$_a" "$ps" && return 0
+	done < "$SCN_INDEX"
+	return 1
+}
+
+# scn_announce LEVEL -- name every mission that level's fall just opened.
+# a gate is one level id, so the missions unlocked by this fall are exactly
+# the ones whose after: is it -- no diff against a before-state, no ledger of
+# what has been said. returns 1 when it opened nothing, so the caller can
+# chain the pause that holds the screen onto it.
+scn_announce() {
+	local sid n=0 a _nq name
+	scn_index
+	while IFS='	' read -r sid a _nq name; do
+		[ "$a" = "$1" ] || continue
+		n=$((n + 1)); ok "mission unlocked -- $name"
+	done < "$SCN_INDEX"
+	[ "$n" -gt 0 ] || return 1
+	note "press m at the menu to run $([ "$n" -gt 1 ] && echo them || echo it)."
+	return 0
+}
+
+# a mission: every step in the order it was written, one card per screen.
+# no boss, no shuffle -- the sequence itself is the thing being taught.
+run_scenario() {
+	local sid=$1 nq i rc name right=0
+	nq=$(scn_nq "$sid")
+	[ "${nq:-0}" -gt 0 ] || { note "scenario '$sid' is empty"; return 0; }
+	name=$(scn_field "$sid" name)
+
+	cls
+	hdr "$name" "mission  ${nq} steps"
+	scn_field "$sid" intro | say
+	pause_card || return 2
+
+	MODE=learn
+	i=1
+	while [ "$i" -le "$nq" ]; do
+		cls
+		statusbar "$name" "mission" "$i" "$nq" "$right"
+		ask "$(scn_path "$sid")" "$i"; rc=$?
+		[ "$rc" = 2 ] && return 2
+		[ "$rc" = 0 ] && right=$((right + 1))
+		i=$((i + 1))
+		pause_card || return 2
+	done
+
+	cls
+	rule
+	if [ "$right" -eq "$nq" ]; then
+		ok "$name -- swept clean."
+	else
+		no "$name -- $right of $nq. run it again."
+	fi
+	pause_card
+}
+
+scenarios_menu() {
+	local sid n=0 pick name a _nq ps
+	cls
+	hdr "missions" "narrative pipelines, in order"
+	scn_index; ps=$(passed_set)
+	while IFS='	' read -r sid a _nq name; do
+		n=$((n + 1))
+		if gate_open "$a" "$ps"; then
+			_mi "$n" "$name" ""
+		else
+			_mi_off "$n" "$name" "  (unlocks after $a)"
+		fi
+	done < "$SCN_INDEX"
+	[ "$n" -gt 0 ] || { note "no scenarios yet"; pause_card; return 0; }
+	printf '\n  %snumber (enter to go back):%s ' "$D" "$N"
+	IFS= read -r pick 2>/dev/null || return 0
+	[ -n "$pick" ] || return 0
+	sid=$(scenario_ids | sed -n "${pick}p")
+	if [ -z "$sid" ]; then
+		no "no such scenario"; pause_card
+	elif scn_unlocked "$sid"; then
+		run_scenario "$sid"
+	else
+		no "locked -- beat $(scn_after "$sid") first."; pause_card
+	fi
+}

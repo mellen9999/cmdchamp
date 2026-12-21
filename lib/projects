@@ -1,0 +1,560 @@
+# projects -- write a program, not a line.
+#
+# every other card in the corpus is answered with ONE line. that is the right
+# shape for a flag and the wrong shape for the thing flags are for: 916 of the
+# corpus's answers are a single command, and a learner who has held all thirty
+# levels can still not sit down and write a script. a project is the missing
+# half -- a written spec, a file you author in the editor the curriculum
+# already taught, and hidden cases that run it.
+#
+# no boss and no clock. a boss is five recalls in thirty seconds each, which is
+# the correct test for "do you still know -n" and a meaningless one for "can
+# you write this" -- so a project is not a card either: it is done or it is
+# not, recorded in its own ledger, and it never enters the review pool. what
+# you would re-do is the writing, and re-doing writing is not repetition.
+#
+# a project is graded the way `cmp: ref` grades a line, one rung up: the
+# reference solution runs the same hidden cases against the same seeded tree,
+# and your program has to print what it prints and exit how it exits. so any
+# honest implementation passes and there is nothing to guess about the author.
+
+PROJECTS="$ROOT/projects"
+PRJ_DONE="$STATE/projects"
+PRJ_INDEX="$TMP/prj.index"
+
+project_ids() { ls -1 "$PROJECTS" 2>/dev/null | sort; }
+prj_path()    { echo "$PROJECTS/$1"; }
+prj_field()   { blk_field "$(prj_path "$1")" "$2"; }
+prj_index()   { blk_index "$PROJECTS" "$PRJ_INDEX"; }
+prj_nq()      { prj_index; awk -F'\t' -v i="$1" '$1 == i { print $3; exit }' "$PRJ_INDEX"; }
+prj_after()   { prj_index; awk -F'\t' -v i="$1" '$1 == i { if ($2 != "-") print $2; exit }' "$PRJ_INDEX"; }
+
+prj_unlocked() { local a; a=$(prj_after "$1"); [ -n "$a" ] || return 0; level_is_passed "$a"; }
+
+# asked on every menu draw -- one walk of the index, no fork per project.
+projects_any_unlocked() {
+	local _id _a _nq ps
+	prj_index; ps=$(passed_set)
+	while IFS='	' read -r _id _a _nq _rest; do
+		gate_open "$_a" "$ps" && return 0
+	done < "$PRJ_INDEX"
+	return 1
+}
+
+# the ledger is one line per finished program, "id/index". a project is not a
+# card: there is no tier to hold and nothing to decay, so `passed` is the
+# precedent here, not `cards` -- a thing you did, kept.
+prj_is_done() { grep -qxF -- "$1/$2" "$PRJ_DONE" 2>/dev/null; }
+prj_mark()    { prj_is_done "$1" "$2" || { mkdir -p "$STATE" 2>/dev/null; echo "$1/$2" 2>/dev/null >> "$PRJ_DONE"; }; }
+# the ledger is "id/index" a line, so counting one project's finished programs
+# is one pass over it and the index -- the old loop asked the project file how
+# many blocks it had ONCE PER CASE, a fork apiece, on every menu draw. the
+# index supplies that count now, and it is still a cap: a case dropped from a
+# project leaves its line in the ledger, and 5/3 done is not a thing to print.
+prj_ndone()   {
+	prj_index
+	awk -v p="$1" -v ix="$PRJ_INDEX" '
+		FILENAME == ix { if (index($0, p "\t") == 1) { split($0, f, "\t"); nq = f[3] + 0 }; next }
+		{ n = split($0, g, "/"); i = g[2] + 0
+		  if (n == 2 && g[1] == p && i >= 1 && i <= nq && !seen[$0]++) c++ }
+		END { print c + 0 }
+	' "$PRJ_INDEX" "$PRJ_DONE" 2>/dev/null || echo 0
+}
+
+# prj_rows -- "<id>\t<done>\t<nq>\t<name>" for every project, in order: the
+# count prj_ndone gives, for all of them in one pass. a menu of thirty units
+# asked it a row at a time, an awk and two forks apiece on every redraw.
+prj_rows() {
+	local led=$PRJ_DONE
+	[ -f "$led" ] || led=/dev/null
+	prj_index
+	awk -v ix="$PRJ_INDEX" '
+		FILENAME == ix { r = $0; split(r, f, "\t"); o[++u] = f[1]; nq[f[1]] = f[3] + 0
+		                 for (k = 0; k < 3; k++) r = substr(r, index(r, "\t") + 1)
+		                 nm[f[1]] = r; next }
+		{ n = split($0, g, "/"); i = g[2] + 0
+		  if (n == 2 && (g[1] in nq) && i >= 1 && i <= nq[g[1]] && !seen[$0]++) d[g[1]]++ }
+		END { for (k = 1; k <= u; k++) printf "%s\t%d\t%d\t%s\n", o[k], d[o[k]], nq[o[k]], nm[o[k]] }
+	' "$PRJ_INDEX" "$led" 2>/dev/null
+}
+
+# prj_tally -- "done total projects_done projects next": programs written of
+# all, projects finished of all, and the first project with a program left
+# ("-" when none). one awk over the index and the ledger, for whichever track
+# the globals point at: the shell projects, or the c units inside c_enter.
+prj_tally() {
+	local led=$PRJ_DONE
+	[ -f "$led" ] || led=/dev/null
+	prj_index
+	awk -v ix="$PRJ_INDEX" '
+		FILENAME == ix { split($0, f, "\t"); o[++u] = f[1]; nq[f[1]] = f[3] + 0; t += f[3]; next }
+		{ n = split($0, g, "/"); i = g[2] + 0
+		  if (n == 2 && (g[1] in nq) && i >= 1 && i <= nq[g[1]] && !seen[$0]++) { d++; dd[g[1]]++ } }
+		END { nx = "-"
+		      for (k = 1; k <= u; k++) if (dd[o[k]] >= nq[o[k]]) ud++; else if (nx == "-") nx = o[k]
+		      print d + 0, t + 0, ud + 0, u + 0, nx }
+	' "$PRJ_INDEX" "$led" 2>/dev/null
+}
+
+# prj_announce LEVEL -- name every project that level's fall just opened.
+# the mirror of scn_announce, and for the same reason: a thing that unlocks
+# silently is a thing nobody finds.
+prj_announce() {
+	local pid n=0 a _nq name
+	prj_index
+	while IFS='	' read -r pid a _nq name; do
+		[ "$a" = "$1" ] || continue
+		n=$((n + 1)); ok "project unlocked -- $name"
+	done < "$PRJ_INDEX"
+	[ "$n" -gt 0 ] || return 1
+	note "press w at the menu to write $([ "$n" -gt 1 ] && echo them || echo it)."
+	return 0
+}
+
+# prj_flow -- c text is written in paragraphs, so it is reflowed to the
+# screen (reflow); a script project's text keeps its lines.
+prj_flow() { if [ "$PRJ_LANG" = c ]; then reflow; else cat; fi; }
+
+# prj_tree -- a fresh tree to work in. c keeps a built one to copy back
+# (c_tree); a script project builds its own.
+prj_tree() { if [ "$PRJ_LANG" = c ]; then c_tree; else SANDBOX_DIRTY=1; sandbox_reset; fi; }
+
+# ---- running a program ----------------------------------------------------
+
+# prj_run WORKFILE NAME CASE -- one case, against a freshly built tree.
+#
+# the tree is rebuilt for EVERY run, both the learner's and the reference's: a
+# program that writes, deletes or appends leaves a different world behind it,
+# and a reference run that inherited that world would be grading the learner's
+# side effects instead of the reference's output. the working copy lives
+# outside the sandbox for the same reason -- the first rebuild would delete it.
+prj_run() {
+	SANDBOX_DIRTY=1
+	sandbox_reset || return 1
+	cp "$1" "$SANDBOX/$2" 2>/dev/null || return 1
+	chmod 0644 "$SANDBOX/$2" 2>/dev/null
+	# shellcheck disable=SC2086
+	# its own session, killed whole after (c_run says why): a stage the
+	# program left running would hold this output pipe open forever.
+	( cd "$SANDBOX" 2>/dev/null || exit 1
+	  HOME="$SANDBOX" TMPDIR="$SANDBOX" setsid timeout 5 $DROP "$SHELLBIN" -c "$3" </dev/null 2>&1 &
+	  p=$!; wait "$p"; r=$?
+	  kill -9 -- "-$p" 2>/dev/null
+	  exit "$r" )
+}
+
+# prj_grade WORKFILE -- 0 when every case matches the reference.
+# on a miss PRJ_CASE/PRJ_GOT/PRJ_WANT name the first one that did not, which is
+# the whole of the feedback: which input broke it, and what came out instead.
+PRJ_CASE= PRJ_GOT= PRJ_WANT=
+prj_grade() {
+	local work=$1 name=${Q_FILE:-answer.sh} ref="$TMP/prj.ref" c got want gs ws try
+	PRJ_CASE= PRJ_GOT= PRJ_WANT= PRJ_CERR= PRJ_GS= PRJ_WS= PRJ_NO=0
+	[ -n "$Q_CASES" ] || return 1
+	printf '%s\n' "$Q_PROG" > "$ref" || return 1
+	printf '%s\n' "$Q_CASES" | grep . > "$TMP/prj.cases"
+	PRJ_NC=$(awk 'END { print NR }' "$TMP/prj.cases")
+	# a tree that cannot be built fails both sides identically, and identical
+	# reads as a pass: say so instead of grading against nothing.
+	prj_tree || { PRJ_CASE="(sandbox)"; PRJ_GOT="learn cannot build the tree cases run in"; return 1; }
+	# c compiles both sides once, the learner's last so C_LINE is theirs. a
+	# program that does not build is its own outcome, not a case that differed.
+	if [ "$PRJ_LANG" = c ]; then
+		c_build "$ref" ref   || { PRJ_CASE="(the reference)"; PRJ_CERR=$C_ERR; return 1; }
+		c_build "$work" work || { PRJ_CASE="(compile)"; PRJ_CERR=$C_ERR; return 1; }
+	fi
+	while IFS= read -r c <&4; do
+		[ -n "$c" ] || continue
+		PRJ_NO=$((PRJ_NO + 1))
+		# a side the clock killed (124, or TERM/KILL from timeout) on a loaded
+		# machine is not an answer: run the case once more before calling it a
+		# miss. a program that truly never ends is killed the second time too.
+		try=0
+		while :; do
+			if [ "$PRJ_LANG" = c ]; then
+				got=$(c_run work "$c"); gs=$?
+				want=$(c_run ref "$c"); ws=$?
+			else
+				got=$(prj_run "$work" "$name" "$c"); gs=$?
+				want=$(prj_run "$ref"  "$name" "$c"); ws=$?
+			fi
+			[ "$got" = "$want" ] && [ "$gs" = "$ws" ] && break
+			try=$((try + 1))
+			[ "$try" -lt 2 ] || break
+			case " $gs $ws " in *" 124 "*|*" 137 "*|*" 143 "*) ;; *) break ;; esac
+		done
+		[ "$got" = "$want" ] && [ "$gs" = "$ws" ] && continue
+		PRJ_CASE=$c; PRJ_GOT=$got; PRJ_WANT=$want; PRJ_GS=$gs; PRJ_WS=$ws
+		return 1
+	done 4< "$TMP/prj.cases"
+	[ -z "$PRJ_CASE" ]
+}
+
+# prj_cases_bite WORKFILE -- true when an EMPTY program fails at least one
+# case. a spec is only a spec if something can fail it: without this a project
+# whose cases all print nothing would pass for anyone who saved a blank file,
+# and the build would call it taught. the `necessity` auditor asks the same
+# question of a flag; this asks it of a whole program.
+prj_cases_bite() {
+	local empty="$TMP/prj.empty"
+	if [ "$PRJ_LANG" = c ]; then printf 'int main(void)\n{\n\treturn 0;\n}\n' > "$empty"
+	else printf '#!/bin/sh\n' > "$empty"; fi
+	prj_grade "$empty" && return 1
+	return 0
+}
+
+# ---- the interaction ------------------------------------------------------
+
+# one project step: read the spec, write the file, run it, read what broke.
+# the editor is the shipped vi, not a second editor built into learn -- level
+# 29 teaches that one and it is the one you would have on a machine you were
+# handed. learn hands the terminal over the way playground does and takes it
+# back the same way.
+# the lesson facts this program needs, under the task it is for
+prj_need() {
+	[ -n "$Q_NEED" ] || return 0
+	printf '  %syou will need%s\n' "$B" "$N"
+	printf '%s\n' "$Q_NEED" | sed 's/^/  /'
+	echo
+}
+_pk() { printf '%s%s%s %-8s' "$C$B" "$1" "$N" "$2"; }
+ask_program() {
+	local path=$1 idx=$2 pid=$3 name work k rc missed guide bite
+	q_load "$path" "$idx" || return 1
+	name=${Q_FILE:-answer.sh}
+	# keyed by file too: a bare index handed unit 02's first program the code
+	# written for unit 01's first program.
+	work="$TMP/prj.work.$PRJ_LANG.$pid.$idx"
+	# a c program is longer than a script and is yours: it lives with the
+	# ledger (persistent when $STATE is on p3), so leaving mid-program or
+	# rebooting keeps it, and every finished one stays readable afterwards.
+	if [ "$PRJ_LANG" = c ]; then
+		mkdir -p "$C_WORK" 2>/dev/null
+		work="$C_WORK/$pid.$name"
+	fi
+	C_LINE=""
+	if [ -f "$work" ]; then [ "$PRJ_LANG" = c ] && c_rehead "$work"
+	elif [ "$PRJ_LANG" = c ]; then c_starter > "$work"
+	else printf '%s\n' "${Q_START:-#!/bin/sh}" > "$work"; fi
+	# the starter as handed out: `r` before any edit would only grade it
+	printf '%s\n' "${Q_START:-#!/bin/sh}" > "$TMP/prj.start"
+
+	printf '  %s\n\n' "$(printf '%s' "$Q_PROMPT_HI" | hi_expand)"
+	[ -n "$Q_SPEC" ] && { printf '%s\n' "$Q_SPEC" | prj_flow | say; echo; }
+	prj_need
+	if [ "$PRJ_LANG" = c ]; then
+		note "$name compiles and runs when you leave vi."
+		note "vi: i types, esc (^[ on a vt) stops, :wq saves and quits"
+	else
+		note "you are writing $name.  it is run for you when you leave the editor."
+		note "vi: i types, esc (^[ on a vt) stops, :wq saves and quits"
+	fi
+
+	missed=0 guide=start
+	while :; do
+		rule
+		# what to press now comes first: ten equal keys said nothing
+		case "$guide" in
+			miss) printf '  %sfix it:%s e to edit, d shows what differed, h for a hint\n' "$Y$B" "$N" ;;
+			cerr) printf '  %sfix it:%s e opens vi on the line with the error\n' "$Y$B" "$N" ;;
+			*)    printf '  %sstart here:%s e to write it in vi\n' "$Y$B" "$N" ;;
+		esac
+		# one key a job; d only once there is a miss to look at
+		# two short rows: a phone's terminal is narrow
+		if [ "$PRJ_LANG" = c ]; then
+			printf '  '; _pk e write; _pk r check; _pk t "try it"; _pk h hint; _pk s task; echo
+			printf '  '; _pk l lesson; _pk a answer; _pk n restart
+		else
+			printf '  '; _pk e write; _pk r check; _pk h hint; _pk s task; echo
+			printf '  '; _pk a answer
+		fi
+		[ "$missed" = 1 ] && _pk d diff
+		_pk q "$([ "$PRJ_LANG" = c ] && echo quit || echo leave)"; echo
+		printf '  %schoose%s ' "$D" "$N"
+		key_read || return 2; k=$KEY
+		echo
+		case "$PRJ_LANG$k" in
+			ch)  rule; printf 'hint: %s\n' "$Q_HINT" | reflow | say; continue ;;
+			shh) rule; printf 'hint: %s\n' "${Q_HINT:-none for this one -- e to try it, then r}" | say; continue ;;
+			cs|shs) rule; printf '  %s\n\n' "$(printf '%s' "$Q_PROMPT_HI" | hi_expand)"
+			     printf '%s\n' "$Q_SPEC" | prj_flow | say; echo; prj_need; continue ;;
+			shd) [ "$missed" = 1 ] && { cls; c_full; cls; c_miss; }; continue ;;
+			sha) rule
+			     printf '  %sshow the reference? try a hint first. [y/N]%s ' "$Y" "$N"
+			     key_read; k=$KEY; echo
+			     case "$k" in y|Y) ;; *) continue ;; esac
+			     note "the reference solution -- yours does not have to look like it."
+			     printf '%s\n' "$Q_PROG" | sed 's/^/    /'
+			     return 1 ;;
+			shr) # grading the untouched starter only says "wrong"
+			     if cmp -s "$work" "$TMP/prj.start"; then rule; no "nothing written yet -- e to write it"; continue; fi ;;
+			# this program's own lesson page; a unit without them, its intro
+			cl)  cls; bite=$(prj_bite "$pid" "$idx")
+			     [ -n "$bite" ] || bite=$(prj_field "$pid" intro)
+			     printf '%s\n' "$bite" | reflow | say | c_page
+			     [ $? = 3 ] || pause_card; cls; continue ;;
+			cd)  [ "$missed" = 1 ] && { cls; c_full; cls; c_miss; }; continue ;;
+			ct)  rule; c_try "$work" work; continue ;;
+			cn)  rule
+			     printf '  %sstart %s over? yours is kept as %s.prev [y/N]%s ' "$Y" "$name" "$name" "$N"
+			     key_read; k=$KEY; echo
+			     case "$k" in y|Y) ;; *) continue ;; esac
+			     cp "$work" "$work.prev" 2>/dev/null && c_starter > "$work" \
+				     && { C_LINE=""; missed=0 guide=start; ok "a fresh $name -- e to write it."; } \
+				     || no "cannot write $work"
+			     continue ;;
+			ca)  rule
+			     printf '  %sshow the reference? try a hint first. [y/N]%s ' "$Y" "$N"
+			     key_read; k=$KEY; echo
+			     case "$k" in y|Y) ;; *) continue ;; esac
+			     c_ref; continue ;;
+		esac
+		case "$k" in
+			e|'')  prj_edit "$work" "$name" "$C_LINE" || continue ;;
+			r)     ;;
+			q|"$E_EOT") return 2 ;;
+			*)     continue ;;
+		esac
+		rule
+		note "$([ "$PRJ_LANG" = c ] && echo "compiling, then running" || echo running) $(printf '%s\n' "$Q_CASES" | grep -c .) case(s)..."
+		prj_grade "$work"; rc=$?
+		if [ "$PRJ_LANG" = c ] && [ -z "$PRJ_CERR" ] && [ -n "${C_WARN:-}" ]; then
+			note "it compiles, with warnings -- not errors here, but fix them:"
+			printf '%s\n' "$C_WARN" | wrap $(( COLS - 6 )) | sed 's/^/    /'
+			c_gloss "$C_WARN"
+		fi
+		if [ "$rc" = 0 ]; then
+			ok "every case matches -- $name is done."
+			prj_mark "$pid" "$idx"
+			return 0
+		fi
+		if [ "$PRJ_CASE" = "(sandbox)" ]; then
+			no "$PRJ_GOT -- not your program; try again, or restart learn."
+			continue
+		fi
+		if [ "$PRJ_CASE" = "(the reference)" ]; then
+			no "the reference program does not build here -- a corpus bug, not yours:"
+			printf '%s\n' "$PRJ_CERR" | sed 's/^/    /'
+			return 1
+		fi
+		if [ -n "$PRJ_CERR" ]; then
+			c_cerr "$PRJ_CERR"
+			guide=cerr
+			continue
+		fi
+		C_LINE=""
+		missed=1 guide=miss
+		c_miss
+	done
+}
+
+# prj_edit WORK NAME [LINE] -- hand the terminal to vi on a copy in the sandbox, so
+# the file sits next to the fixtures it is written against, and take the saved
+# buffer back out. the copy is read back rather than edited in place because
+# every run rebuilds the tree underneath it.
+prj_edit() {
+	local work=$1 name=$2 line=${3:-} tty_ rc
+	# the first tree of a session is built, not copied: seconds on a phone,
+	# and a blank screen that long reads as a hang
+	[ "$PRJ_LANG" = c ] && ! c_tree_ready && note "setting up the files your program runs in..."
+	prj_tree || { no "cannot build the sandbox"; return 1; }
+	cp "$work" "$SANDBOX/$name" 2>/dev/null || return 1
+	# the copy is made by learn (root, on the stick) and edited by vi under
+	# the drop: without this nobody could not write it back, and vi opened
+	# every program [Readonly]. the tree is private, so 0666 costs nothing.
+	chmod 0666 "$SANDBOX/$name" 2>/dev/null
+	tty_=$(stty -g 2>/dev/null) || tty_=
+	[ -n "$tty_" ] && stty sane 2>/dev/null
+	# shellcheck disable=SC2086
+	( cd "$SANDBOX" 2>/dev/null || exit 1
+	  # c: a tab shows 4 wide (the file keeps real tabs, as the starters and
+	  # references are written), enter keeps the indent, } flashes its {.
+	  # the shell track's vi stays stock -- it teaches vi as shipped.
+	  [ "$PRJ_LANG" = c ] && { EXINIT='set ts=4 ai showmatch'; export EXINIT; }
+	  if [ -n "$line" ]; then
+		HOME="$SANDBOX" TMPDIR="$SANDBOX" $DROP "$SHELLBIN" -c 'vi -c "$2" "$1"' _ "$name" "$line"
+	  else
+		HOME="$SANDBOX" TMPDIR="$SANDBOX" $DROP "$SHELLBIN" -c 'vi "$1"' _ "$name"
+	  fi ); rc=$?
+	[ -n "$tty_" ] && stty "$tty_" 2>/dev/null
+	# no vi is not an edit: grading the untouched file would report "your
+	# program is wrong" about a program nobody got to write.
+	[ "$rc" = 127 ] && { no "there is no vi on PATH to write it in"; return 1; }
+	cp "$SANDBOX/$name" "$work" 2>/dev/null
+	cls
+}
+
+# prj_bite PID IDX -- program IDX's own lesson: lines, raw. no render: a lesson
+# is prose and code, never a rolled @token@ (c_lint holds that).
+prj_bite() {
+	awk -v n="$2" '/^---$/ { c++; next } c == n && sub(/^lesson: ?/, "")' "$(prj_path "$1")"
+}
+
+# prj_lesson PID IDX -- program IDX's lesson on a page of its own, read right
+# before its task: a little to read, then the thing to write with it. nothing
+# when it has none. 1 when the reader quit.
+prj_lesson() {
+	local t
+	t=$(prj_bite "$1" "$2")
+	[ -n "$t" ] || return 0
+	cls
+	hdr "$(prj_field "$1" name)" "lesson  before program $2 of $(prj_nq "$1")"
+	printf '%s\n' "$t" | prj_flow | say | c_page
+	case $? in
+		2) return 1 ;;
+		3) ;;
+		*) pause_card || return 1 ;;
+	esac
+	return 0
+}
+
+# a project file: every program in it, in the order it was written.
+run_project() {
+	local pid=$1 nq i rc done_ all
+	nq=$(prj_nq "$pid")
+	[ "${nq:-0}" -gt 0 ] || { note "project '$pid' is empty"; return 0; }
+
+	MODE=learn
+	# pick up at the first program not yet written, and step over the written
+	# ones after it too: coming back to a unit used to start it over, then
+	# walked into programs already done. all written at the start -> the whole
+	# unit again, as practice.
+	i=1; all=0
+	while [ "$i" -le "$nq" ] && prj_is_done "$pid" "$i"; do i=$((i + 1)); done
+	[ "$i" -le "$nq" ] || { i=1; all=1; }
+
+	# the unit's opening page is for starting it. coming back mid-unit goes
+	# straight to the program you were on, whose own lesson page says what it
+	# needs -- the whole unit again was a wall in front of one line of work.
+	if [ "$i" = 1 ]; then
+		cls
+		hdr "$(prj_field "$pid" name)" "$([ "$PRJ_LANG" = c ] && echo lesson || echo project)  ${nq} program(s)"
+		prj_field "$pid" intro | prj_flow | say | c_page
+		case $? in
+			2) return 2 ;;
+			3) ;;
+			*) pause_card || return 2 ;;
+		esac
+	fi
+	while [ "$i" -le "$nq" ]; do
+		prj_lesson "$pid" "$i" || return 2
+		cls
+		statusbar "$(prj_field "$pid" name)" "$([ "$PRJ_LANG" = c ] && echo c || echo project)" "$i" "$nq" ""
+		ask_program "$(prj_path "$pid")" "$i" "$pid"; rc=$?
+		[ "$rc" = 2 ] && return 2
+		i=$((i + 1))
+		[ "$all" = 1 ] || while [ "$i" -le "$nq" ] && prj_is_done "$pid" "$i"; do i=$((i + 1)); done
+		if [ "$PRJ_LANG" = c ] && [ "$rc" = 0 ]; then c_passed || return 2
+		else pause_card || return 2; fi
+	done
+
+	cls
+	rule
+	done_=$(prj_ndone "$pid")
+	if [ "$done_" -ge "$nq" ]; then ok "$(prj_field "$pid" name) -- written."
+	else no "$(prj_field "$pid" name) -- $done_ of $nq. come back to it."; fi
+	# on the ladder (c_continue) the next unit opens after this key
+	[ -n "${C_CHAIN:-}" ] && note "enter: the next unit.  q: stop here."
+	pause_card
+}
+
+projects_menu() {
+	local pid n=0 pick a nq name ps
+	cls
+	hdr "${1:-projects}" "${2:-write a program against a spec}"
+	prj_index; ps=$(passed_set)
+	while IFS='	' read -r pid a nq name; do
+		n=$((n + 1))
+		if gate_open "$a" "$ps"; then
+			_mi "$n" "$name" "$(prj_ndone "$pid")/$nq"
+		else
+			_mi_off "$n" "$name" "  (unlocks after $a)"
+		fi
+	done < "$PRJ_INDEX"
+	[ "$n" -gt 0 ] || { note "no projects yet"; pause_card; return 0; }
+	printf '\n  %snumber (enter to go back):%s ' "$D" "$N"
+	IFS= read -r pick 2>/dev/null || return 0
+	[ -n "$pick" ] || return 0
+	pid=$(project_ids | sed -n "${pick}p")
+	if [ -z "$pid" ]; then no "no such project"; pause_card
+	elif prj_unlocked "$pid"; then run_project "$pid"
+	else no "locked -- beat $(prj_after "$pid") first."; pause_card; fi
+}
+
+# ---- the build's view -----------------------------------------------------
+
+# prj_check -- every project block, held to what a project has to be. run by
+# selftest, so G25 owns it.
+#
+# the two that matter are not "is it well formed":
+#
+#   the reference is DETERMINISTIC -- grading it against itself runs the same
+#   program twice on two freshly built trees and demands the same bytes. a
+#   reference that reads the clock, the process table or the network passes
+#   once and fails the learner at random hours later, which is the exact bug
+#   cmpref_moving exists to stop one rung down.
+#
+#   the cases BITE -- an empty program must fail at least one of them. a spec
+#   nothing can fail is not a spec, and without this a project whose every
+#   case prints nothing would be handed to a learner who saved a blank file.
+prj_check() {
+	local pid path nq i bad=0 lbl
+	for pid in $(project_ids); do
+		path=$(prj_path "$pid")
+		nq=$(prj_nq "$pid")
+		[ "$(prj_field "$pid" name)" ] || { echo "FAIL $pid: no name:" >&2; bad=$((bad + 1)); }
+		[ "$(prj_after "$pid")" ] || { echo "FAIL $pid: no after: -- a project with no gate is one nobody reaches in order" >&2; bad=$((bad + 1)); }
+		level_path "$(prj_after "$pid")" >/dev/null 2>&1 && [ -f "$(level_path "$(prj_after "$pid")")" ] \
+			|| { echo "FAIL $pid: after: '$(prj_after "$pid")' is not a level" >&2; bad=$((bad + 1)); }
+		[ "${nq:-0}" -gt 0 ] || { echo "FAIL $pid: no programs" >&2; bad=$((bad + 1)); continue; }
+		i=1
+		while [ "$i" -le "$nq" ]; do
+			lbl="$pid#$i"
+			if ! q_load "$path" "$i"; then
+				echo "FAIL $lbl: will not load" >&2; bad=$((bad + 1)); i=$((i + 1)); continue
+			fi
+			[ -n "$Q_SPEC" ]  || { echo "FAIL $lbl: no spec: -- there is nothing to write against" >&2; bad=$((bad + 1)); }
+			[ -n "$Q_FILE" ]  || { echo "FAIL $lbl: no file: -- the prompt cannot say what to write" >&2; bad=$((bad + 1)); }
+			[ -n "$Q_PROG" ]  || { echo "FAIL $lbl: no prog:" >&2; bad=$((bad + 1)); }
+			[ -n "$Q_CASES" ] || { echo "FAIL $lbl: no case:" >&2; bad=$((bad + 1)); }
+			case "$Q_FILE" in
+				*/*|'') echo "FAIL $lbl: file: '$Q_FILE' must be a bare name in the tree" >&2; bad=$((bad + 1)) ;;
+			esac
+			# an @token@ the roll does not define survives rendering and becomes
+			# a literal filename nothing made. both sides then fail the same way
+			# and the case passes while testing nothing -- @log2@ costs a whole
+			# case in silence, which is exactly the shape st_block already
+			# refuses one rung down.
+			case "$Q_SPEC$Q_PROG$Q_CASES$Q_START$Q_PROMPT" in
+				*@*@*) echo "FAIL $lbl: an @token@ was never rendered -- the roll has no such name" >&2
+				       bad=$((bad + 1)) ;;
+			esac
+			# the prompt has to name the file, the way a level prompt has to
+			# name its command: a spec that never says what to save is an
+			# unanswerable question, not a hard one.
+			case "$Q_PROMPT $Q_SPEC" in
+				*"$Q_FILE"*) ;;
+				*) echo "FAIL $lbl: neither q: nor spec: names $Q_FILE" >&2; bad=$((bad + 1)) ;;
+			esac
+			# every case has to invoke the file, or it is testing something else
+			printf '%s\n' "$Q_CASES" | grep -q . && {
+				if printf '%s\n' "$Q_CASES" | grep -vq -- "$Q_FILE"; then
+					echo "FAIL $lbl: a case: never runs $Q_FILE" >&2; bad=$((bad + 1))
+				fi
+			}
+			[ -n "$Q_PROG" ] && [ -n "$Q_CASES" ] && {
+				printf '%s\n' "$Q_PROG" > "$TMP/prj.self"
+				prj_grade "$TMP/prj.self" || {
+					echo "FAIL $lbl: the reference does not reproduce itself -- case '$PRJ_CASE' printed '$PRJ_GOT' then '$PRJ_WANT'" >&2
+					bad=$((bad + 1))
+				}
+				prj_cases_bite || {
+					echo "FAIL $lbl: an empty program passes every case -- the cases test nothing" >&2
+					bad=$((bad + 1))
+				}
+			}
+			i=$((i + 1))
+		done
+	done
+	return "$bad"
+}

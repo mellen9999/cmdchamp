@@ -1,0 +1,398 @@
+name: structs and enums
+intro: A struct groups named fields into one value. `typedef` gives it a
+intro: short name, and a designated initializer fills it by field, so
+intro: order does not matter and anything left out is zero:
+intro:
+intro:     typedef struct {
+intro:         char name[16];
+intro:         long score;
+intro:     } player;
+intro:
+intro:     player p = { .score = 40 };
+intro:     p = (player){ .score = 41 };   /* compound literal */
+---
+q: rect.c -- area and perimeter
+lesson: The other form gives the struct a tag instead, and the type is then
+lesson: written `struct point`, with the word struct every time:
+lesson:
+lesson:     struct point { long x; long y; };
+lesson:     struct point p = { .x = 3, .y = 4 };
+lesson:     static long dist2(const struct point *p);
+lesson:
+lesson: Same thing; typedef just saves typing the word. Either is fine.
+lesson:
+lesson: Structs copy by value, so a big one passed to a function is copied
+lesson: whole. Pass a pointer instead, and `const` when it only reads:
+lesson:
+lesson:     static long total(const player *v, size_t n);
+lesson:     p.score          /* field of a value */
+lesson:     q->score         /* field through a pointer, same as (*q).score */
+spec: Takes two arguments, width and height, each a whole number from 0
+spec: to 1000. Prints `area A perimeter P` and a newline: `rect 3 4`
+spec: prints `area 12 perimeter 14`.
+spec:
+spec: Keep them in a struct built with a designated initializer, and give
+spec: area and perimeter functions that take `const struct rect *`.
+spec:
+spec: A bad or out-of-range number prints `rect: bad size` to standard
+spec: error and exits 1. Any other argument count prints nothing and
+spec: exits 2.
+file: rect.c
+need: - struct rect { long w; long h; };
+need:   struct rect r = { .w = 3, .h = 4 };
+need: - r.w on a value; p->w through a pointer
+need: - static long area(const struct rect *r) -- const = read only;
+need:   call it with area(&r)
+need: - strtol(s, &end, 10): bad if end == s, *end != '\0', errno;
+need:   here the range is 0 to 1000
+need: - long prints with %ld
+start: #include <errno.h>
+start: #include <stdbool.h>
+start: #include <stdio.h>
+start: #include <stdlib.h>
+start: 
+start: struct rect {
+start: 	long w;
+start: 	long h;
+start: };
+start: 
+start: int main(int argc, char *argv[])
+start: {
+start: 	if (argc != 3)
+start: 		return 2;
+start: 	(void)argv;
+start: 
+start: 	struct rect r = { .w = 0, .h = 0 };
+start: 
+start: 	/* parse argv[1] and argv[2] (0..1000) into r */
+start: 	printf("area %ld perimeter %ld\n", r.w, r.h);
+start: 	return 0;
+start: }
+prog: #include <errno.h>
+prog: #include <stdbool.h>
+prog: #include <stdio.h>
+prog: #include <stdlib.h>
+prog: 
+prog: struct rect {
+prog: 	long w;
+prog: 	long h;
+prog: };
+prog: 
+prog: static bool parse_size(const char *s, long *out)
+prog: {
+prog: 	char *end;
+prog: 	errno = 0;
+prog: 	long v = strtol(s, &end, 10);
+prog: 	if (errno != 0 || end == s || *end != '\0' || v < 0 || v > 1000)
+prog: 		return false;
+prog: 	*out = v;
+prog: 	return true;
+prog: }
+prog: 
+prog: static long area(const struct rect *r)
+prog: {
+prog: 	return r->w * r->h;
+prog: }
+prog: 
+prog: static long perimeter(const struct rect *r)
+prog: {
+prog: 	return 2 * (r->w + r->h);
+prog: }
+prog: 
+prog: int main(int argc, char *argv[])
+prog: {
+prog: 	if (argc != 3)
+prog: 		return 2;
+prog: 
+prog: 	long w, h;
+prog: 	if (!parse_size(argv[1], &w) || !parse_size(argv[2], &h)) {
+prog: 		fprintf(stderr, "rect: bad size\n");
+prog: 		return 1;
+prog: 	}
+prog: 	struct rect r = { .w = w, .h = h };
+prog: 	printf("area %ld perimeter %ld\n", area(&r), perimeter(&r));
+prog: 	return 0;
+prog: }
+case: rect 3 4
+case: rect 0 5
+case: rect 1000 1000
+case: rect -1 2 2>&1; echo $?
+case: rect 1001 2 2>&1; echo $?
+case: rect 3; echo $?
+case: rect abc 5 2>&1; echo $?; rect 3x 4 2>&1; echo $?
+hint: a struct rect holds w and h, the helpers take a pointer and read r->w and r->h
+---
+q: arith.c -- a tiny calculator
+lesson: An enum names a set of constants. Switch over one WITHOUT a
+lesson: `default:` and the compiler warns when you forget a case -- that
+lesson: warning is worth more than the default (gcc and clang warn about a
+lesson: missing case; tcc does not.) Put a return after the switch, since
+lesson: tcc here makes "might return no value" an error:
+lesson:
+lesson:     enum op { OP_ADD, OP_SUB };
+lesson:     switch (op) {
+lesson:     case OP_ADD: return a + b;
+lesson:     case OP_SUB: return a - b;
+lesson:     }
+lesson:     return 0;
+lesson:
+lesson: Each case ends in `return` or `break`; without one, execution
+lesson: falls into the next case. An array of structs makes a table: a
+lesson: fixed list of records you loop over with sizeof arr / sizeof arr[0].
+spec: Takes an operator word and two whole numbers: `arith add 2 3`
+spec: prints `5`. The words are `add`, `sub` and `mul`.
+spec:
+spec: Look the word up in a table (an array of structs pairing each name
+spec: with an enum value), then do the arithmetic in a switch over the
+spec: enum with no default case. Numbers are `long`; assume the answer
+spec: fits.
+spec:
+spec: An unknown operator prints `arith: unknown op` to standard error and
+spec: exits 1. A bad number prints `arith: bad number` and exits 1. Any
+spec: other argument count prints nothing and exits 2.
+file: arith.c
+need: - enum op { OP_ADD, OP_SUB, OP_MUL };
+need:   struct entry { const char *name; enum op op; };
+need: - a table: static const struct entry table[] = {
+need:   { .name = "add", .op = OP_ADD }, ... };  count it with
+need:   sizeof table / sizeof table[0]
+need: - strcmp(a, b) == 0 means equal (<string.h>)
+need: - switch (op) { case OP_ADD: return a + b; ... } with no
+need:   default, then a return after it
+start: #include <errno.h>
+start: #include <stdbool.h>
+start: #include <stdio.h>
+start: #include <stdlib.h>
+start: #include <string.h>
+start: 
+start: enum op { OP_ADD, OP_SUB, OP_MUL };
+start: 
+start: struct entry {
+start: 	const char *name;
+start: 	enum op op;
+start: };
+start: 
+start: int main(int argc, char *argv[])
+start: {
+start: 	if (argc != 4)
+start: 		return 2;
+start: 	(void)argv;
+start: 	/* table of names, look up argv[1], parse the numbers, switch */
+start: 	return 0;
+start: }
+prog: #include <errno.h>
+prog: #include <stdbool.h>
+prog: #include <stdio.h>
+prog: #include <stdlib.h>
+prog: #include <string.h>
+prog: 
+prog: enum op { OP_ADD, OP_SUB, OP_MUL };
+prog: 
+prog: struct entry {
+prog: 	const char *name;
+prog: 	enum op op;
+prog: };
+prog: 
+prog: static const struct entry table[] = {
+prog: 	{ .name = "add", .op = OP_ADD },
+prog: 	{ .name = "sub", .op = OP_SUB },
+prog: 	{ .name = "mul", .op = OP_MUL },
+prog: };
+prog: 
+prog: static bool lookup(const char *name, enum op *out)
+prog: {
+prog: 	for (size_t i = 0; i < sizeof table / sizeof table[0]; i++) {
+prog: 		if (strcmp(table[i].name, name) == 0) {
+prog: 			*out = table[i].op;
+prog: 			return true;
+prog: 		}
+prog: 	}
+prog: 	return false;
+prog: }
+prog: 
+prog: static bool parse_long(const char *s, long *out)
+prog: {
+prog: 	char *end;
+prog: 	errno = 0;
+prog: 	long v = strtol(s, &end, 10);
+prog: 	if (errno != 0 || end == s || *end != '\0')
+prog: 		return false;
+prog: 	*out = v;
+prog: 	return true;
+prog: }
+prog: 
+prog: static long apply(enum op op, long a, long b)
+prog: {
+prog: 	switch (op) {
+prog: 	case OP_ADD: return a + b;
+prog: 	case OP_SUB: return a - b;
+prog: 	case OP_MUL: return a * b;
+prog: 	}
+prog: 	return 0;
+prog: }
+prog: 
+prog: int main(int argc, char *argv[])
+prog: {
+prog: 	if (argc != 4)
+prog: 		return 2;
+prog: 
+prog: 	enum op op;
+prog: 	if (!lookup(argv[1], &op)) {
+prog: 		fprintf(stderr, "arith: unknown op\n");
+prog: 		return 1;
+prog: 	}
+prog: 	long a, b;
+prog: 	if (!parse_long(argv[2], &a) || !parse_long(argv[3], &b)) {
+prog: 		fprintf(stderr, "arith: bad number\n");
+prog: 		return 1;
+prog: 	}
+prog: 	printf("%ld\n", apply(op, a, b));
+prog: 	return 0;
+prog: }
+case: arith add 2 3
+case: arith sub 2 5
+case: arith mul 6 7
+case: arith pow 2 3 2>&1; echo $?
+case: arith add 2 x 2>&1; echo $?
+case: arith add 2; echo $?
+hint: table lookup with strcmp gives you the enum; the switch turns it into the arithmetic
+---
+q: scores.c -- score table from stdin
+lesson: An array of structs is a table; one slot is `rec[n]`. Fill a slot in
+lesson: one go, and remember the best one by pointer, not by copy:
+lesson:
+lesson:     struct player rec[8];
+lesson:     rec[n] = (struct player){ .score = v };
+lesson:     const struct player *best = &rec[0];
+lesson:     if (rec[i].score > best->score) best = &rec[i];
+lesson:
+lesson: To split a line: `sp = strchr(line, ' ')` finds the space; the name
+lesson: is `sp - line` characters long and the number starts at `sp + 1`.
+spec: Read lines of the form `NAME SCORE` -- a name (1 to 15 characters,
+spec: no spaces), one space, a whole number -- at most 8 lines, each at
+spec: most 60 characters. Print three lines:
+spec: `players N`, `total T` (sum of scores), `best NAME SCORE` (highest
+spec: score; on a tie the earlier line wins).
+spec:
+spec: Store the records in an array of structs. A copied name needs its
+spec: closing NUL in `char name[16]`: zero the struct first, or copy with
+spec: `snprintf(dst, sizeof dst, "%.*s", len, src)`.
+spec: On a malformed line print `scores: line L: bad record` to standard
+spec: error (L counts from 1) and exit 1. A ninth record prints `scores: too many records` and exits
+spec: 1. Empty input prints `scores: no records` and exits 1. Nothing is
+spec: printed to standard output when it exits 1.
+file: scores.c
+need: - struct player { char name[16]; long score; };
+need:   struct player rec[8];  rec[n].score, or p->score via a pointer
+need: - fgets(line, sizeof line, stdin); strchr(line, ' ') finds the
+need:   space: the name is sp - line chars (1 to 15), the number
+need:   starts at sp + 1 (strtol; *end must be '\n' or '\0')
+need: - zero first, then copy:  *out = (struct player){ .score = v };
+need:   memcpy(out->name, line, len);
+need: - a pointer to one record: const struct player *best = &rec[0];
+need: - size_t prints with %zu, long with %ld
+start: #include <errno.h>
+start: #include <stdbool.h>
+start: #include <stdio.h>
+start: #include <stdlib.h>
+start: #include <string.h>
+start: 
+start: #define MAXREC 8
+start: #define NAMELEN 16
+start: 
+start: struct player {
+start: 	char name[NAMELEN];
+start: 	long score;
+start: };
+start: 
+start: int main(void)
+start: {
+start: 	struct player rec[MAXREC];
+start: 	size_t n = 0;
+start: 	char line[64];
+start: 
+start: 	while (fgets(line, sizeof line, stdin) != NULL) {
+start: 		/* split line at the space into rec[n], then n++ */
+start: 	}
+start: 	(void)rec;
+start: 	printf("players %zu\n", n);
+start: 	return 0;
+start: }
+prog: #include <errno.h>
+prog: #include <stdbool.h>
+prog: #include <stdio.h>
+prog: #include <stdlib.h>
+prog: #include <string.h>
+prog: 
+prog: #define MAXREC 8
+prog: #define NAMELEN 16
+prog: 
+prog: struct player {
+prog: 	char name[NAMELEN];
+prog: 	long score;
+prog: };
+prog: 
+prog: static bool parse_line(const char *line, struct player *out)
+prog: {
+prog: 	const char *sp = strchr(line, ' ');
+prog: 	if (sp == NULL || sp == line || (size_t)(sp - line) >= NAMELEN)
+prog: 		return false;
+prog: 
+prog: 	char *end;
+prog: 	errno = 0;
+prog: 	long v = strtol(sp + 1, &end, 10);
+prog: 	if (errno != 0 || end == sp + 1 || (*end != '\n' && *end != '\0'))
+prog: 		return false;
+prog: 
+prog: 	*out = (struct player){ .score = v };
+prog: 	memcpy(out->name, line, (size_t)(sp - line));
+prog: 	return true;
+prog: }
+prog: 
+prog: static void summarise(const struct player *rec, size_t n)
+prog: {
+prog: 	long total = 0;
+prog: 	const struct player *best = &rec[0];
+prog: 	for (size_t i = 0; i < n; i++) {
+prog: 		total += rec[i].score;
+prog: 		if (rec[i].score > best->score)
+prog: 			best = &rec[i];
+prog: 	}
+prog: 	printf("players %zu\n", n);
+prog: 	printf("total %ld\n", total);
+prog: 	printf("best %s %ld\n", best->name, best->score);
+prog: }
+prog: 
+prog: int main(void)
+prog: {
+prog: 	struct player rec[MAXREC];
+prog: 	size_t n = 0;
+prog: 	char line[64];
+prog: 
+prog: 	for (int lineno = 1; fgets(line, sizeof line, stdin) != NULL; lineno++) {
+prog: 		if (n == MAXREC) {
+prog: 			fprintf(stderr, "scores: too many records\n");
+prog: 			return 1;
+prog: 		}
+prog: 		if (!parse_line(line, &rec[n])) {
+prog: 			fprintf(stderr, "scores: line %d: bad record\n", lineno);
+prog: 			return 1;
+prog: 		}
+prog: 		n++;
+prog: 	}
+prog: 	if (n == 0) {
+prog: 		fprintf(stderr, "scores: no records\n");
+prog: 		return 1;
+prog: 	}
+prog: 	summarise(rec, n);
+prog: 	return 0;
+prog: }
+case: printf 'ann 10\nbob 30\ncy 20\n' | scores
+case: printf 'ann 30\nbob 30\n' | scores
+case: printf 'solo -4\n' | scores
+case: printf 'ann 10\nbob\n' | scores 2>&1; echo $?
+case: printf 'a 1\nb 2\nc 3\nd 4\ne 5\nf 6\ng 7\nh 8\ni 9\n' | scores 2>&1; echo $?
+case: scores < /dev/null 2>&1; echo $?
+case: printf 'ann 10x\n' | scores 2>&1; echo $?
+case: printf 'abcdefghijklmnop 5\n' | scores 2>&1; echo $?
+hint: split each line at the space with strchr, parse the number after it, and keep the best record by pointer

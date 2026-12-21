@@ -1,0 +1,206 @@
+# chal -- the challenge track. the endgame the levels build toward.
+#
+# every stage is a chain: one pipeline composing commands from across the
+# whole curriculum, in the order the levels taught them, getting harder as it
+# goes. thirty seconds a stage, one life, no hints, no reference. grading is
+# always by reference -- the chain's own answer runs against the same seeded
+# tree, and yours must print exactly what it printed -- so any pipeline that
+# runs the stage's ref: command and prints those bytes passes, and nothing
+# else does. the stage names that command in its prompt, like every other
+# card: under a clock, with no reference to open, guessing which tool was
+# meant is the one thing that cannot be part of the test.
+#
+# the shape is enforced, not intended: `learn challenge check` runs at build
+# time (G29) and fails if the track is short, a stage is not a chain, the
+# difficulty ever falls, the end is shallow, or a stage's lvl: claims
+# commands the levels have not taught by then.
+
+CHAINS="$ROOT/chains"
+CHAL_BEST="$STATE/challenge"
+
+# every stage runs the same clock, and it is named once: the number was written
+# out in three places -- the read, the header and the status bar -- so changing
+# it meant changing a promise the read did not keep.
+CHAL_LIMIT=30
+
+# a rank for a run. the ladder is the reward -- the same reason the
+# curriculum has bosses. terminal-flavoured, no cutesy tiers.
+chal_rank() {
+	if   [ "$1" -ge 20 ]; then echo ROOT
+	elif [ "$1" -ge 15 ]; then echo ghost
+	elif [ "$1" -ge 10 ]; then echo operator
+	elif [ "$1" -ge  6 ]; then echo handler
+	elif [ "$1" -ge  3 ]; then echo initiate
+	else echo "warming up"
+	fi
+}
+
+chal_nq() { blocks_nq "$CHAINS"; }
+
+# chal_lvl -- the lvl: field of the block just loaded, de-padded for $(( ))
+chal_lvl() { _n=$(sed -n 's/^lvl: \{0,1\}//p' "$TMP/blk" | head -1); echo "${_n#0}"; }
+
+# one stage: prompt, thirty seconds, one shot. 0 cleared, 1 died, 2 quit.
+chal_ask() {
+	local input _crc
+	blk_load "$CHAINS" "$1" || return 1
+	Q_CMP=ref
+	printf '  %s%s%s %s\n' "$D" "$1" "$N" "$(printf '%s' "$Q_PROMPT_HI" | hi_expand)"
+	# one deadline for the stage, not one per read: a blank submit re-enters
+	# the loop, and a per-read limit was a fresh thirty seconds for free.
+	ED_DEADLINE=$(( $(date +%s) + CHAL_LIMIT ))
+	while :; do
+		clock_read "$CHAL_LIMIT"; _crc=$?
+		[ "$_crc" = 3 ] && { ED_DEADLINE=; return 2; }
+		if [ "$_crc" != 0 ]; then
+			ED_DEADLINE=
+			[ -t 0 ] || echo
+			no "out of time."
+			reveal "$(printf '%s\n' "$Q_ANSWERS" | head -1)"
+			return 1
+		fi
+		input=$CLOCK_LINE
+		case "$input" in
+			quit|:q) ED_DEADLINE=; return 2 ;;
+			'')      continue ;;
+		esac
+		break
+	done
+	ED_DEADLINE=
+	if correct "$input"; then
+		ok "clear"
+		return 0
+	fi
+	no "wrong"
+	reveal "$(printf '%s\n' "$Q_ANSWERS" | head -1)"
+	return 1
+}
+
+challenge() {
+	local nq i score=0 rc best left id stale
+	[ -f "$CHAINS" ] || { echo "learn: no chains at $CHAINS" >&2; return 1; }
+
+	# the endgame unlocks the way an endgame should: when the last boss has
+	# fallen. until then it names exactly what still stands. counted by set
+	# membership against level_ids, not a raw line count of $PASSED -- a
+	# stale or renamed id sitting in that file must never make the count lie.
+	# two conditions, and they are different questions. a boss-fall is a
+	# record of something you did, and it is the one thing that may write
+	# $PASSED. held is whether the level is still yours right now. both,
+	# because cards are graded in practice as well as in a boss -- so held
+	# alone could be ground out without ever fighting one -- and because a
+	# fall in january proves nothing about a card that rotted in march.
+	left=0; stale=0
+	for id in $(level_ids); do
+		if ! level_is_passed "$id"; then left=$((left + 1))
+		elif ! level_is_held "$id";   then stale=$((stale + 1)); fi
+	done
+	if [ "$left" -gt 0 ]; then
+		no "locked. $left boss$([ "$left" = 1 ] || echo es) still stand$([ "$left" = 1 ] && echo s) between you and the gauntlet."
+		note "'learn' resumes the curriculum. come back when ROOT has fallen."
+		return 1
+	fi
+	if [ "$stale" -gt 0 ]; then
+		no "locked. every boss has fallen, but $stale level$([ "$stale" = 1 ] || echo s) ha$([ "$stale" = 1 ] && echo s || echo ve) gone stale."
+		note "the gauntlet asks for all thirty at once. 'learn review' sharpens"
+		note "the weakest cards first; 'learn stats' shows which levels slipped."
+		return 1
+	fi
+	nq=$(chal_nq)
+
+	cls
+	hdr "$(sed -n '/^---$/q; s/^name: \{0,1\}//p' "$CHAINS")" "${nq} stages  ${CHAL_LIMIT}s each  one life"
+	sed -n '/^---$/q; s/^brief: \{0,1\}//p' "$CHAINS" | say
+	pause_card || return 2
+
+	MODE=boss
+	i=1
+	while [ "$i" -le "$nq" ]; do
+		cls
+		statusbar "the gauntlet" "one life" "$i" "$nq" "$score"
+		chal_ask "$i"; rc=$?
+		[ "$rc" = 2 ] && { MODE=learn; return 2; }
+		[ "$rc" != 0 ] && { pause_card; break; }
+		score=$((score + 1))
+		[ $((score % 5)) -eq 0 ] && printf '  %s%s* * *  on fire -- %d clean  * * *%s\n' "$G" "$B" "$score" "$N"
+		pause_card || { MODE=learn; return 2; }
+		i=$((i + 1))
+	done
+	MODE=learn
+	cls
+
+	# the chain's own end screen -- this is a timed one-life gauntlet, not a
+	# deck of SRS cards, so it is scored on stages cleared and where it ended,
+	# never the card-based session_summary (which has nothing to say here:
+	# chal never touches S_RIGHT/S_WRONG, so that summary would print empty).
+	rule
+	if [ "$score" -ge "$nq" ]; then
+		printf '  %sthe gauntlet falls.%s %s of %s.  %s%s%s\n' "$G$B" "$N" "$score" "$nq" "$D" "$(chal_rank "$score")" "$N"
+	else
+		printf '  %s of %s -- fell at stage %s.  %s%s%s\n' "$score" "$nq" "$i" "$D" "$(chal_rank "$score")" "$N"
+	fi
+	best=$(awk -F'\t' 'NR == 1 { print $1 }' "$CHAL_BEST" 2>/dev/null)
+	if [ -z "$best" ] || [ "$score" -gt "$best" ] 2>/dev/null; then
+		mkdir -p "$STATE" 2>/dev/null || :
+		printf '%s\t%s\n' "$score" "$(now)" 2>/dev/null > "$CHAL_BEST" || :
+		note "new best -- rank $(chal_rank "$score")."
+	else
+		note "best: $best of $nq"
+	fi
+	pause_card
+}
+
+# chal_check -- the G29 gate. every rule above, mechanically.
+chal_check() {
+	local nq i bad=0 lvl ncmds d prevd=0 firstd=0 lastlvl=0 c id
+	[ -f "$CHAINS" ] || { echo "learn: no chains at $CHAINS" >&2; return 1; }
+	nq=$(chal_nq)
+	[ "$nq" -ge 12 ] || { echo "CHAINS: only $nq stages, need 12" >&2; bad=$((bad+1)); }
+
+	i=1
+	while [ "$i" -le "$nq" ]; do
+		blk_load "$CHAINS" "$i" \
+			|| { echo "CHAINS $i: no prompt" >&2; bad=$((bad+1)); i=$((i+1)); continue; }
+		lvl=$(chal_lvl)
+		[ -n "$lvl" ] || { echo "CHAINS $i: no lvl:" >&2; bad=$((bad+1)); i=$((i+1)); continue; }
+
+		# a stage must be a chain -- two commands at least
+		ncmds=$(printf '%s\n' "$Q_ANSWERS" | head -1 | answer_cmds | grep -c .)
+		[ "$ncmds" -ge 2 ] \
+			|| { echo "CHAINS $i: $ncmds command is not a chain" >&2; bad=$((bad+1)); }
+
+		# the difficulty may never fall, and the end must be the deep end.
+		# this is what makes "a challenge track that stops getting harder"
+		# a build failure instead of a slow disappointment.
+		d=$(( lvl * 10 + ncmds ))
+		[ "$d" -ge "$prevd" ] \
+			|| { echo "CHAINS $i: difficulty falls ($d after $prevd)" >&2; bad=$((bad+1)); }
+		[ "$i" = 1 ] && firstd=$d
+		prevd=$d; lastlvl=$lvl
+
+		# lvl: must be truthful: every command the chain runs is taught by
+		# that level or an earlier one. difficulty you did not earn is a lie.
+		for id in $(level_ids); do
+			[ "$(level_num "$id")" -le "$lvl" ] || continue
+			sed -n 's/^teach: \{0,1\}//p' "$(level_path "$id")" | awk '{ print $1 }'
+		done | sort -u > "$TMP/chseen"
+		printf '%s\n' "$Q_ANSWERS" | answer_cmds | sort -u | while read -r c; do
+			[ -n "$c" ] || continue
+			[ -f "$REF/$(refname "$c")" ] || continue
+			grep -qxF -- "$c" "$TMP/chseen" \
+				|| echo "CHAINS $i: uses '$c', not taught by level $lvl"
+		done > "$TMP/ch.$$" 2>&1
+		if [ -s "$TMP/ch.$$" ]; then cat "$TMP/ch.$$" >&2; bad=$((bad + $(grep -c . "$TMP/ch.$$"))); fi
+		rm -f "$TMP/ch.$$"
+
+		i=$((i + 1))
+	done
+
+	[ "$prevd" -gt "$firstd" ] \
+		|| { echo "CHAINS: the track never gets harder" >&2; bad=$((bad+1)); }
+	[ "$lastlvl" -ge 25 ] \
+		|| { echo "CHAINS: ends at level $lastlvl, the deep end starts at 25" >&2; bad=$((bad+1)); }
+
+	printf 'learn: %d chains checked, %d bad\n' "$nq" "$bad"
+	[ "$bad" -eq 0 ]
+}

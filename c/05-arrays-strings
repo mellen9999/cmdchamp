@@ -1,0 +1,313 @@
+name: arrays and strings
+intro: First, the off-by-one that bites everyone. A string ends with a hidden
+intro: NUL byte (`'\0'`), so its text is one shorter than its storage:
+intro:
+intro:     "hi"  =  'h', 'i', '\0'  =  3 bytes      strlen("hi") = 2
+intro:     "cat" =  'c', 'a', 't', '\0'  =  4 bytes  strlen("cat") = 3
+intro:
+intro: `strlen` counts the characters before the NUL; `sizeof` counts every
+intro: byte, NUL included. Room for n characters needs n + 1 bytes.
+intro:
+intro: C does not check indexes. `days[7]` compiles, runs, and reads
+intro: whatever sits past the array -- undefined behaviour. It may print
+intro: junk today and crash next week. The check is your job: compare
+intro: the index to the count before you use it.
+intro:
+intro: A string is a char array ending in that NUL byte. Mix up strlen and
+intro: sizeof and you are off by one, which in C means a write past the end.
+---
+q: dayname.c -- number to weekday
+lesson: An array is a fixed run of same-typed values, side by side in memory.
+lesson: Its size is part of the declaration, and you can ask C for it:
+lesson:
+lesson:     const char *days[] = {"mon", "tue", "wed"};
+lesson:     size_t n = sizeof days / sizeof days[0];   /* 3 */
+lesson:
+lesson: `const char *` is "text you may read but not change"; read
+lesson: `const char *days[]` as an array of strings (the `*` is unit 6).
+lesson: Bytes in the whole array divided by bytes in one element. Write
+lesson: that once and the count follows the data when you add a row. That
+lesson: count is a `size_t` (unsigned). Loop with `size_t i`, and cast before
+lesson: comparing it with a signed value: `k > (long)n`.
+lesson:
+lesson: Arrays can have two dimensions: `int t[3][2] = {{1, 2}, {3, 4}, {5, 6}};`
+lesson: is 3 rows of 2, and `t[i][j]` is row i, column j (t[2][0] is 5).
+lesson: `char lines[4][80]` is 4 strings of up to 79 characters each.
+spec: Takes one argument, a number 1 to 7, and prints the weekday:
+spec: `mon tue wed thu fri sat sun` (1 is `mon`), then a newline.
+spec:
+spec: Keep the names in an array and take the count from sizeof, not a
+spec: typed 7. A number outside 1..7, or anything that is not a whole
+spec: number, prints `dayname: want 1-7` to standard error and exits 1.
+spec: Any other argument count prints nothing and exits 2.
+file: dayname.c
+need: - an array of strings: const char *days[] = {"mon", "tue"};
+need: - its count: sizeof days / sizeof days[0]   (a size_t: %zu)
+need: - days[0] is the first, so number k lives at days[k - 1]
+need: - check k against 1 and the count BEFORE you index
+need: - strtol(arg, &end, 10) bad if end == arg or *end != '\0'
+need: - message to stderr, return 1; wrong argc: return 2
+start: #include <errno.h>
+start: #include <stdio.h>
+start: #include <stdlib.h>
+start: 
+start: int main(int argc, char *argv[])
+start: {
+start: 	static const char *const days[] = {
+start: 		"mon", "tue", "wed", "thu", "fri", "sat", "sun",
+start: 	};
+start: 
+start: 	if (argc != 2)
+start: 		return 2;
+start: 	(void)argv;
+start: 	/* parse argv[1], check 1..count, print days[k - 1] */
+start: 	printf("%s\n", days[0]);
+start: 	return 0;
+start: }
+prog: #include <errno.h>
+prog: #include <stdio.h>
+prog: #include <stdlib.h>
+prog: 
+prog: int main(int argc, char *argv[])
+prog: {
+prog: 	static const char *const days[] = {
+prog: 		"mon", "tue", "wed", "thu", "fri", "sat", "sun",
+prog: 	};
+prog: 	const size_t n = sizeof days / sizeof days[0];
+prog: 
+prog: 	if (argc != 2)
+prog: 		return 2;
+prog: 
+prog: 	char *end;
+prog: 	errno = 0;
+prog: 	long k = strtol(argv[1], &end, 10);
+prog: 	if (errno != 0 || end == argv[1] || *end != '\0' || k < 1 || k > (long)n) {
+prog: 		fprintf(stderr, "dayname: want 1-%zu\n", n);
+prog: 		return 1;
+prog: 	}
+prog: 	printf("%s\n", days[k - 1]);
+prog: 	return 0;
+prog: }
+case: dayname 1
+case: dayname 7
+case: dayname 0 2>&1; echo $?
+case: dayname 8 2>&1; echo $?
+case: dayname x 2>&1; echo $?
+case: dayname; echo $?
+hint: days[k - 1] is the name for k; check k against 1 and the array count before you index
+---
+q: revline.c -- every line backwards
+lesson: Counting down with an unsigned index is a trap: `i >= 0` is always
+lesson: true, so the loop never ends. Stop at 1 and use `i - 1`:
+lesson:
+lesson:     for (size_t i = n; i > 0; i--)
+lesson:         use(data[i - 1]);   /* data[n-1] down to data[0] */
+lesson:
+lesson: `fgets(buf, sizeof buf, stdin)` reads one line, keeps the `\n`,
+lesson: and returns NULL at end of input. Its helpers live in `<string.h>`:
+lesson: `strlen` counts the characters before the NUL, `strcmp` gives 0 when
+lesson: two strings are equal.
+spec: Read standard input line by line and print each line reversed,
+spec: followed by a newline. `abc` becomes `cba`; an empty line stays an
+spec: empty line. A last line with no newline at the end is still
+spec: reversed and printed with one. Empty input prints nothing.
+spec:
+spec: Lines are at most 80 characters, not counting the newline, so the
+spec: buffer is 82 bytes: 80, the newline, and the NUL.
+file: revline.c
+need: - fgets(line, sizeof line, stdin) reads a line, \n included;
+need:   NULL at the end of input
+need: - strlen(line) (<string.h>) counts chars before the NUL
+need: - line[len - 1] is the last char; '\n' is the newline char
+need: - count down with size_t: for (size_t i = len; i > 0; i--)
+need:   and use line[i - 1]  (i >= 0 is always true when unsigned)
+need: - putchar(c) prints one char
+start: #include <stdio.h>
+start: #include <string.h>
+start: 
+start: int main(void)
+start: {
+start: 	char line[82];
+start: 
+start: 	while (fgets(line, sizeof line, stdin) != NULL) {
+start: 		/* drop the newline from the length, print backwards */
+start: 		putchar('\n');
+start: 	}
+start: 	return 0;
+start: }
+prog: #include <stdio.h>
+prog: #include <string.h>
+prog: 
+prog: int main(void)
+prog: {
+prog: 	char line[82];
+prog: 
+prog: 	while (fgets(line, sizeof line, stdin) != NULL) {
+prog: 		size_t len = strlen(line);
+prog: 		if (len > 0 && line[len - 1] == '\n')
+prog: 			len--;
+prog: 		for (size_t i = len; i > 0; i--)
+prog: 			putchar(line[i - 1]);
+prog: 		putchar('\n');
+prog: 	}
+prog: 	return 0;
+prog: }
+case: printf 'abc\nhello world\n' | revline
+case: printf 'ab' | revline
+case: printf 'x\n\ny\n' | revline
+case: revline < /dev/null; echo $?
+hint: fgets keeps the newline in the buffer -- drop it from the length before you walk backwards
+---
+q: cclass.c -- count kinds of characters
+lesson: A character literal is one character in single quotes, and it is
+lesson: really a small number: 'A' is 65. Escapes: `'\n'` newline, `'\t'`
+lesson: tab, `'\0'` the NUL byte, `'\''` a single quote, `'\\'` a backslash,
+lesson: and `\xHH` any byte in hex (`'\x41'` is 'A'). Careful: \x eats every
+lesson: hex digit after it, so `"\x7fELF"` reads \x7fE as one byte. Write
+lesson: `"\x7f" "ELF"` -- two literals side by side join into one.
+lesson:
+lesson: Because they are numbers, letters in a range sit side by side:
+lesson: 'A'..'Z', 'a'..'z' and '0'..'9' are each consecutive. So
+lesson: `c >= 'a' && c <= 'f'` tests one range, and `c - '0'` turns a digit
+lesson: character into its value ('7' - '0' is 7).
+spec: Read all of standard input and print five lines, in this order:
+spec: `upper N`, `lower N`, `digit N`, `space N`, `other N`.
+spec:
+spec: upper is A-Z, lower is a-z, digit is 0-9, space is a blank (' '), a
+spec: tab (`'\t'`) or a newline, other is every remaining byte. Every byte
+spec: counts in exactly one class. Empty input gives all zeros.
+file: cclass.c
+need: - while ((c = getchar()) != EOF) with int c
+need: - chars are numbers: c >= 'a' && c <= 'z' tests a range;
+need:   c == ' ' tests one char ('\t' tab, '\n' newline)
+need: - an array of counters: unsigned long count[5] = {0}; count[i]++
+need: - if / else if / else: each byte lands in exactly one class
+need: - unsigned long prints with %lu
+start: #include <stdio.h>
+start: 
+start: int main(void)
+start: {
+start: 	unsigned long count[5] = {0};
+start: 	int c;
+start: 
+start: 	while ((c = getchar()) != EOF) {
+start: 		/* put c in one class: count[0] upper, [1] lower, ... */
+start: 	}
+start: 	printf("upper %lu\n", count[0]);
+start: 	return 0;
+start: }
+prog: #include <stdio.h>
+prog: 
+prog: int main(void)
+prog: {
+prog: 	enum { UPPER, LOWER, DIGIT, SPACE, OTHER, NCLASS };
+prog: 	static const char *const names[NCLASS] = {
+prog: 		[UPPER] = "upper", [LOWER] = "lower", [DIGIT] = "digit",
+prog: 		[SPACE] = "space", [OTHER] = "other",
+prog: 	};
+prog: 	unsigned long count[NCLASS] = {0};
+prog: 	int c;
+prog: 
+prog: 	while ((c = getchar()) != EOF) {
+prog: 		if (c >= 'A' && c <= 'Z')
+prog: 			count[UPPER]++;
+prog: 		else if (c >= 'a' && c <= 'z')
+prog: 			count[LOWER]++;
+prog: 		else if (c >= '0' && c <= '9')
+prog: 			count[DIGIT]++;
+prog: 		else if (c == ' ' || c == '\t' || c == '\n')
+prog: 			count[SPACE]++;
+prog: 		else
+prog: 			count[OTHER]++;
+prog: 	}
+prog: 	for (int i = 0; i < NCLASS; i++)
+prog: 		printf("%s %lu\n", names[i], count[i]);
+prog: 	return 0;
+prog: }
+case: printf 'Hello, World 42\n' | cclass
+case: printf '\t-_~' | cclass
+case: printf 'a\r\v\f' | cclass
+case: cclass < /dev/null
+hint: one getchar loop, an if/else chain that puts each byte in exactly one class; keep c an int so EOF is not confused with a byte
+---
+q: joinargs.c -- join words with a separator
+lesson: Never use `gets` (it cannot be told a limit, so it was removed from
+lesson: C11), and treat `strcpy`, `strcat`, `sprintf` as the same trap.
+lesson: Use `snprintf`. It never writes past the size you give it, and it
+lesson: returns the length the result WOULD have had -- so you can tell
+lesson: when it was cut short:
+lesson:
+lesson:     char buf[16];
+lesson:     int n = snprintf(buf, sizeof buf, "%s-%d", name, id);
+lesson:     if (n < 0 || (size_t)n >= sizeof buf)
+lesson:         /* did not fit */
+lesson:
+spec: The first argument is a separator, the rest are words. Print the
+spec: words joined by the separator, then a newline: `joinargs , a b c`
+spec: prints `a,b,c`. No words prints an empty line.
+spec:
+spec: Append with `snprintf(buf + len, sizeof buf - len, ...)`: `buf + len` is
+spec: the address len bytes in. Never pass buf as both the destination and a
+spec: `%s` source. Keep a running length `len` of what is in buf, add what
+spec: each call wrote, and start with `buf[0] = '\0'` so an empty result
+spec: prints as an empty line.
+spec:
+spec: Build the result in a 32-byte buffer with snprintf (31 characters
+spec: fit, the 32nd byte is the NUL). If the result does not fit, print
+spec: nothing to standard output, `joinargs: too long` to standard error,
+spec: and exit 1. No arguments at all: print `usage: joinargs SEP [WORD...]`
+spec: to standard error and exit 2.
+file: joinargs.c
+need: - snprintf(buf + len, sizeof buf - len, "%s%s", sep, word);
+need:   buf + len = the spot len bytes in; never reuse buf as a source
+need: - it returns the length it WANTED: cut short if n < 0 or
+need:   (size_t)n >= the room you gave it
+need: - start with buf[0] = '\0'; then len += (size_t)n each time
+need: - argv[1] is the separator, words are argv[2]..; none before
+need:   the first word
+need: - too long: stderr message, return 1; no args: usage, return 2
+start: #include <stdio.h>
+start: 
+start: int main(int argc, char *argv[])
+start: {
+start: 	char buf[32];
+start: 	size_t len = 0;
+start: 
+start: 	buf[len] = '\0';
+start: 	(void)argc;
+start: 	(void)argv;
+start: 	/* usage check, then append each word with snprintf */
+start: 	printf("%s\n", buf);
+start: 	return 0;
+start: }
+prog: #include <stdio.h>
+prog: 
+prog: int main(int argc, char *argv[])
+prog: {
+prog: 	if (argc < 2) {
+prog: 		fprintf(stderr, "usage: joinargs SEP [WORD...]\n");
+prog: 		return 2;
+prog: 	}
+prog: 
+prog: 	char buf[32];
+prog: 	size_t len = 0;
+prog: 	buf[0] = '\0';
+prog: 	for (int i = 2; i < argc; i++) {
+prog: 		const char *sep = i > 2 ? argv[1] : "";
+prog: 		size_t room = sizeof buf - len;
+prog: 		int n = snprintf(buf + len, room, "%s%s", sep, argv[i]);
+prog: 		if (n < 0 || (size_t)n >= room) {
+prog: 			fprintf(stderr, "joinargs: too long\n");
+prog: 			return 1;
+prog: 		}
+prog: 		len += (size_t)n;
+prog: 	}
+prog: 	printf("%s\n", buf);
+prog: 	return 0;
+prog: }
+case: joinargs , a b c
+case: joinargs -
+case: joinargs , aaaaaaaaaaaaaaa bbbbbbbbbbbbbbb
+case: joinargs , aaaaaaaaaaaaaaaa bbbbbbbbbbbbbbb 2>&1; echo $?
+case: joinargs 2>&1; echo $?
+hint: snprintf returns the length it wanted -- if that is not less than the room you gave it, it was cut

@@ -1,0 +1,87 @@
+name: loot
+boss: smuggler
+base: 21
+flavor: Loot you made yourself -- locked, signed, and carried without a trace.
+brief: These four keep loot yours, prove it is untouched, and move it
+brief: without leaking a copy. `minisign` signs a file so anyone with your
+brief: public key can tell it is genuine. `age` locks a file so only
+brief: the right passphrase opens it; `rsync` copies a folder and, next time,
+brief: sends only what changed. `tcpdump` watches what a machine says on the wire.
+tools: minisign age rsync tcpdump
+---
+setup: you're about to sign things and need a keypair -- a public half others check with, a secret half you keep
+q: {you need a fresh keypair to sign with|put together a signing keypair|make a public/secret keypair for signing} -- public ``key.pub``, secret ``key.sec`` -- with `minisign`, no password
+a: minisign -G -W -p key.pub -s key.sec
+ref: minisign
+teach: minisign
+eg: minisign -G -W -p id.pub -s id.sec
+hint: -G generates a pair, -W skips the passphrase, -p/-s name the two halves
+state: exists:key.pub
+---
+q: {put your signature on|attach a fresh signature to|generate a signature for} ``note.txt`` with a fresh `minisign` keypair
+a: minisign -G -W -p key.pub -s key.sec >/dev/null 2>&1 && minisign -S -s key.sec -m note.txt
+seed: printf 'loot manifest\n' > note.txt
+ref: minisign
+teach: minisign
+eg: minisign -S -s id.sec -m report.txt
+hint: -G -W -p/-s makes the key first, then -S -s key.sec -m the file signs it
+state: exists:note.txt.minisig
+---
+q: {sign then verify|attach a signature and then confirm|stamp then double-check the signature on} ``note.txt``, with `minisign`, all with one fresh keypair
+a: minisign -G -W -p key.pub -s key.sec >/dev/null 2>&1 && minisign -S -s key.sec -m note.txt >/dev/null 2>&1 && minisign -V -p key.pub -m note.txt
+seed: printf 'loot manifest\n' > note.txt
+ref: minisign
+teach: minisign
+eg: minisign -V -p id.pub -m report.txt
+hint: -V -p the public key, -m the file -- prints "verified" when it is genuine
+out: [Vv]erified
+---
+setup: you're about to hand this file off somewhere untrusted -- lock it so only your passphrase opens it
+q: ``loot.tar`` -- {lock it into|seal it up as|encrypt it down to} ``loot.age``, with a passphrase, using `age`
+a: age -e -p -o loot.age loot.tar
+a: age -p -o loot.age loot.tar
+a: age -p loot.tar > loot.age
+a: age -e -p loot.tar > loot.age
+a: age --encrypt --passphrase -o loot.age loot.tar
+ref: age
+teach: age
+why: interactive
+eg: age -e -p -o secret.age secret.tar
+hint: -e encrypts, -p asks you to type a passphrase, -o names the output
+---
+q: ``loot.age`` -- {unlock it back into|open it up as|decrypt it into} ``loot.tar``, with `age`
+a: age -d -o loot.tar loot.age
+a: age -d loot.age > loot.tar
+a: age --decrypt -o loot.tar loot.age
+ref: age
+teach: age
+why: interactive
+eg: age -d -o secret.tar secret.age
+hint: -d decrypts, -o names where the plaintext lands
+---
+setup: you want a full copy of a folder elsewhere, permissions and timestamps intact
+q: ``loot/`` -- {copy it into|mirror it onto|push a duplicate over to} ``backup/``, with `rsync`, archive mode
+a: rsync -a loot/ backup/
+seed: mkdir -p loot && printf 'x\n' > loot/a.txt && touch -d '2001-01-01 12:00:00' loot/a.txt
+ref: rsync
+teach: rsync
+eg: rsync -a src/ dst/
+hint: -a is archive mode -- recursive, permissions, times, the works; loot/ with the slash means what is inside loot, without it you get backup/loot/
+state: stamp:backup/a.txt:2001-01-01
+---
+q: ``loot/`` -- {sync it onto|bring it in line with|match it exactly against} ``backup/``, with `rsync`, deleting backup files loot no longer has
+a: rsync -a --delete loot/ backup/
+seed: mkdir -p loot backup && printf 'x\n' > loot/a.txt && printf 'x\n' > backup/a.txt && printf 'y\n' > backup/stale.txt
+ref: rsync
+teach: rsync
+eg: rsync -a --delete src/ dst/
+hint: --delete removes anything in the destination the source doesn't have anymore
+state: gone:backup/stale.txt
+---
+q: {only need the first 3 packets crossing loopback -- grab them|watch loopback traffic just long enough to catch 3 packets|catch 3 packets off loopback and stop there} with `tcpdump`, skipping DNS lookups
+a: tcpdump -c 3 -n -i lo
+ref: tcpdump
+teach: tcpdump
+why: root
+eg: tcpdump -c 3 -n -i eth0
+hint: -c 3 stops after three packets, -n skips DNS lookups, -i lo is loopback -- quiet box? ping 127.0.0.1 from a second pane so there is something to catch

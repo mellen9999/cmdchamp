@@ -1,0 +1,245 @@
+name: permissions and identity
+boss: Gatekeeper
+flavor: Every door has a lock. I hold the modes.
+brief: Every file has three sets of permissions -- owner, group, everyone -- and
+brief: three bits in each: read, write, execute. `ls -l` shows them as ``rwxr-xr-x``.
+brief: `chmod` changes them. Numeric modes are fast once they click: ``r=4``, ``w=2``, ``x=1``,
+brief: added up per set. ``755`` is ``rwxr-xr-x``, ``644`` is ``rw-r--r--``, ``600`` is ``rw-------``.
+brief:
+brief: Symbolic modes edit one set at a time: who is ``u`` owner, ``g`` group, ``o`` other, ``a``
+brief: all; the op is ``+`` add, ``-`` remove, ``=`` set exactly; perms are ``r w x``. `chmod g+w f`
+brief: = the group gains write; `chmod o= f` = other gets nothing. A leading ``4`` (``4000``)
+brief: is the setuid bit: the file runs as its owner. `whoami` and `id` say who the
+brief: shell thinks you are. `stat` prints a file's whole record -- mode, owner,
+brief: size, timestamps -- where `ls -l` summarizes. `umask` is the mode a new file
+brief: does not get. `chattr` sets flags the filesystem enforces under the mode bits;
+brief: ``+i`` is immutable: not even root writes it until the flag comes off. `lsattr`
+brief: reads them back. `setuidgid` runs one command as another user. On xos
+brief: everything runs as root on a read-only root filesystem, so these matter for
+brief: tmpfs and mounted disks -- not for defending this machine from you.
+---
+setup: you just wrote @script@ and ./@script@ says permission denied
+q: {make @script@ executable|add the execute bit to @script@|@script@ should be runnable}, with `chmod`
+a: chmod +x @script@
+pre: chmod 644 @script@
+state: mode:@script@:755
+ref: chmod
+teach: chmod
+hint: +x adds execute for everyone at once, owner group and other
+---
+q: {anyone can run @script@, but only you can edit it|make @script@ runnable by all, writable only by you|open @script@ to run and read for all, write stays yours}, with `chmod`
+a: chmod 755 @script@
+pre: chmod 644 @script@
+state: mode:@script@:755
+ref: chmod
+teach: chmod
+hint: 7=rwx, 5=r-x -- add read(4)+write(2)+execute(1) per set
+---
+q: {you can edit @txt@, everyone else can only read it|give yourself read+write on @txt@, read-only to others|put @txt@ back to default: you write, others read}, with `chmod`
+a: chmod 644 @txt@
+state: mode:@txt@:644
+ref: chmod
+teach: chmod
+hint: 6=rw-, 4=r-- -- you get read+write, everyone else read-only
+---
+setup: @txt@ holds something you don't want anyone else touching
+q: {lock @txt@ so only you can read or write it, no one else|shut everyone but you out of @txt@ entirely|@txt@ is yours alone -- no access for group or other}, with `chmod`
+a: chmod 600 @txt@
+state: mode:@txt@:600
+ref: chmod
+teach: chmod
+hint: 6=rw-, 0=--- -- nothing at all for group or other
+---
+q: {@script@ shouldn't run anymore -- strip execute entirely|@script@ isn't ready to run -- take execute off for everyone|stop anyone, yourself included, from running @script@ as-is}, with `chmod`
+a: chmod -x @script@
+state: mode:@script@:644
+ref: chmod
+teach: chmod
+hint: a bare -x with no letter in front strips execute from all three sets
+---
+q: {your group needs to edit @txt@, leave owner/other alone|let the group write to @txt@, nothing else touched|give the group write access on @txt@, nothing else changed}, with `chmod`
+a: chmod g+w @txt@
+state: mode:@txt@:664
+ref: chmod
+teach: chmod
+hint: g+w = the group set (g) gains write (+w), leaving owner and other untouched
+---
+q: {owner and group keep @txt@ access, lock everyone else out|strip @txt@'s permissions for everyone outside owner/group|zero out what everyone else can do to @txt@}, with `chmod`
+a: chmod o= @txt@
+state: mode:@txt@:640
+ref: chmod
+teach: chmod
+hint: = sets the listed permissions exactly, and an empty list means none
+---
+q: {make everything under @dir@ readable, subdirs included|@dir@ and every subdirectory under it should be readable|open @dir@ up for reading, all the way down}, with `chmod`
+a: chmod -R a+r @dir@
+a: chmod -R +r @dir@
+a: chmod -R ugo+r @dir@
+a: chmod -R a+rX @dir@
+a: chmod a+r -R @dir@
+eg: chmod -R go-w /opt/app
+why: primitive-cost
+ref: chmod
+teach: chmod -R
+hint: -R walks into every subdirectory and applies the change there too
+---
+q: {who are you|ask the shell who you are logged in as|print your current username}
+a: whoami
+a: id -un
+out: ^[a-z_][a-z0-9_-]*$
+ref: whoami
+teach: whoami
+hint: whoami is a shortcut for id -un
+---
+q: %show% your uid, gid and every group you're in, all at once
+a: id
+out: uid=
+ref: id
+teach: id
+hint: id with no flags prints uid, gid and every group at once
+---
+q: a command wants your numeric uid, nothing else -- %show% it with `id`
+a: id -u
+eg: id -u www-data
+why: primitive-cost
+ref: id
+teach: id -u
+hint: -u limits output to just the numeric uid
+---
+setup: a chown script needs your numeric gid to pass along, not the group name
+q: %show% just your numeric group `id`, nothing else
+a: id -g
+eg: id -g postgres
+why: primitive-cost
+ref: id
+teach: id -g
+hint: -g limits output to just the numeric gid
+---
+q: %show% the default permission mask new files are created with
+a: umask
+out: ^[0-7]{3,4}$
+ref: umask
+teach: umask
+hint: umask alone prints the current mask without changing it
+---
+q: {make every new file private to you by default from now on|new files keep coming out readable by others -- fix the default|stop new files defaulting to readable by anyone but you}, with `umask`
+a: umask 077
+a: umask 0077
+why: primitive-cost
+ref: umask
+teach: umask
+hint: umask is subtracted from the default; 077 leaves only owner permissions
+---
+q: %show% everything about @txt@ -- size, owner, mode, timestamps
+a: stat @txt@
+out: Size
+ref: stat
+teach: stat
+hint: stat alone prints every field it knows about a file
+---
+setup: a script needs @txt@'s size as a plain number, nothing else
+q: %show% just the size of @txt@ in bytes with `stat`, nothing else
+a: stat -c %s @txt@
+out: ^[0-9]+$
+cmp: ref
+ref: stat
+teach: stat -c
+hint: -c takes a format; %s is size, %n name, %a permission bits
+---
+setup: a script compares this against a number, not against a string like rwxr-xr-x
+q: {@script@'s mode as a plain octal number, not rwxr-xr-x|@script@'s permission bits as digits, not as a string|the octal mode of @script@, digits only}, with `stat` not ls
+a: stat -c %a @script@
+cmp: ref
+ref: stat
+teach: stat -c
+hint: %a in the format string is permission bits
+---
+setup: you're about to write something large and need to know what filesystem actually holds it
+q: forget @txt@ itself -- with `stat`, %show% the filesystem it lives on
+a: stat -f @txt@
+eg: stat -f /etc/passwd
+out: ID|Block
+ref: stat
+teach: stat -f
+hint: -f switches from the file's info to the filesystem it lives on
+---
+q: {``link.txt`` is a symlink -- `stat` what it points to, not the link|``link.txt`` is a symlink -- follow it and `stat` the real file underneath|don't `stat` the symlink ``link.txt`` itself, `stat` what it points at}
+a: stat -L link.txt
+eg: stat -L /etc/resolv.conf
+out: regular file
+ref: stat
+teach: stat -L
+hint: -L follows the link and reports on its target instead of the link itself
+---
+setup: a backup tool only touches files older than a cutoff date, and @txt@ needs to look like it predates it
+q: {back-date @txt@'s timestamp to ``2024-03-01``, not right now|@txt@ needs to look last touched on ``2024-03-01``|stamp @txt@ with ``2024-03-01``, not the current time}, with `touch`
+a: touch -d 2024-03-01 @txt@
+eg: touch -d 2020-06-15 backup.tar.gz
+state: stamp:@txt@:2024-03-01
+ref: touch
+teach: touch -d
+hint: -d takes an explicit date/time instead of using now
+---
+q: {@txt2@ should carry the timestamp @txt@ already has|copy @txt@'s timestamp onto @txt2@, skip the date|make @txt2@'s timestamp match @txt@'s}, with `touch`
+a: touch -r @txt@ @txt2@
+eg: touch -r template.conf generated.conf
+state: sametime:@txt@:@txt2@
+ref: touch
+teach: touch -r
+hint: -r copies another file's timestamp instead of specifying one yourself
+---
+setup: you want to check what an unprivileged account would see, not root
+q: {run `id` as the user ``nobody`` instead of as root|check what `id` looks like as ``nobody``, not root|see your identity as ``nobody`` would see it, not as root}
+a: setuidgid nobody id
+why: root
+ref: setuidgid
+teach: setuidgid
+hint: setuidgid USER PROG switches to USER's uid and gid, then runs PROG -- learn runs your answers this way
+---
+setup: a script running as root keeps clobbering @txt@ by accident and you want that impossible, not just discouraged
+q: {make @txt@ immutable|@txt@ must be unchangeable, even by root|lock @txt@ against any change at all}, with `chattr`
+a: chattr +i @txt@
+why: root
+ref: chattr
+teach: chattr
+hint: +i makes it unchangeable even by root; chattr -i clears it again
+---
+setup: you want a log that can grow but never be edited or truncated, even by you
+q: {set @txt@ append-only|@txt@ should take appends and refuse edits|allow appends to @txt@ and nothing else}, with `chattr`
+a: chattr +a @txt@
+why: root
+ref: chattr
+teach: chattr
+hint: +a is the append-only attribute
+---
+q: %list% @txt@'s ext2 file attributes with `lsattr`
+a: lsattr @txt@
+cmp: ref
+ref: lsattr
+teach: lsattr
+hint: lsattr prints the attribute letters chattr would set, in one fixed column
+---
+setup: you're about to trust this tree and want its permissions audited first
+q: {%show% the distinct modes present under here|what permission modes exist under this tree?|the distinct modes anything here carries}, with `find` and `stat`
+a: find . -type f -exec stat -c %a {} \; | sort -u
+cmp: ref
+ref: find
+teach: find
+hint: stat -c %a prints one file's mode as a number; find -exec runs it across every file, then sort -u drops the repeats
+---
+setup: you're about to trust this tree and want its permissions audited first
+q: {%count% the files under here with the setuid bit set|how many files here carry setuid?|the number of setuid files under this tree}, with `find`
+a: find . -perm -4000 | wc -l
+out: ^[0-9]+$
+cmp: ref
+ref: find
+teach: find
+hint: find -perm -4000 lists the setuid files one per line; wc -l turns that into a count
+---
+setup: you're about to trust this tree and want its permissions audited first
+q: {%find% the most common mode under here, and its count|which mode repeats most under this tree, and how often?|the single most frequent mode here, with its count}, with `find`
+a: find . -type f -exec stat -c %a {} \; | sort | uniq -c | sort -rn | head -1
+cmp: ref
+ref: find
+teach: find
+hint: stat -c %a gives each file's mode; sort then uniq -c counts how many share each one, and sort -rn puts the biggest on top

@@ -1,0 +1,171 @@
+name: redirection
+boss: DevNull
+flavor: Your stderr falls into the void.
+syntax: 2>&1, >&2, 2>, >>, >, <, |, '...'
+brief: A command prints to the screen. `>` sends that printing into a file
+brief: instead: `echo hi > note.txt`. Underneath, a command has three channels:
+brief: stdin (0) it reads, stdout (1) it prints, stderr (2) it complains on.
+brief:
+brief: `>` empties the target first; `>>` appends. One character is the difference
+brief: between adding today's log and destroying yesterday's, with no question asked.
+brief: `2>` catches errors only. `> file 2>&1` catches both, in that order --
+brief: `2>&1 > file` does not, because the copy is made before the move.
+brief: `|` wires one command's stdout into the next's stdin.
+brief:
+brief: `a; b` runs a, then b. `: > log` empties (or makes) log. Three commands get
+brief: levels of their own later and are here only to point output at: `sort` puts
+brief: lines in order, `wc -l` counts them, `grep word` keeps lines with word.
+brief: `printf` prints exactly the format you hand it, no newline unless you write
+brief: `\n`. `%s` is the next word, `%d` a number, `%05d` a zero-padded one:
+brief: `printf '%s is %d\n' age 12`. Single quotes hand text over untouched, so the
+brief: shell does not eat the `\`, the spaces or the `|` -- `printf 'a\tb\n'`.
+---
+q: {write @word@ into @word@.txt with `echo`, replacing what's there|write @word@ into @word@.txt with `echo`, overwriting what was before|save @word@ to @word@.txt with `echo`, wiping out old contents}
+a: echo @word@ > @word@.txt
+pre: echo stale > @word@.txt
+state: match:@word@.txt:@word@
+state: lacks:@word@.txt:stale
+ref: echo
+teach: echo
+hint: > creates or truncates the file, then writes
+---
+q: {append the word @word@ to @txt@ with `echo`, keeping the rest|add the word @word@ to the end of @txt@ with `echo`, intact|tack the word @word@ onto @txt@ with `echo`, wiping nothing}
+a: echo @word@ >> @txt@
+state: match:@txt@:rotate
+state: match:@txt@:^@word@$
+ref: echo
+teach: echo
+hint: two angle brackets, not one
+---
+q: {feed @txt@ into `sort`'s stdin with a redirect, not a filename|connect @txt@ to `sort`'s stdin with a redirect, not an argument|feed @txt@ into `sort` via <, not as a filename argument}
+a: sort < @txt@
+out: ask why the fan
+ref: sort
+teach: sort
+hint: < connects the file to stdin -- sort never sees a filename argument
+---
+q: {run "`ls` @word@-missing" and send only its error message to ``errors.txt``|run "`ls` @word@-missing", capturing just the error message in ``errors.txt``|run "`ls` @word@-missing" so only the error text lands in ``errors.txt``}
+a: ls @word@-missing 2> errors.txt
+state: match:errors.txt:No such file
+ref: ls
+teach: ls
+hint: the error channel is number 2
+---
+q: {run "`ls` @word@-missing" and throw its error message away entirely|run "`ls` @word@-missing", discarding its error message completely|run "`ls` @word@-missing" so its error message vanishes entirely}
+a: ls @word@-missing 2> /dev/null
+status: 1
+cmp: ref
+ref: ls
+teach: ls
+hint: /dev/null is the bit bucket -- everything written to it is discarded
+---
+q: {run "`ls` @dir@ @word@-missing", output and errors both into ``all.txt``|run "`ls` @dir@ @word@-missing", capturing output and errors in ``all.txt``|run "`ls` @dir@ @word@-missing" so everything lands in ``all.txt``}
+a: ls @dir@ @word@-missing > all.txt 2>&1
+state: match:all.txt:No such file
+ref: ls
+teach: ls
+hint: redirect stdout first, then point stderr at wherever stdout now goes
+---
+q: %show% @log@ on screen while saving a copy to ``copy.txt``, with `tee`
+a: cat @log@ | tee copy.txt
+out: service started
+ref: tee
+teach: tee
+hint: tee writes to the file and passes the same data through to stdout
+---
+q: %show% @log@ on screen and APPEND a copy to ``copy.txt``, with `tee`
+a: cat @log@ | tee -a copy.txt
+eg: dmesg | tee -a /tmp/boot.log
+pre: echo earlier run > copy.txt
+out: service started
+state: match:copy.txt:earlier run
+state: match:copy.txt:service started
+ref: tee
+teach: tee -a
+hint: without -a, tee truncates the file the way > does
+---
+q: %count% @txt@'s lines and write the number into @cvar@.txt, with `wc`
+a: wc -l < @txt@ > @cvar@.txt
+a: wc -l @txt@ > @cvar@.txt
+state: match:@cvar@.txt:^[0-9]
+ref: wc
+teach: wc -l
+hint: `wc -l` counts lines; redirecting in with < keeps the filename out of wc's output
+---
+q: %show% the word @word@ with `printf` -- no surprises like echo has
+a: printf '%s\n' @word@
+out: ^@word@$
+ref: printf
+teach: printf
+hint: printf takes a format first, then the values to fill it with
+---
+q: %show% the word @word@ with `printf` and no trailing newline
+a: printf '%s' @word@
+why: primitive-cost
+ref: printf
+teach: printf
+hint: printf only outputs what's in the format string -- no automatic newline
+---
+q: %show% @word@ and @term@ on one tab-separated line, with `printf`
+a: printf '%s\t%s\n' @word@ @term@
+out: ^@word@[^ -~]@term@$
+ref: printf
+teach: printf
+hint: \t in the format string is a literal tab
+---
+q: %show% @n@ as a zero-padded, five-digit id, with `printf`
+a: printf '%05d\n' @n@
+cmp: ref
+ref: printf
+teach: printf
+hint: the 0 before the 5 means zero-pad instead of space-pad
+---
+q: {%show% the word @word@ on stderr, not stdout, with `echo`|write the word @word@ to stderr, not stdout, with `echo`|`echo` @word@ so it lands on the error stream, not the output one}
+a: echo @word@ >&2
+why: primitive-cost
+ref: echo
+teach: echo
+hint: >&2 points stdout at wherever stderr goes -- short for 1>&2, since 1 is the default
+---
+setup: a health check runs "ls @dir@ @word@-missing" -- the missing one errors on stderr
+q: {run it with stderr merged in, then `grep` for "``such``"|run it, merging stderr with `2>&1`, then `grep` "``such``"|run it with output and errors merged, then `grep` "``such``"}
+a: ls @dir@ @word@-missing 2>&1 | grep such
+why: primitive-cost
+ref: grep
+teach: grep
+hint: 2>&1 before the pipe merges stderr into the same stream grep reads -- 2>&1 after the pipe would be too late
+---
+q: {what does this print?|call it -- what comes out?|read it: what does it print?}
+predict: echo one > f; echo two > f; cat f
+a: two
+ref: sh
+teach: sh
+hint: > truncates the file each time it runs, so only the last write survives
+---
+q: {what does this print?|call it -- what comes out?|read it: what does it print?}
+predict: echo one > f; echo two >> f; wc -l < f
+a: 2
+ref: sh
+teach: sh
+hint: >> adds onto what's there instead of truncating it like > does
+---
+q: {what does this print?|call it -- what comes out?|read it: what does it print?}
+predict: echo hi 2>/dev/null
+a: hi
+ref: sh
+teach: sh
+hint: 2>/dev/null only redirects the error channel -- stdout still comes through
+---
+q: {what does this print?|call it -- what comes out?|read it: what does it print?}
+predict: : > f; ls f nope > out.txt 2>&1 | wc -l
+a: 0
+ref: sh
+teach: sh
+hint: > out.txt moves stdout to the file first, so 2>&1 copies that -- nothing is left to reach the pipe
+---
+q: {what does this print?|call it -- what comes out?|read it: what does it print?}
+predict: : > f; ls f nope 2>&1 > out.txt | wc -l
+a: 1
+ref: sh
+teach: sh
+hint: 2>&1 fires first and copies stdout's old target, the pipe -- > out.txt then only moves stdout, leaving the error behind in it

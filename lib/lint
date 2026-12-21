@@ -1,0 +1,1118 @@
+# lint -- the authoring ledger: reported here, never gated here. hint
+# coverage, wording variety, execution-grading reach and prompt completeness
+# are judgment calls, and a hard gate on them would breed filler. the numbers
+# print beside the gates so drift is visible instead of silent. the one
+# adjacent hard rule lives in selftest: an ungraded block must say why
+# (see the reason list below), so "ungraded" always means "decided", never
+# "forgotten".
+#
+# scope rules, so each number means one thing:
+#   hintless        levels and missions. gauntlet stages are hintless by
+#                   design (no hints under the clock).
+#   single-phrasing levels only. missions and chains are fixed narrative,
+#                   one voice on purpose.
+#   same-words      levels only, and only cards that HAVE a {a|b|c}: two of
+#                   its branches share three quarters of their prose words.
+#                   backticked spans, @tokens@ and %macros% are dropped
+#                   first, because every branch has to repeat those -- count
+#                   them and a card looks more alike the more correctly it is
+#                   written. a reordered sentence, or one verb swapped for
+#                   its synonym, is not a second phrasing: the learner still
+#                   answers from the shape instead of reading it. like
+#                   motiveless this is a floor, not a worklist -- sometimes
+#                   the one word that differs is the whole lesson.
+#   ungraded        levels and missions: a block with no out:/state:/cmp:/
+#                   status: falls back to string-matching its listed answers -- the
+#                   listed-answer-quiz failure grade's notes warn about.
+#                   chains are always reference-graded, never ungraded.
+#   unnamed-token   any @token@ an answer needs that neither the question,
+#                   its setup, nor its hint mentions: the learner cannot
+#                   derive it from what is on screen. a {a|b|c} branch is
+#                   shown ALONE, so a token only one branch names counts as
+#                   unnamed -- the roll may never show that branch.
+#   unnamed-word    the rule at its last level down, for UNGRADED blocks only.
+#                   an ungraded block is string-matched against its listed
+#                   answers, so every plain word the answer types -- the
+#                   message logger sends, the word an echo branch prints, the
+#                   filesystem type mount is told -- is part of the answer and
+#                   must be on the card. graded blocks are exempt: there the
+#                   output is judged, so any honest route to it passes and
+#                   dictating the words would be reading the answer out.
+#   unnamed-literal same rule one level down, for the constants an answer
+#                   types: a path, a filename, a value like hmac-sha256.
+#                   flags, their attached values, quoted sed/awk programs and
+#                   /dev/null and friends are not counted -- dictating those
+#                   would be reading the answer out. a path counts as named
+#                   when an ancestor directory and every segment below it are
+#                   on screen, and a why: conceptual block is exempt: there
+#                   the words of the answer ARE the knowledge under test.
+#                   `learn lint -vv` prints each one with its prompt.
+#   motiveless      levels only, and only cards that teach a FLAG: nothing on
+#                   screen says what the flag is FOR -- no setup:, and no --
+#                   aside the roll is sure to show. it is a floor on the debt,
+#                   never a worklist, and it is NOT meant to reach zero.
+#                   measured 2026-09-20, at 297: 42 of them read by hand (20
+#                   drawn at random, and the 22 whose shortest branch is the
+#                   barest in the corpus) and every one states the flag's
+#                   purpose as the task itself -- `sort` @txt@ backwards,
+#                   confirm @var@ is empty, drop @ip@ from the arp cache.
+#                   that is what this number really counts: a motive written
+#                   as the goal rather than as a separate aside, which is
+#                   most of a corpus that teaches commands. of the 297, 82
+#                   carry no {a|b|c} at all, 170 have one with no -- in any
+#                   branch, and 45 have an -- in some branch but not all, so
+#                   the roll may show one without it. driving it toward zero
+#                   means writing asides for cards that already say it, and
+#                   filler is what lint exists to refuse. do not mine it.
+#   orphan-setup    levels only: a card with no setup whose lesson-mate has
+#                   one -- the same cmd/flag pair, or the same first answer, in
+#                   any file. every setup added RAISES this until the rest of
+#                   the run matches, which is the point. `learn lint -vv`
+#                   names the sibling.
+#
+# three fields, three questions, and a card that answers one of them twice is a
+# card that answers another not at all. setup: is why anyone wants this -- the
+# situation the flag exists for, one line, in the learner's own voice. q: is
+# what to do in it. hint: is how to derive the answer, and only that. a q: that
+# explains itself is prose instead of an order; a setup: that names the flag is
+# the hint, early. where a run of sibling cards shares a situation they share
+# its setup word for word -- one lesson reads as one lesson, and orphan-setup
+# above is what notices when half a run got it. 30-root is the deliberate
+# exception: there the setups are a single argument built card to card, in
+# capitalised sentences, and nothing else in the corpus writes that way.
+#
+# an ungraded block carries a why: line naming the reason it stays on string
+# matching -- selftest fails any that has neither a grading field nor a why:.
+# the closed reason list (unknown kinds fail selftest too, so the ledger
+# cannot rot into prose):
+#   live-net        needs a network, a resolver, or a peer
+#   live-hw         reads hardware, the kernel log, or the live machine
+#   root            needs root or real block devices
+#   interactive     an editor, pager, multiplexer, or stdin conversation
+#   conceptual      a one-word knowledge answer; string match IS the grader
+#   fixture-cost    gradable in principle; the fixture is not worth its weight
+#   primitive-cost  gradable in principle; the grader feature is not worth its weight
+lint() {
+	awk -v verbose="${1:-}" '
+		function cls(f) {
+			if (f ~ /chains$/) return "chain"
+			if (f ~ /scenarios\//) return "scn"
+			return "lvl"
+		}
+		function toks(s, dst) {
+			while (match(s, /@[a-z0-9]+@/)) {
+				dst[substr(s, RSTART, RLENGTH)] = 1
+				s = substr(s, RSTART + RLENGTH)
+			}
+		}
+		# a literal is an ARGUMENT the answer types that a learner cannot
+		# derive from prose: a path, a filename with an extension, a
+		# hyphenated value like hmac-sha256. flags, their attached values,
+		# quoted sed/awk programs and the always-available character devices
+		# are not literals -- naming those in a prompt would be dictation. the
+		# COMMAND is the exception the other way: the grader demands it, so
+		# the card must name it -- see unnamed_cmd below.
+		function lits(s, dst,   n, i, w, parts) {
+			gsub(/'"'"'[^'"'"']*'"'"'/, " ", s)
+			gsub(/"[^"]*"/, " ", s)
+			gsub(/[|&;<>()]/, " ", s)
+			n = split(s, parts, /[ \t]+/)
+			for (i = 1; i <= n; i++) {
+				w = parts[i]
+				if (w ~ /^-/) continue                  # a flag, and its value
+				if (index(w, "$" "{")) continue         # a shell expansion
+				if (w ~ /^[0-9a-fA-F:]*::[0-9a-fA-F:]*$/) { dst[w] = 1; continue }  # an ipv6 address
+				if (w ~ /[%+]/) continue                # a format string
+				sub(/^[a-z]+:\/\//, "", w)              # scheme: host and path stay
+				sub(/^\.\//, "", w)                     # ./script is script
+				sub(/^[^A-Za-z0-9\/$@]+/, "", w)
+				sub(/[,.:\/]+$/, "", w)
+				if (index(w, "=")) sub(/^[^=]*=/, "", w)
+				if (w == "") continue
+				if (w !~ /[.\/-]/) continue
+				if (w ~ /^[a-z]+$/) continue
+				if (w ~ /^[A-Za-z0-9]-[A-Za-z0-9]$/) continue   # a tr range
+				if (w ~ /^\/dev\/(null|zero|urandom|stdin|stdout)$/) continue
+				dst[w] = 1
+			}
+		}
+		# words -- the plain words an answer passes as ARGUMENTS: the
+		# message logger logs, the word an echo prints, the type mount is
+		# given. a command word is not one of these -- it is not an argument,
+		# and it has its own gate (unnamed_cmd) -- nor is a flag or the value
+		# attached to one.
+		function words(s, dst,   n, i, tok, cmd, prev, parts) {
+			n = split(s, parts, /[ \t]+/); cmd = ""; prev = 0
+			for (i = 1; i <= n; i++) {
+				tok = parts[i]
+				if (tok ~ /^[|;&(){}]+$/ || tok == "&&" || tok == "||") { cmd = ""; continue }
+				if (tok ~ /^(then|else|elif|fi|do|done|case|esac|in)$/) { cmd = ""; continue }
+				if (cmd == "") { cmd = tok; continue }
+				if (tok ~ /^-/) { prev = 1; continue }   # a flag
+				if (prev)      { prev = 0; continue }    # and its value
+				# a wrapper runs what follows it: that is a command, not an argument
+				if (tok ~ /^(env|timeout|xargs|nohup|setsid|watch|flock|sh|ash|chroot|exec|eval)$/) { cmd = ""; continue }
+				gsub(/^['\''"]|['\''"]$/, "", tok)
+				if (tok ~ /^[a-z][a-z0-9]*$/) dst[tok] = 1
+			}
+		}
+		# named -- is this literal on screen? a trailing glob is not part of
+		# the name, and a path counts as named when its directory and its
+		# leaf are both there: the learner can put those back together.
+		function named(w, ctx,   d, i, j, n, ok, seg) {
+			sub(/\/\*$/, "", w)
+			if (index(ctx, w)) return 1
+			# user@host is named when both halves are: nobody has to be told
+			# that dbclient wants them joined by an @.
+			if (w ~ /^[A-Za-z0-9_.-]+@[A-Za-z0-9_.@-]+$/) {
+				i = index(w, "@")
+				if (index(ctx, substr(w, 1, i - 1)) && index(ctx, substr(w, i + 1)))
+					return 1
+			}
+			# a @token@ segment belongs to the unnamed-token metric, not to
+			# this one -- drop those and judge what is left. $HOME/irc/@host@/in
+			# is named by "$HOME/irc" plus "in", the two parts an author writes.
+			gsub(/\/@[a-z0-9]+@/, "", w)
+			if (w == "" || w == "/") return 1
+			if (index(ctx, w)) return 1
+			# otherwise walk the prefixes: the literal is named when some
+			# ancestor directory is on screen and every segment below it is
+			# too. that is a path the learner can assemble, not one they had
+			# to already know.
+			n = split(w, seg, "/")
+			for (i = n - 1; i >= 1; i--) {
+				d = seg[1]
+				for (j = 2; j <= i; j++) d = d "/" seg[j]
+				if (d == "" || !index(ctx, d)) continue
+				ok = 1
+				for (j = i + 1; j <= n; j++) if (!index(ctx, seg[j])) ok = 0
+				if (ok) return 1
+			}
+			return 0
+		}
+		# inevery TOKEN, QLINE -- is the token on the card whichever {a|b|c}
+		# branch is rolled? outside the braces it always is; inside, only if
+		# every branch carries it. a branch is shown alone, so a token only
+		# one branch names is a token the learner may never see.
+		function inevery(t, qq,   a, b, rest, n, i, br) {
+			a = index(qq, "{"); b = index(qq, "}")
+			if (a == 0 || b < a) return index(qq, t) > 0
+			rest = substr(qq, 1, a - 1) substr(qq, b + 1)
+			if (index(rest, t)) return 1
+			n = split(substr(qq, a + 1, b - a - 1), br, "|")
+			for (i = 1; i <= n; i++) if (!index(br[i], t)) return 0
+			return 1
+		}
+		# the prose of one {a|b|c} branch: the words a learner actually reads
+		# as a sentence. backticked spans, @tokens@ and %macros% come out
+		# first -- every branch has to repeat those, so counting them would
+		# make each card look more alike the more correctly it is written.
+		function prose(b,   out, n, i, w, parts) {
+			gsub(/`[^`]*`/, " ", b)
+			gsub(/@[a-z0-9]+@/, " ", b)
+			gsub(/%[a-z]+%/, " ", b)
+			b = tolower(b)
+			gsub(/[^a-z0-9$?*.\/-]+/, " ", b)
+			n = split(b, parts, " ")
+			out = " "
+			for (i = 1; i <= n; i++) {
+				w = parts[i]
+				gsub(/^[.\/-]+/, "", w); gsub(/[.\/-]+$/, "", w)
+				if (w != "" && !index(out, " " w " ")) out = out w " "
+			}
+			return out
+		}
+		function pcount(s,   parts) { return split(s, parts, " ") }
+		function pshared(a, b,   n, i, parts, c) {
+			n = split(a, parts, " ")
+			for (i = 1; i <= n; i++) if (index(b, " " parts[i] " ")) c++
+			return c + 0
+		}
+		function flushblk(   k, t) {
+			if (!inblk) return
+			total++; ft[bf]++
+			k = cls(bf)
+			if (!hashint && k != "chain") { nohint++; fh[bf]++ }
+			if (k == "lvl" && q !~ /%[a-z]+%/ && q !~ /\{[^{}]*\|/) { novary++; fv[bf]++ }
+			# same-words -- two branches of a {a|b|c} say it in the same
+			# words. a reordered sentence, or one verb swapped for its
+			# synonym, is not a second phrasing: the learner still answers
+			# from the shape rather than reading it. three quarters of the
+			# prose shared is the line, integer-compared so no float
+			# rounding decides a card.
+			if (k == "lvl") {
+				sv_a = index(q, "{"); sv_b = index(q, "}")
+				if (sv_a > 0 && sv_b > sv_a) {
+					sv_n = split(substr(q, sv_a + 1, sv_b - sv_a - 1), sv_br, "|")
+					for (sv_i = 1; sv_i <= sv_n; sv_i++) sv_p[sv_i] = prose(sv_br[sv_i])
+					for (sv_i = 1; sv_i < sv_n && !sv_hit; sv_i++)
+						for (sv_j = sv_i + 1; sv_j <= sv_n && !sv_hit; sv_j++) {
+							sv_ca = pcount(sv_p[sv_i]); sv_cb = pcount(sv_p[sv_j])
+							if (sv_ca == 0 || sv_cb == 0) continue
+							sv_sh = pshared(sv_p[sv_i], sv_p[sv_j])
+							sv_un = sv_ca + sv_cb - sv_sh
+							if (sv_un > 0 && sv_sh * 4 >= sv_un * 3) sv_hit = 1
+						}
+					if (sv_hit) {
+						nsame++; fs[bf]++
+						if (verbose == "-vv")
+							printf "  %s/%d: the phrasings share their words\n    %s\n", bf, bi, q > "/dev/stderr"
+					}
+					sv_hit = 0
+				}
+			}
+			if (!graded && k != "chain") { nograde++; fg[bf]++; if (haswhy) explained++ }
+			# an out: with fewer than four literal characters once the regex
+			# metacharacters are gone (. ^/ Mem [0-9] ^[0-9]+$) is matched by
+			# the bare command, or by any count, as often as by the flag the
+			# question teaches; it counts as graded and asserts nothing.
+			# state:/cmp:/status: make a block strong whatever its out: says.
+			if (weak && !strong && k != "chain") { nweak++; fw2[bf]++ }
+			for (t in atok) if (!(t in qtok) && !inevery(t, q)) { nounnamed++; fu[bf]++;
+				if (verbose == "-vv") printf "  %s: token %s\n    %s\n", bf, t, q > "/dev/stderr"; break }
+			# same idea one level down: a literal the answer types that the
+			# prompt, its setup and its hint never name is not merely vague,
+			# it is unanswerable. a conceptual block is exempt -- there the
+			# words of the answer ARE the knowledge being tested.
+			# a word an ungraded answer types, named nowhere on the card. the
+			# q half honours the branch rule -- a word only one {a|b|c} branch
+			# names is a word the roll may never show.
+			if (!graded && !conceptual && k != "chain") {
+				bad = ""
+				for (t in aword)
+					if (t != refcmd && !index(tolower(ctxq), t) && !inevery(t, tolower(q)))
+						bad = bad (bad ? "," : "") t
+				if (bad != "") {
+					noword++; fx[bf]++
+					if (verbose == "-vv")
+						printf "  %s: word %s\n    %s\n", bf, bad, q > "/dev/stderr"
+				}
+			}
+			# a predict card is exempt by construction: its answer IS the
+			# output, and naming it in the prompt would hand over the thing
+			# the card is asking for.
+			if (!conceptual && !predict) {
+				bad = ""
+				for (t in alit) if (!named(t, ctxs)) bad = bad (bad ? "," : "") t
+				if (bad != "") {
+					nolit++; fl[bf]++
+					if (verbose == "-vv")
+						printf "  %s: %s\n    %s\n", bf, bad, q > "/dev/stderr"
+				}
+			}
+			# motiveless -- the card teaches a FLAG and nothing on screen says
+			# what the flag is FOR: no setup:, and no -- aside in the q:. the
+			# aside counts only where every {a|b|c} branch carries it, the same
+			# branch rule the token metric keeps -- an aside one branch has is
+			# an aside the roll may never show. generous on purpose: plenty of
+			# asides only disambiguate, so this is a floor on the debt, never a
+			# worklist, and it is not meant to reach zero.
+			if (k == "lvl" && tflag && !hassetup && !inevery(" -- ", q)) {
+				nomot++; fm[bf]++
+				if (verbose == "-vv") printf "  %s/%d: no motive\n    %s\n", bf, bi, q > "/dev/stderr"
+			}
+			# the orphan pass needs the whole corpus before it can judge one
+			# card, so the lesson keys are banked here and resolved in END.
+			if (k == "lvl") {
+				nblk++; bs[nblk] = hassetup; bn[nblk] = bf "/" bi; bfile[nblk] = bf
+				for (t in bkey) { bk[nblk] = bk[nblk] t "\n"; if (hassetup) mot[t] = 1 }
+			}
+			inblk = 0; delete atok; delete qtok; delete alit; delete aword; delete bkey
+		}
+		# bf pins the block to the file it came from: at FNR==1 awk has already
+		# advanced FILENAME, so flushing by FILENAME charges each file
+		# closing block to the next file in the glob
+		FNR == 1 { flushblk(); bi = 0 }
+		/^---$/  { flushblk(); inblk = 1; bf = FILENAME; bi++; hashint = 0; graded = 0; predict = 0; haswhy = 0; weak = 0; strong = 0; q = ""; ctxs = ""; ctxq = ""; refcmd = ""; firsta = ""; conceptual = 0; hassetup = 0; tflag = 0; next }
+		inblk && /^hint:/ { hashint = 1 }
+		inblk && /^why:/  { haswhy = 1 }
+		# predict: is a grading field too -- st_block runs the line and holds
+		# the card to what it really prints, which is a stricter check than
+		# any out: pattern. counting those as ungraded had the ledger
+		# reporting 41 of the best-graded cards in the corpus as a debt.
+		inblk && /^(out|state|cmp|status|predict):/ { graded = 1 }
+		inblk && /^predict:/ { predict = 1 }
+		inblk && /^(state|cmp|status):/ { strong = 1 }
+		inblk && /^out: / { o = $0; sub(/^out: /, "", o); gsub(/[][^$()*+?.|\\{}]/, "", o); if (length(o) < 4) weak = 1 }
+		inblk && /^q: / && q == "" { q = $0 }
+		inblk && /^(setup|hint):/ { toks($0, qtok) }
+		inblk && /^a: / { toks($0, atok) }
+		inblk && /^why: conceptual$/ { conceptual = 1 }
+		inblk && /^(q|setup|hint): / { ctxs = ctxs " " substr($0, index($0, ":") + 2) }
+		# ctxq drops the q: the setup and hint are always on screen, while a
+		# {a|b|c} question shows one branch, judged by inevery instead. teach:
+		# is in neither -- it is coverage metadata, never drawn at a card, and
+		# counting it let a word the learner never sees pass for named.
+		inblk && /^(setup|hint): / { ctxq = ctxq " " substr($0, index($0, ":") + 2) }
+		inblk && /^ref: / { refcmd = substr($0, 6); sub(/ .*/, "", refcmd) }
+		inblk && /^setup:/ { hassetup = 1 }
+		# a teach: line reads "<command> <flag>...": everything after the first
+		# word is a flag, dashed or not: the tar modes are bare letters. the
+		# pair is the lesson key: two cards teaching `mount -o` teach one thing,
+		# whichever file they sit in.
+		inblk && /^teach: / { tn = split(substr($0, 8), tp, " ")
+			for (ti = 2; ti <= tn; ti++) { bkey[tp[1] " " tp[ti]] = 1; tflag = 1 } }
+		# the answer is a lesson key too: `teach: strings` names no flag, so the
+		# pair key is blind to the one card that exists in two levels. a bare
+		# number is not a key -- two cards answering 3 are not one lesson.
+		inblk && /^a: / && firsta == "" { firsta = substr($0, 4); lits(firsta, alit); words(firsta, aword)
+			if (firsta !~ /^[0-9]+$/) bkey["a\t" firsta] = 1 }
+		END {
+			flushblk()
+			# orphan setups: a card with no setup whose lesson-mate has one.
+			# resolved here because it takes the whole corpus to know which
+			# lesson has been motivated. every setup an authoring pass adds
+			# RAISES this number until the rest of the run matches -- which is
+			# the point: half a run of siblings cannot ship quietly.
+			for (oi = 1; oi <= nblk; oi++) {
+				if (bs[oi]) continue
+				on = split(bk[oi], op, "\n")
+				for (oj = 1; oj <= on; oj++)
+					if (op[oj] != "" && (op[oj] in mot)) {
+						norph++; fo[bfile[oi]]++
+						if (verbose == "-vv") {
+							ok = op[oj]; sub(/^a\t/, "answer ", ok)
+							printf "  %s: no setup, but %s is set up elsewhere\n", bn[oi], ok > "/dev/stderr"
+						}
+						break
+					}
+			}
+			if (verbose == "-v")
+				for (f in ft) {
+					n = split(f, p, "/")
+					printf "  %-24s %3d questions  %3d hintless  %3d single-phrasing  %3d same-words  %3d ungraded  %3d weak-out  %3d unnamed-token  %3d unnamed-literal  %3d unnamed-word  %3d motiveless  %3d orphan-setup\n", \
+						p[n], ft[f], fh[f] + 0, fv[f] + 0, fs[f] + 0, fg[f] + 0, fw2[f] + 0, fu[f] + 0, fl[f] + 0, fx[f] + 0, fm[f] + 0, fo[f] + 0
+				}
+			printf "learn: lint: %d questions, %d without a hint, %d with a single phrasing, %d whose phrasings share their words, %d ungraded (%d explained), %d weak out:, %d with an unnamed token, %d with an unnamed literal, %d with an unnamed word, %d teaching a flag with no motive, %d orphan setups\n", \
+				total, nohint, novary, nsame + 0, nograde, explained + 0, nweak + 0, nounnamed, nolit + 0, noword + 0, nomot + 0, norph + 0
+		}
+	' "$LEVELS"/* "$SCENARIOS"/* "$CHAINS"
+}
+
+# ---- macro grammar --------------------------------------------------------
+#
+# a phrase macro is only a macro if EVERY member fits the sentence. the way it
+# stops being one is a particle: "%turn% on vi keybindings" renders "convert on
+# vi keybindings", "%count% up from 1 to 10" renders "add up up from 1 to 10".
+# the verb in those sentences is phrasal or causative and belongs to exactly
+# one member, so the card must say it outright. this catches the shape, not
+# every wrong pairing -- grammar is still read by hand, member by member.
+#
+# macro_particle -- prints every prompt whose macro is followed by a particle.
+macro_particle() {
+	grep -nE '^q: %[a-z]+% (on|off|up|out|in|into|back|down|over|away|through) ' \
+		"$LEVELS"/* "$SCENARIOS"/* "$CHAINS" 2>/dev/null |
+		sed 's/^/  /'
+}
+
+# ---- prompt width ---------------------------------------------------------
+#
+# a question that wraps costs the reference panel a row and reads as a
+# paragraph instead of an instruction. the width that matters is the WIDEST a
+# prompt can render: the longest {a|b|c} branch, the longest %macro% synonym
+# and the longest value in whatever pool each @token@ draws from. the map from
+# token to pool comes from roll itself, via token_pools in ctx, so a new
+# token is measured the day it is added.
+#
+# qwidth_over MAX -- prints every prompt whose widest rendering exceeds MAX.
+qwidth_over() {
+	local max=${1:-76}
+	token_pools > "$TMP/qwidth.map"
+	awk -v max="$max" -v map="$TMP/qwidth.map" -v pools="$POOLS" \
+	    -v phr="$ROOT/phrases" '
+		function longest(file,   l, best) {
+			best = ""
+			while ((getline l < file) > 0) {
+				sub(/[ \t]+$/, "", l)
+				if (l == "" || l ~ /^#/) continue
+				if (length(l) > length(best)) best = l
+			}
+			close(file)
+			return best
+		}
+		BEGIN {
+			# token -> the widest value its pool can hold. the map comes from
+			# roll itself, via token_pools in ctx -- never a second list here.
+			while ((getline l < map) > 0) {
+				split(l, kv, " ")
+				W[kv[1]] = length(longest(pools "/" kv[2]))
+			}
+			close(map)
+			# the numeric tokens are not pooled: two digits is the widest roll
+			W["n"] = 2; W["n3"] = 2
+			# %macro% -> its longest member, from "name = one | two | three"
+			while ((getline l < phr) > 0) {
+				if (l ~ /^#/ || l !~ /=/) continue
+				name = l; sub(/[ \t]*=.*/, "", name); gsub(/[ \t]/, "", name)
+				rest = l; sub(/^[^=]*=[ \t]*/, "", rest)
+				n = split(rest, m, "|")
+				best = ""
+				for (i = 1; i <= n; i++) {
+					gsub(/^[ \t]+|[ \t]+$/, "", m[i])
+					if (length(m[i]) > length(best)) best = m[i]
+				}
+				P[name] = best
+			}
+		}
+		# {a|b|c} -> the longest branch. the same match render uses (ctx): an
+		# alternation holds no brace, so a q with one inside -- ${X:-y} in a
+		# branch -- is never expanded by render and is shown raw. the old walk
+		# here looped forever on that and hung selftest; now it is a finding.
+		function widest(s,   out, br, n, b, j, best) {
+			out = ""
+			while (match(s, /\{[^{}]*\|[^{}]*\}/)) {
+				br = substr(s, RSTART + 1, RLENGTH - 2)
+				n = split(br, b, "|"); best = ""
+				for (j = 1; j <= n; j++) if (length(b[j]) > length(best)) best = b[j]
+				out = out substr(s, 1, RSTART - 1) best
+				s = substr(s, RSTART + RLENGTH)
+			}
+			return out s
+		}
+		/^q: / {
+			# expand BEFORE collapsing {a|b|c}: the longest branch as typed is
+			# not the widest one rendered -- a short branch holding @log@ beats
+			# a long one holding none, and picking the wrong branch here let a
+			# card sit six columns over the gate unnoticed.
+			s = substr($0, 4)
+			while (match(s, /%[a-z_]+%/)) {
+				k = substr(s, RSTART + 1, RLENGTH - 2)
+				s = substr(s, 1, RSTART - 1) (k in P ? P[k] : k) substr(s, RSTART + RLENGTH)
+			}
+			while (match(s, /@[a-z0-9]+@/)) {
+				k = substr(s, RSTART + 1, RLENGTH - 2)
+				pad = ""
+				for (i = 0; i < (k in W ? W[k] : 8); i++) pad = pad "x"
+				s = substr(s, 1, RSTART - 1) pad substr(s, RSTART + RLENGTH)
+			}
+			s = widest(s)
+			if (s ~ /\{.*\|.*\}/) {
+				printf "  %s:%d  a {a|b} render cannot expand (a brace inside a branch)\n", FILENAME, FNR
+				next
+			}
+			# a backtick is markup: lit_fence turns the pair into two bytes
+			# wrap() counts as zero, so the columns it spends on screen are
+			# none. counting them here would fail a card the terminal fits.
+			#
+			# ON THE TIER WITH NO ATTRIBUTES AT ALL this is not true, and is
+			# knowingly not measured. NO_COLOR, TERM=dumb and any pipe
+			# degrade both marks to real characters -- 'name' and `word` --
+			# and each one then costs two columns nothing here counts. Making
+			# the gate measure that tier fails 190 of 934 prompts (measured,
+			# 2026-09-20), which is a rewording job and not a fix. The cost
+			# of leaving it is that on an 80-column NO_COLOR terminal some
+			# prompts wrap and the reference panel is a row shorter; the
+			# budget logic already handles a taller question. It is named
+			# here so the blind spot is on the page rather than in the dark.
+			gsub(/`/, "", s)
+			if (length(s) > max)
+				printf "  %s:%d  %d cols\n", FILENAME, FNR, length(s)
+		}
+	' "$LEVELS"/* "$SCENARIOS"/* "$CHAINS" 2>/dev/null
+}
+
+# ---- the rows a setup spends ----------------------------------------------
+#
+# setup: prints above the prompt and ask() adds its height to Q_ROWS, so a long
+# one shrinks the hint/ref panel instead of scrolling the question off -- down
+# to the floor of three rows in _ed_panel_load, and no further. on 80x24, with
+# a one-row prompt, the note row and an empty answer line, the panel is left
+# 15 - R rows for a setup R rows tall: it loses its frame at 11 and the
+# question starts leaving the screen at 13, where the clamp stops shrinking.
+# the clamp guards the arithmetic, not the page. a predict card spends three
+# rows more, so it hits the wall at ten.
+#
+# measured through the real say() and _prows -- the same two calls ask() makes
+# -- so the number here is the number the screen will have. the widest roll is
+# substituted first, since a one-row setup must stay one row under the longest
+# value its pool can hold.
+#
+# setup_budget_under N -- prints every card whose panel budget falls under N.
+setup_budget_under() {
+	local max=${1:-8} f i pred s rows budget
+	token_pools > "$TMP/qwidth.map"
+	awk -v map="$TMP/qwidth.map" -v pools="$POOLS" '
+		function longest(file,   l, best) {
+			best = ""
+			while ((getline l < file) > 0) {
+				sub(/[ \t]+$/, "", l)
+				if (l == "" || l ~ /^#/) continue
+				if (length(l) > length(best)) best = l
+			}
+			close(file)
+			return best
+		}
+		function widest(t,   k, pad, i) {
+			while (match(t, /@[a-z0-9]+@/)) {
+				k = substr(t, RSTART + 1, RLENGTH - 2)
+				pad = ""
+				for (i = 0; i < (k in W ? W[k] : 8); i++) pad = pad "x"
+				t = substr(t, 1, RSTART - 1) pad substr(t, RSTART + RLENGTH)
+			}
+			return t
+		}
+		BEGIN {
+			while ((getline l < map) > 0) {
+				split(l, kv, " ")
+				W[kv[1]] = length(longest(pools "/" kv[2]))
+			}
+			close(map)
+			W["n"] = 2; W["n3"] = 2
+		}
+		# one record per card that has a setup: file, block, predict flag, and
+		# the setup rows joined by \r -- a multi-line setup has to survive the
+		# trip through one line of read.
+		function flush() {
+			if (inblk && s != "") printf "%s\t%d\t%d\t%s\n", FILENAME, bi, pred, widest(s)
+			inblk = 0; s = ""; pred = 0
+		}
+		FNR == 1 { flush(); bi = 0 }
+		/^---$/  { flush(); inblk = 1; bi++; next }
+		inblk && /^setup:/   { l = $0; sub(/^setup: ?/, "", l); s = s (s == "" ? "" : "\r") l }
+		inblk && /^predict:/ { pred = 1 }
+		END { flush() }
+	' "$LEVELS"/* "$SCENARIOS"/* "$CHAINS" 2>/dev/null |
+	while IFS="$(printf '\t')" read -r f i pred s; do
+		rows=$( ( COLS=80; printf '%s\n' "$s" | tr '\r' '\n' | say | _prows 80 ) )
+		budget=$(( 24 - 1 - (3 + 1 + rows + 1 + 1 + (pred ? 3 : 0)) - 2 ))
+		[ "$budget" -lt "$max" ] \
+			&& printf '  %s/%s: setup is %d rows, panel left with %d\n' "${f##*/}" "$i" "$rows" "$budget"
+	done
+	return 0
+}
+
+# ---- cmp: ref against a moving target -------------------------------------
+#
+# cmp: ref grades by running the first listed answer and comparing the
+# learner's output to it. that is only sound when the two runs see the same
+# world. reading the image's own files is fine -- they are read-only and
+# identical on every boot -- but a command whose output changes between two
+# consecutive runs makes the gate fail at random, on a busy machine, hours
+# after the change that "caused" it. this has bitten twice: a mount-option
+# question that raced another process mounting something, and a socket list.
+#
+# ---- a state: the answer's own redirect already guarantees -------------------
+#
+# `> P` creates P before the command feeding it is even exec'd, and creates it
+# whether that command succeeds, fails, or does not exist. so `state: exists:P`
+# on an answer that writes P with a redirect asserts exactly one thing: that
+# the learner typed the redirect.
+#
+# 04-redirection's `ls d missing > all.txt 2>&1` card graded exists:all.txt --
+# and `2>&1 > all.txt`, the exact mistake its own brief warns about two screens
+# earlier, creates all.txt too and passed. the card could not fail on the thing
+# it exists to teach.
+#
+# scoped the way the weak-out: rule is scoped: a card also carrying out:,
+# status: or cmp: has another discriminator and is not judged here.
+#
+# state_selfmade -- prints every such block.
+state_selfmade() {
+	awk '
+		function flush(   pth, gp, rx) {
+			if (inblk && !other && ans != "" && st ~ /^exists:/) {
+				pth = substr(st, 8); gp = pth
+				# every non-word byte becomes . -- the token is matched
+				# literally, and busybox awk refuses a class holding {}
+				# ("Invalid contents of {}"), which made this whole check
+				# a silent no-op under the very shell the build runs it in.
+				gsub(/[^A-Za-z0-9_-]/, ".", gp)
+				rx = "(^|[ \t])[0-9]?>>?[ \t]*" gp "([ \t]|$)"
+				if (ans ~ rx)
+					printf "  %s:%d: state:%s is made by the redirect in the answer itself -- match: what only the right answer writes\n    %s\n", bf, al, st, ans
+			}
+			inblk = 0; st = ""; ans = ""; other = 0
+		}
+		FNR == 1 { flush(); n = split(FILENAME, pp, "/"); bf = pp[n] }
+		/^---$/  { flush(); inblk = 1; next }
+		inblk && /^state: / && st  == "" { st = substr($0, 8) }
+		inblk && /^a: /     && ans == "" { ans = substr($0, 4); al = FNR }
+		inblk && /^(out|status|cmp): /   { other = 1 }
+		END { flush() }
+	' "$LEVELS"/* "$SCENARIOS"/* "$CHAINS" 2>/dev/null
+}
+
+# ---- the grammar ledger ----------------------------------------------------
+#
+# learn/syntax is a closed set the same way the applet surface is: every row
+# is either drilled by a level or retired in learn/skip-syntax, with a reason.
+# nothing gated this before, and a third of the table -- positional
+# parameters, subshell-vs-group, suffix stripping -- was claimed by no level
+# at all, so the curriculum taught the commands and not the shell.
+#
+# the HOLLOW rule is what stops the gate breeding filler. declaring a label in
+# a syntax: header obliges the level to own a block whose EVERY answer needs
+# it -- the same "required" notion order_syntax already computes for the order
+# contract, read the other way. a header cannot be padded to turn this green.
+
+# skip_syn_set -- the retirement ledger. the label is everything before the
+# reason, and the reason is set off by WHITESPACE then #, never by a bare #:
+# two labels in the table contain one ($# and ${NAME#%}), so splitting on the
+# character alone truncated them into rows that matched nothing.
+skip_syn_set() {
+	[ -f "$ROOT/skip-syntax" ] || return 0
+	grep -v '^[[:space:]]*#' "$ROOT/skip-syntax" |
+		sed 's/[[:space:]][[:space:]]*#.*//; s/^[[:space:]]*//; s/[[:space:]]*$//' |
+		grep -v '^$' | sort -u
+}
+
+# syntax_coverage -- prints one line per verdict, nothing when the table is
+# fully accounted for.
+syntax_coverage() {
+	order_syntax report "$LEVELS"/* > "$TMP/syncov" 2>/dev/null
+	sed 's/\t.*//' "$SYNTAX" | grep -v '^#' | grep -v '^[[:space:]]*$' \
+		| sort -u > "$TMP/synall"
+	skip_syn_set > "$TMP/synskip"
+	awk -F'\t' '
+		FILENAME ~ /synall$/  { all[$0] = 1; next }
+		FILENAME ~ /synskip$/ { skip[$0] = 1; next }
+		$1 == "decl" { decl[$3] = 1; dwhere[$3 SUBSEP $2] = 1; next }
+		$1 == "req"  { req[$3] = 1; rwhere[$3 SUBSEP $2] = 1; next }
+		END {
+			for (l in all) {
+				if (decl[l] && (l in skip))
+					printf "DOUBLE %s -- declared by a level AND retired in skip-syntax; one decision, not two\n", l
+				else if (!decl[l] && !(l in skip))
+					printf "UNCLAIMED %s -- no level declares it, skip-syntax does not retire it\n", l
+			}
+			for (k in dwhere) {
+				split(k, p, SUBSEP)
+				if (!(p[1] SUBSEP p[2] in rwhere))
+					printf "HOLLOW %s %s -- declared, but no block of that level requires it\n", p[2], p[1]
+			}
+			for (l in skip) if (!(l in all))
+				printf "ORPHAN %s -- retired in skip-syntax, but learn/syntax has no such row\n", l
+		}
+	' "$TMP/synall" "$TMP/synskip" "$TMP/syncov"
+	# the reason column is closed, like why: is. split on whitespace-then-#,
+	# for the same reason skip_syn_set does.
+	awk '
+		/^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
+		{
+			if (!match($0, /[ \t]+#/)) {
+				printf "BADREASON %s -- no reason given\n", $0; next
+			}
+			lab = substr($0, 1, RSTART - 1)
+			r   = substr($0, RSTART + RLENGTH)
+			gsub(/^[ \t]+|[ \t]+$/, "", lab); gsub(/^[ \t]+/, "", r)
+			split(r, w, /[ \t]/)
+			if (w[1] !~ /^(multiline|interactive|redundant|pending)$/)
+				printf "BADREASON %s -- \"%s\" is not a reason skip-syntax lists\n", lab, w[1]
+		}
+	' "$ROOT/skip-syntax" 2>/dev/null
+}
+
+# cmpref_moving -- prints every cmp: ref block whose answer cannot repeat.
+cmpref_moving() {
+	awk '
+		function flush(   a) {
+			if (inblk && cmp && ans != "") {
+				a = ans
+				# commands that report what the machine is doing right now
+				if (a ~ /(^|[ |;&(])(netstat|ps|top|free|uptime|date|dmesg|pgrep|pidof|lsof|fuser)([ |;&)]|$)/)
+					printf "  %s: cmp: ref over live state -- %s\n", bf, a
+				# /proc/mounts is only steady if the answer pins one mount;
+				# scanning every row races anything that mounts or unmounts
+				else if (a ~ /\/proc\/mounts/ && a !~ /\$2[ ]*==[ ]*"\/"/ && a !~ /" \/ "/)
+					printf "  %s: cmp: ref over every mount -- %s\n", bf, a
+				# ip/ifconfig/route/arp read the live interface, route and
+				# neighbour tables. an interface, route or arp entry that
+				# appears between two runs -- a container, a wg handshake, a
+				# dhcp lease on a busy host -- fails the gate at random. these
+				# belong on why: live-hw, not cmp: ref.
+				else if (a ~ /(^|[ |;&(])(ip|ifconfig|route|arp)([ |;&)]|$)/)
+					printf "  %s: cmp: ref over live network state -- %s\n", bf, a
+			}
+			inblk = 0; cmp = 0; ans = ""
+		}
+		FNR == 1 { flush() }
+		/^---$/  { flush(); inblk = 1; bf = FILENAME; next }
+		inblk && /^cmp: ref/ { cmp = 1 }
+		inblk && /^a: / && ans == "" { ans = $0; sub(/^a: /, "", ans) }
+		END { flush() }
+	' "$LEVELS"/* "$SCENARIOS"/* "$CHAINS" 2>/dev/null
+}
+
+# ---- spelling folds --------------------------------------------------------
+#
+# grade's flagnorm reduces every spelling of a command to one key, so `tar xzf`
+# and `tar -zxf` meet. that is only safe while no two DIFFERENT commands reduce
+# to the same key -- one collision and a wrong answer starts passing.
+#
+# foldcollide -- prints every group of distinct listed answers sharing a key.
+# answers on the same card are meant to be the same command, so those are the
+# collisions the fold exists to make; any other group is a bug in the fold.
+foldcollide() {
+	awk 'FNR == 1 { blk = 0 } /^---$/ { blk++ }
+	     /^a: / { a = $0; sub(/^a: /, "", a); print FILENAME "#" blk "\t" a }' \
+		"$LEVELS"/* "$SCENARIOS"/* "$CHAINS" 2>/dev/null | sort -u > "$TMP/fold.raw"
+	cut -f2 "$TMP/fold.raw" | flagnorm > "$TMP/fold.key"
+	# awk, not paste: paste is not a shipped applet either, and lib/lint ships
+	# on the image the same as everything else in lib/.
+	awk 'NR == FNR { k[FNR] = $0; next } { print k[FNR] "\t" $0 }' \
+		"$TMP/fold.key" "$TMP/fold.raw" | sort | awk -F'\t' '
+		{ key = $1; card = $2; ans = $3
+		  if (key != last) { report(); last = key; n = 0; delete cs; delete as }
+		  cs[++n] = card; as[n] = ans }
+		END { report() }
+		function report(   i, same) {
+			if (n < 2) return
+			# the same answer drilled on two cards is not a collision, and
+			# neither is a card listing two spellings on purpose -- the fold
+			# exists to make those meet. only two DIFFERENT commands landing
+			# on one key is a bug.
+			same = 1
+			for (i = 2; i <= n; i++) if (as[i] != as[1]) same = 0
+			if (same) return
+			same = 1
+			for (i = 2; i <= n; i++) if (cs[i] != cs[1]) same = 0
+			if (same) return
+			printf "  two commands fold to one key:\n"
+			for (i = 1; i <= n; i++) printf "    %s  %s\n", cs[i], as[i]
+		}'
+}
+
+# ---- a flag's value is a constant, not dictation ---------------------------
+#
+# lint's named() deliberately exempts flags and the values attached to them:
+# naming a flag in a prompt is dictation. its VALUE is not. `ping -c 3 -q @ip@`
+# behind "ping @ip@ quietly, summary only" cannot be answered -- nothing on the
+# card says three, and the arping run beside it wants -c 1 without saying one.
+# these blocks are graded by string match, so an unnamed value is not vague, it
+# is unanswerable. that hole is what let a whole ping level through.
+#
+# unnamed_value -- prints every ungraded block whose answer passes a value no
+# prompt, setup or hint names. flagnorm marks a value with \001, so a flag
+# that merely looks like one (-type, -maxdepth) is never mistaken for one. a
+# spelled-out small number counts as naming it: "three times" names 3.
+unnamed_value() {
+	awk 'FNR == 1 { flush() }
+	     /^---$/ { flush(); inblk = 1; bf = FILENAME; next }
+	     inblk && /^q: / && q == "" { q = substr($0, 4); ql = FNR }
+	     inblk && /^a: / && a == "" { a = substr($0, 4) }
+	     inblk && /^(setup|hint): / { ctx = ctx " " substr($0, index($0, ":") + 2) }
+	     inblk && /^(out|state|cmp|status): / { graded = 1 }
+	     inblk && /^why: conceptual$/ { conceptual = 1 }
+	     inblk && /^ref: / { rc = substr($0, 6); sub(/ .*/, "", rc) }
+	     END { flush() }
+	     function flush() {
+	         if (inblk && q != "" && !graded && !conceptual)
+	             printf "%s:%d\t%s\t%s\t%s\t%s\n", bf, ql, ctx, q, a, rc
+	         inblk = 0; q = ""; a = ""; ctx = ""; graded = 0; conceptual = 0; rc = ""
+	     }' "$LEVELS"/* "$SCENARIOS"/* 2>/dev/null > "$TMP/uv.raw"
+	cut -f4 "$TMP/uv.raw" | flagnorm > "$TMP/uv.key"
+	awk 'NR == FNR { k[FNR] = $0; next } { print k[FNR] "\t" $0 }' \
+		"$TMP/uv.raw" "$TMP/uv.key" | awk -F'\t' -v ref="$REF" '
+		BEGIN { split("zero one two three four five six seven eight nine ten", W, " ")
+		        for (i in W) NUM[W[i]] = i - 1 }
+		# a value only one {a|b|c} branch names is one the roll may never show
+		function inevery(t, qq,   a, b, rest, n, i, br) {
+			a = index(qq, "{"); b = index(qq, "}")
+			if (a == 0 || b < a) return index(qq, t) > 0
+			rest = substr(qq, 1, a - 1) substr(qq, b + 1)
+			if (index(rest, t)) return 1
+			n = split(substr(qq, a + 1, b - a - 1), br, "|")
+			for (i = 1; i <= n; i++) if (!index(br[i], t)) return 0
+			return 1
+		}
+		# a default documented on the ref page for this command is on
+		# screen: the card opens that page on Tab. -p PORT (default 6667)
+		# is knowledge the learner can reach; a count an author picked is not.
+		function inref(v, c,   f, l) {
+			if (c == "") return 0
+			if (!(c in refseen)) {
+				refseen[c] = ""
+				f = ref "/" (c == "." ? "dot" : c)
+				while ((getline l < f) > 0) refseen[c] = refseen[c] " " l
+				close(f)
+			}
+			return refseen[c] ~ ("default[^A-Za-z0-9]*" v "([^A-Za-z0-9]|$)")
+		}
+		function named(v, ctx, q, rc,   w, k, m, parts) {
+			if (index(ctx, v) || inevery(v, q)) return 1
+			# a comma list is a set (flagnorm sorts mount -o): named when each item is
+			if (v ~ /,/) {
+				m = split(v, parts, ",")
+				for (k = 1; k <= m; k++) if (!named(parts[k], ctx, q, rc)) break
+				if (k > m) return 1
+			}
+			for (w in NUM) if (NUM[w] == v && (index(ctx, w) || inevery(w, q))) return 1
+			return inref(v, rc)
+		}
+		{
+			n = split($6, t, " "); bad = ""
+			for (i = 1; i <= n; i++) {
+				p = index(t[i], "\001"); if (p == 0) continue
+				v = substr(t[i], p + 1)
+				if (v == "" || v ~ /^@/ || v ~ /^[$]/) continue      # a token or a shell expansion
+				gsub(/^['\''"]|['\''"]$/, "", v)
+				if (v != "" && !named(v, $2, $3, $5))
+					bad = bad (bad ? ", " : "") substr(t[i], 1, p - 1) " " v
+			}
+			if (bad != "") printf "  %s: answer needs %s, named nowhere on the card\n    %s\n", $1, bad, $4
+		}'
+}
+
+# ---- the command a card demands ------------------------------------------
+#
+# grade's tier 2 requires the typed line to invoke the card's ref: command
+# (lib/grade, "requiring the taught command kills that cheat"), so a prompt
+# that does not say which command it wants is not merely vague: an honest
+# answer reached by another route is marked wrong, and the learner is told
+# which command was wanted only after the miss, by coach's `wants` row.
+# `printf '%s' active` answers "show active without the newline" perfectly
+# and fails. so: whatever the grader demands, the card says out loud.
+#
+# the rule is the grader's own, read back: for every block whose ref: is not
+# empty and not sh/ash -- exactly grade's exemption list -- the command must
+# appear as a whole word in q: or setup:. hint: does not count (learn draws it
+# only in MODE=learn; boss, daily, review and the gauntlet run without it) and
+# teach: does not count (it is never on screen at all).
+#
+# two things are exempt, and both are exempt because naming the command there
+# would BE the answer:
+#   * the command is the whole card -- once the command word is gone, every
+#     remaining word of the answer is already on screen ("cd @dir@" behind
+#     "change into @dir@"). there is nothing else to recall, so the prompt is
+#     the definition of the command and saying it would leave an empty card.
+#   * ref: is not a plain word -- [ and friends, where a prompt has to describe
+#     the test rather than spell it. grade closes that one from the other end:
+#     a card demanding [ accepts test and the other way round, so the spelling
+#     the prompt could not name is never a trap either.
+# flags, their values and quoted sed/awk programs stay unnameable -- naming
+# those is dictation, and that rule is unchanged.
+#
+# unnamed_cmd -- prints every block whose prompt never names the command the
+# grader will demand.
+unnamed_cmd() {
+	awk '
+		# is W on screen as a whole word? a %macro% is blanked before this
+		# runs, so `find` as one member of six never counts as naming find.
+		function has(s, w,   p, n, c) {
+			s = " " s " "
+			p = index(s, w)
+			while (p > 0) {
+				c = substr(s, p - 1, 1) substr(s, p + length(w), 1)
+				if (c !~ /[A-Za-z0-9_.+-]/) return 1
+				s = substr(s, p + length(w)); p = index(s, w)
+			}
+			return 0
+		}
+		# a {a|b|c} question shows ONE branch: the command names the card only
+		# if it is outside the braces, or inside every branch.
+		function inevery(w, qq,   a, b, rest, n, i, br) {
+			a = index(qq, "{"); b = index(qq, "}")
+			if (a == 0 || b < a) return has(qq, w)
+			rest = substr(qq, 1, a - 1) substr(qq, b + 1)
+			if (has(rest, w)) return 1
+			n = split(substr(qq, a + 1, b - a - 1), br, "|")
+			for (i = 1; i <= n; i++) if (!has(br[i], w)) return 0
+			return 1
+		}
+		# once the command word is struck off, is anything left for the
+		# learner to supply that the card does not already show? a flag, an
+		# operator or an unnamed word is; a token the prompt names is not.
+		function bare(ans, ctx,   n, i, t, parts) {
+			sub(/^sudo +/, "", ans)
+			sub(/^[^ \t]+[ \t]*/, "", ans)
+			n = split(ans, parts, /[ \t]+/)
+			for (i = 1; i <= n; i++) {
+				t = parts[i]
+				gsub(/^['\''"]|['\''"]$/, "", t)
+				if (t == "") continue
+				if (!has(ctx, t)) return 0
+			}
+			return 1
+		}
+		function flush(   ctx) {
+			if (inblk && q != "" && rc != "" && rc !~ /^(sh|ash)$/ && rc ~ /^[a-z][a-z0-9._+-]*$/) {
+				ctx = q " " s
+				gsub(/%[a-z]+%/, " ", ctx)
+				if (!inevery(rc, ctx) && !bare(a, q " " s))
+					printf "  %s:%d: the prompt never says %s, which the grader demands\n    %s\n", bf, ql, rc, q
+			}
+			inblk = 0; q = ""; a = ""; s = ""; rc = ""
+		}
+		FNR == 1 { flush() }
+		/^---$/  { flush(); inblk = 1; bf = FILENAME; next }
+		inblk && /^q: /     && q == "" { q = substr($0, 4); ql = FNR }
+		inblk && /^a: /     && a == "" { a = substr($0, 4) }
+		inblk && /^setup: /            { s = s " " substr($0, 8) }
+		inblk && /^ref: /              { rc = substr($0, 6); sub(/ .*/, "", rc) }
+		END { flush() }
+	' "$LEVELS"/* "$SCENARIOS"/* "$CHAINS" 2>/dev/null
+}
+
+# unmarked_literal [FILE...] -- prints every prompt that says, in plain prose, a
+# word the learner has to type back letter for letter. the corpus by default;
+# named files so selftest can prove the gate still bites on one it plants.
+#
+# a rolled name is fenced by sub() and comes out reversed. a name the card
+# hardcodes -- empty-dir, missing.txt, src/[mu]*.c, and the command itself --
+# had no mark at all: "remove the already-empty directory empty-dir" printed
+# flat, and the one word on that line that is not English looked exactly like
+# the eleven that are. the author marks it with a backtick, the same markup
+# briefs and ref pages have always used; this is what finds the ones missed.
+#
+# the test is mechanical, and deliberately so: mask what is already marked --
+# a backticked span, an @token@, a %macro% -- and then anything still visible
+# that the block's own answer types is a literal wearing prose clothing.
+unmarked_literal() {
+	[ "$#" -gt 0 ] || set -- "$LEVELS"/* "$SCENARIOS"/* "$CHAINS"
+	awk '
+		function has(s, w,   p, c) {
+			s = " " s " "
+			p = index(s, w)
+			while (p > 0) {
+				c = substr(s, p - 1, 1) substr(s, p + length(w), 1)
+				if (c !~ /[A-Za-z0-9_.+-]/) return 1
+				s = substr(s, p + length(w)); p = index(s, w)
+			}
+			return 0
+		}
+		# blank out every span that already carries a mark, leaving its width
+		# so nothing on either side fuses into a word it is not part of.
+		# busybox awk has no %*s, and the host awk this was written under
+		# does: mask() died on its first card, on the image, and the gate
+		# went quiet for two days with its complaint in /dev/null.
+		function sp(n,   s) { s = ""; while (length(s) < n) s = s " "; return s }
+		function mask(t,   out, p, e) {
+			# the NAME form first, and whole: ``src/main.c`` read as two
+			# single-backtick spans masks the two pairs and leaves the name
+			# itself standing, which is the one thing masking is for.
+			out = ""
+			while ((p = index(t, "``")) > 0) {
+				e = index(substr(t, p + 2), "``")
+				if (e == 0) break
+				out = out substr(t, 1, p - 1) sp(e + 3)
+				t = substr(t, p + e + 3)
+			}
+			t = out t
+			out = ""
+			while ((p = index(t, "`")) > 0) {
+				e = index(substr(t, p + 1), "`")
+				if (e == 0) break
+				out = out substr(t, 1, p - 1) sp(e + 1)
+				t = substr(t, p + e + 1)
+			}
+			t = out t
+			# a rolled value and whatever is glued to it are ONE mark --
+			# widen() slides the closing fence over .txt, -nope.txt and the
+			# rest of a path, and fuse() joins @dir@/@word@/deep -- so the
+			# whole run is masked. masking the token alone leaves /deep and
+			# -nope.txt standing as names the card forgot, which it did not.
+			gsub(/([A-Za-z0-9_.*?-]+\/)*@[A-Za-z0-9_]*@[A-Za-z0-9_.\/-]*/, "  ", t)
+			gsub(/%[a-z]+%/, " ", t)
+			return t
+		}
+		# the words that are a shell or awk keyword in the answer and an
+		# ordinary connective in the prompt. "how often each severity appears
+		# in @log@" is english; the `in` the answer types belongs to awk. marking
+		# the prose word would be a lie, and there is no way to tell the two
+		# apart by shape -- so they are named, once, here.
+		BEGIN {
+			split("in do done then else fi esac to is as of the a or and not no", k, " ")
+			for (i in k) kw[k[i]] = 1
+		}
+		function flush(   m, n, i, t, parts, seen) {
+			if (inblk && q != "" && a != "") {
+				m = mask(q)
+				n = split(a, parts, /[ \t]+/)
+				for (i = 1; i <= n; i++) {
+					t = parts[i]
+					gsub(/^[\x27"]+|[\x27"]+$/, "", t)
+					# one character is punctuation or a stray; a token the
+					# roll supplies is already marked; a token seen twice is
+					# reported once.
+					if (length(t) < 2 && t != "~") continue
+					if (t in kw) continue
+					# a token carrying the grammar of the prompt itself -- an @token@,
+					# a %macro%, an {a|b} brace -- is not a word to mark.
+					if (t ~ /[@{}|%`]/) continue
+					if (t in seen) continue
+					seen[t] = 1
+					if (has(m, t))
+						printf "  %s:%d: the prompt says %s in prose, and the answer types it\n    %s\n", bf, ql, t, q
+				}
+			}
+			inblk = 0; q = ""; a = ""
+		}
+		FNR == 1 { flush() }
+		/^---$/  { flush(); inblk = 1; bf = FILENAME; next }
+		inblk && /^q: / && q == "" { q = substr($0, 4); ql = FNR }
+		inblk && /^a: / && a == "" { a = substr($0, 4) }
+		END { flush() }
+	' "$@" 2>/dev/null
+}
+
+# unmarked_name [FILE...] -- the other half of unmarked_literal, and the hole it
+# left. takes files for the same reason that one does.
+#
+# that gate reads the ANSWER for what the prompt should have marked, so a name
+# the answer never types is invisible to it. "list src/main.c and src/util.c
+# with `ls` `src/[mu]*.c`" typed neither of the first two, and they printed as
+# flat prose beside a marked glob -- three paths on one line wearing two
+# different faces, one of them none.
+#
+# what this one looks for needs no answer to know: a word shaped like a path or
+# a filename. a slash with a name on either side of it, a leading slash, or one
+# of the suffixes the corpus writes. English does not spell that way, so what is
+# still visible after masking is a name somebody forgot to mark.
+unmarked_name() {
+	[ "$#" -gt 0 ] || set -- "$LEVELS"/* "$SCENARIOS"/* "$CHAINS"
+	awk '
+		function sp(n,   s) { s = ""; while (length(s) < n) s = s " "; return s }
+		function mask(t,   out, p, e) {
+			out = ""
+			while ((p = index(t, "``")) > 0) {
+				e = index(substr(t, p + 2), "``")
+				if (e == 0) break
+				out = out substr(t, 1, p - 1) sp(e + 3)
+				t = substr(t, p + e + 3)
+			}
+			t = out t
+			out = ""
+			while ((p = index(t, "`")) > 0) {
+				e = index(substr(t, p + 1), "`")
+				if (e == 0) break
+				out = out substr(t, 1, p - 1) sp(e + 1)
+				t = substr(t, p + e + 1)
+			}
+			t = out t
+			gsub(/([A-Za-z0-9_.*?-]+\/)*@[A-Za-z0-9_]*@[A-Za-z0-9_.\/-]*/, "  ", t)
+			gsub(/%[a-z]+%/, " ", t)
+			return t
+		}
+		function flush(   m, n, i, w, parts, seen) {
+			if (inblk && q != "") {
+				m = mask(q)
+				gsub(/[{}|]/, " ", m)
+				n = split(m, parts, /[ \t]+/)
+				for (i = 1; i <= n; i++) {
+					w = parts[i]
+					# the punctuation a sentence ends on is not part of the
+					# name: "in src/main.c," and "src/main.c" are one word.
+					gsub(/^[\x27"(]+|[\x27",.;:)?]+$/, "", w)
+					if (w ~ /[@%]/ || w in seen) continue
+					# one slash between two plain English words is
+					# English: yes/no, owner/group, date/time. a path
+					# says so some other way -- it leads with a slash,
+					# carries a dot or a glob, has a second slash, or
+					# ends in one.
+					if (w ~ /^[A-Za-z0-9_.~-]+\/[]A-Za-z0-9_.*?[-]/ &&
+					    (w ~ /[.*?[]/ || w ~ /\/.*\// || w ~ /\/$/) ||
+					    w ~ /^\/[A-Za-z0-9_]/ ||
+					    w ~ /^[]A-Za-z0-9_*?.[-]+\.(txt|log|c|csv|ini|conf|sh|md|img|iso|bin|gz|bz2|xz|zip|tar|sed|key|cpio|err)$/) {
+						seen[w] = 1
+						printf "  %s:%d: the prompt says the name %s in prose\n    %s\n", bf, ql, w, q
+					}
+				}
+			}
+			inblk = 0; q = ""
+		}
+		FNR == 1 { flush() }
+		/^---$/  { flush(); inblk = 1; bf = FILENAME; next }
+		inblk && /^q: / && q == "" { q = substr($0, 4); ql = FNR }
+		END { flush() }
+	' "$@" 2>/dev/null
+}

@@ -1,0 +1,72 @@
+name: the signal
+boss: Reaper
+flavor: Every signal is a door. Some I let you answer.
+brief: `trap` is not just cleanup -- it is how a script decides what a
+brief: signal means. `trap 'CMD' SIG...` runs CMD for every signal named,
+brief: a bare `trap` lists what is currently set, and `trap - SIG` puts a
+brief: signal back to its default action.
+brief:
+brief: `trap '' SIG` is different from both: an EMPTY command means ignore
+brief: the signal outright -- it arrives and nothing happens, not even the
+brief: default. `kill -15` (TERM, the default signal) is what most things
+brief: send when they ask a process to stop; a caught or ignored TERM never
+brief: gets that chance to end it.
+brief:
+brief: EXIT fires on a normal finish and on `exit`, but a signal that kills the
+brief: shell with no trap of its own does NOT run it -- so cleanup that must
+brief: survive a `kill` needs its own `TERM` (or `INT`) trap, which is this level.
+---
+setup: a script wants the chance to clean up before it actually stops, even when told to stop: the handler is `echo caught`, and once the signal is dealt with the script goes on to `echo after`
+q: {catch `TERM` with `trap` before it can end the shell, then send it|`trap` `TERM` to a handler, `kill -15` this shell to prove it's ``caught``|make `TERM` run a handler via `trap`, then `kill -15` yourself to test it}
+a: trap 'echo caught' TERM; kill -15 $$; echo after
+cmp: ref
+ref: trap
+teach: trap
+hint: TERM arrives, runs the trap instead of the default action, and the shell carries on to the next line afterward
+---
+setup: you want a stretch of the script that TERM genuinely cannot interrupt: after the kill, `echo survived` proves the shell is still there
+q: {`trap` `TERM` to nothing so `kill -15` can't touch this shell, list traps|ignore `TERM` with `trap`, `kill -15` yourself, then list the traps|make `TERM` ignored via `trap`, send it with `kill`, show the traps}
+a: trap '' TERM; kill -15 $$; echo survived; trap
+cmp: ref
+ref: trap
+teach: trap
+hint: an empty command is not the same as no trap at all -- it silences the signal completely; a bare trap at the end shows it set to ''
+---
+setup: a temp file must not outlive the script even when something kills it -- level 15's EXIT trap does not run on a kill, so TERM needs its own
+q: {make ``cleanup.mark``, a `TERM` `trap` that removes it then runs `exit`, then `kill -15`|create ``cleanup.mark``, `trap` `TERM` to delete it and `exit`, `kill -15` yourself|``cleanup.mark``, a `TERM` `trap` removing it then `exit`, `kill -15` this shell}
+a: : > cleanup.mark; trap 'rm -f cleanup.mark; exit' TERM; kill -15 $$
+state: gone:cleanup.mark
+ref: trap
+teach: trap
+hint: the handler does the cleanup and then exit -- without exit the script would carry on after the kill
+---
+setup: the one handler is `echo x`
+q: {`trap` one handler onto both `INT` and `TERM`, then list current traps|set the same handler for `INT` and `TERM` with one `trap`, then list traps|`trap` `INT` and `TERM` to one handler, then show current traps}
+a: trap 'echo x' INT TERM; trap
+cmp: ref
+ref: trap
+teach: trap
+hint: trap takes every signal name that follows the command, and a bare trap with no arguments lists what is currently set
+---
+setup: you decided TERM should behave normally again, but INT should still be caught: trap TERM with `echo x`, undo it, trap INT with `echo y`, then list the traps
+q: {put `TERM` back to default with `trap -`, `INT` still caught|`trap - TERM` to undo just that signal, keep `INT` trapped|reset `TERM` to default via `trap`, `INT` untouched}
+a: trap 'echo x' TERM; trap - TERM; trap 'echo y' INT; trap
+cmp: ref
+ref: trap
+teach: trap
+hint: trap - SIGNAL removes just that one trap; the listing afterward proves TERM is gone and INT is not
+---
+setup: a script drops a marker file mid-run, and it must not survive the script that made it
+q: {make ``cleanup.mark``, `trap` its removal for `EXIT`, then finish|drop ``cleanup.mark``, `trap` its removal on `EXIT`, then exit clean|create ``cleanup.mark``, `trap` `rm -f` it for `EXIT`, let the script end}
+a: f=cleanup.mark; : > "$f"; trap 'rm -f "$f"' EXIT; echo done
+state: gone:cleanup.mark
+ref: trap
+teach: trap
+hint: EXIT fires when the script ends for any reason, including just running off the end -- that's where the rm actually happens
+---
+q: {what does this print?|call it -- what comes out?|read it: what does it print?}
+predict: trap 'echo bye' EXIT; exit 3; echo unreached
+a: bye
+ref: trap
+teach: trap
+hint: exit ends the script immediately and still fires the EXIT trap on the way out -- nothing written after exit ever runs

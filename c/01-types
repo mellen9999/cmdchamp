@@ -1,0 +1,267 @@
+name: types and their edges
+intro: C has no "number". It has types, and each one is a fixed count of bits
+intro: that decides which values fit and what happens at the edge. Pick the
+intro: wrong one and the program still compiles.
+intro:
+intro: The ones you will meet:
+intro:
+intro:     char      one byte: a character, or a small number
+intro:     int       the natural size; 32 bits here; print with %d
+intro:     unsigned  an int with no minus sign, 0 and up; print with %u
+intro:     long      at least 32 bits; 64 on 64-bit Linux; print with %ld
+intro:               (unsigned long: %lu)
+intro:     long long at least 64 bits; print with %lld; write 5LL
+intro:     double    a number with a fraction; print with %f
+intro:     size_t    sizes and counts; unsigned; print it with %zu
+intro:     bool      true or false; needs #include <stdbool.h>
+intro:
+intro: A variable is a type, a name and a starting value: `int x = 7;`.
+intro: printf fills each % in its text with the values after it, in order.
+---
+q: sizes.c -- how big is each type
+lesson: `int` and `long` change size from machine to machine. When the size
+lesson: matters, name it exactly: put `#include <stdint.h>` at the top and use
+lesson: int8_t, int16_t, int32_t, int64_t.
+lesson:
+lesson: The number is the size in BITS, and 8 bits make a byte. So divide by 8:
+lesson:
+lesson:     int16_t = 16 bits = 2 bytes
+lesson:     int32_t = 32 bits = 4 bytes
+lesson:
+lesson: A u in front means unsigned, no minus sign: uint8_t holds 0 to 255.
+lesson:
+lesson: `sizeof` asks how many bytes a type takes. Write it like a call, with
+lesson: the type inside: sizeof(int) is 4 here, sizeof(char) is always 1. The
+lesson: number it gives back is a size_t, so printf shows it with %zu:
+lesson:
+lesson:     printf("short %zu\n", sizeof(short));
+lesson:
+lesson: prints `short 2`. The text before %zu is printed as-is; %zu is where
+lesson: the number goes.
+spec: Print one line per type, the type name, a space, and its size in bytes,
+spec: using `sizeof` and `%zu`. In this order:
+spec:
+spec: `int8_t`, `int16_t`, `int32_t`, `int64_t`, `char`
+spec:
+spec: The number in the name is bits; sizeof gives bytes (8 bits each), so
+spec: the first line is `int8_t 1`. `char` has no number: guess, then check.
+file: sizes.c
+need: - sizeof(T) is how many bytes type T takes
+need: - it gives a size_t, printed with %zu
+need: - bits / 8 = bytes: int16_t is 16 bits, so 2 bytes
+need: - printf prints its text as-is; %zu is where the number goes
+start: #include <stdint.h>
+start: #include <stdio.h>
+start: 
+start: int main(void)
+start: {
+start: 	printf("int8_t %zu\n", sizeof(int8_t));
+start: 	/* one line per type, same shape as the line above */
+start: 	return 0;
+start: }
+prog: #include <stdint.h>
+prog: #include <stdio.h>
+prog: 
+prog: int main(void)
+prog: {
+prog: 	printf("int8_t %zu\n", sizeof(int8_t));
+prog: 	printf("int16_t %zu\n", sizeof(int16_t));
+prog: 	printf("int32_t %zu\n", sizeof(int32_t));
+prog: 	printf("int64_t %zu\n", sizeof(int64_t));
+prog: 	printf("char %zu\n", sizeof(char));
+prog: 	return 0;
+prog: }
+case: sizes
+case: sizes | tail -n 2
+case: sizes; echo $?
+hint: sizeof gives a size_t, so the format is %zu, not %d
+---
+q: rollover.c -- where numbers wrap
+lesson: Signed and unsigned behave differently at the edge. Unsigned arithmetic
+lesson: wraps, by definition: 0u - 1 is the largest value. Signed overflow is
+lesson: undefined behaviour: the compiler may assume it never happens and
+lesson: delete your checks. Never rely on it, never test for it afterwards.
+lesson:
+lesson: Small types are promoted to int before any arithmetic, so uint8_t + 10
+lesson: is an int and can be 260. Assigning it back wraps; a cast says you
+lesson: meant it:
+lesson:
+lesson:     uint8_t r = (uint8_t)(a + 10);
+lesson:
+lesson: `a % b` is the remainder of a / b: 7 % 3 is 1, and `n % k == 0`
+lesson: means n is a multiple of k.
+lesson:
+lesson: Integer division truncates toward zero, and `%` takes the sign of the
+lesson: left side: -7 / 2 is -3, -7 % 2 is -1.
+lesson:
+lesson: A literal `%` in a printf format is written `%%`.
+lesson: A `uint32_t` prints with `"%" PRIu32` once you `#include <inttypes.h>`.
+spec: Print exactly these four lines, each computed by the program from
+spec: variables, not typed as text:
+spec:
+spec: `250 + 10 = 4`
+spec: `0 - 1 = 4294967295`
+spec: `-7 / 2 = -3`
+spec: `-7 % 2 = -1`
+spec:
+spec: The first sum is a `uint8_t` 250 plus 10, stored back into a `uint8_t`.
+spec: The second is a `uint32_t` 0 minus 1. The last two use an `int` -7.
+spec: Print the `uint32_t` with `PRIu32`. A `uint8_t` prints with plain `%d`:
+spec: printf gets it as an int.
+file: rollover.c
+need: - a variable: type name = value;   uint8_t a = 250;
+need: - uint8_t holds 0 to 255; past 255 it wraps round to 0
+need: - a + 10 is done as an int (260); keep it small with a cast:
+need:       uint8_t r = (uint8_t)(a + 10);
+need: - print int and uint8_t with %d, uint32_t with "%" PRIu32
+need: - PRIu32 comes from #include <inttypes.h>
+need: - -7 / 2 is -3 (cut toward zero), -7 % 2 is -1
+need: - a real % sign in printf is written %%
+start: #include <inttypes.h>
+start: #include <stdint.h>
+start: #include <stdio.h>
+start: 
+start: int main(void)
+start: {
+start: 	uint8_t a = 250;
+start: 
+start: 	printf("250 + 10 = %d\n", a);
+start: 	/* a is still 250: add 10 into a uint8_t first. then the other three lines */
+start: 	return 0;
+start: }
+prog: #include <inttypes.h>
+prog: #include <stdint.h>
+prog: #include <stdio.h>
+prog: 
+prog: int main(void)
+prog: {
+prog: 	uint8_t a = 250;
+prog: 	uint8_t b = (uint8_t)(a + 10);
+prog: 	uint32_t zero = 0;
+prog: 	uint32_t below = zero - 1;
+prog: 	int x = -7;
+prog: 
+prog: 	printf("250 + 10 = %d\n", b);
+prog: 	printf("0 - 1 = %" PRIu32 "\n", below);
+prog: 	printf("-7 / 2 = %d\n", x / 2);
+prog: 	printf("-7 %% 2 = %d\n", x % 2);
+prog: 	return 0;
+prog: }
+case: rollover
+case: rollover | head -n 1
+case: rollover; echo $?
+hint: a + 10 is an int and reads 260 -- store it back into a uint8_t before printing
+---
+q: ratio.c -- integer division bites
+lesson: `%s` is for a string, text in double quotes. `%.2f` is a double with
+lesson: 2 decimals, rounded:
+lesson:
+lesson:     long n = 4;
+lesson:     printf("%ld of %s is %.2f\n", n, "pi", 3.14159);
+lesson:
+lesson: prints `4 of pi is 3.14`.
+lesson:
+lesson: `a > b` is a comparison: it gives 1 (true) or 0 (false), and a bool
+lesson: holds it. Others: `<` `>=` `<=` `==` (equal) `!=` (not equal). To
+lesson: turn true/false into words, use `cond ? one : two` -- it gives `one`
+lesson: when cond is true, else `two`:
+lesson:
+lesson:     printf("%s\n", n > 3 ? "big" : "small");
+lesson:
+lesson: prints `big`.
+lesson:
+lesson: And 7 / 2 is 3, not 3.5 -- make one side a double first:
+lesson: (double)7 / 2.
+spec: A test run passed 7 of 9 checks. Keep both numbers in `int` variables
+spec: and print exactly these four lines:
+spec:
+spec: `7 of 9 passed`
+spec: `integer percent: 77`
+spec: `real percent: 77.78`
+spec: `majority: yes`
+spec:
+spec: The integer percent is 7 * 100 / 9 with whole-number division. The real
+spec: percent is the same ratio as a `double`, shown with `%.2f`. Majority is
+spec: a `bool`: more than half passed, printed as `yes` or `no`.
+file: ratio.c
+need: - int / int throws the fraction away: 7 / 9 is 0
+need: - (double)x makes x a double so the divide keeps the fraction
+need: - %d prints an int, %.2f a double with 2 decimals
+need: - bool needs #include <stdbool.h>; a > b gives true or false
+need: - cond ? "yes" : "no" picks one of two strings; print with %s
+prog: #include <stdbool.h>
+prog: #include <stdio.h>
+prog: 
+prog: int main(void)
+prog: {
+prog: 	int passed = 7;
+prog: 	int total = 9;
+prog: 	bool majority = passed * 2 > total;
+prog: 
+prog: 	printf("%d of %d passed\n", passed, total);
+prog: 	printf("integer percent: %d\n", passed * 100 / total);
+prog: 	printf("real percent: %.2f\n", (double)passed * 100 / total);
+prog: 	printf("majority: %s\n", majority ? "yes" : "no");
+prog: 	return 0;
+prog: }
+case: ratio
+case: ratio | sed -n 2,3p
+case: ratio; echo $?
+hint: passed / total is 0 in integers -- multiply by 100 first, or cast one side to double
+---
+q: big.c -- when int is too small
+lesson: Printing the stdint types themselves takes the macros in
+lesson: <inttypes.h>, which glue onto the format string:
+lesson:
+lesson:     int64_t big = INT64_C(3000000000) * 3;
+lesson:     printf("%" PRId64 "\n", big);
+lesson:
+lesson: The name is PRI + d (signed) or u (unsigned) + the bits: PRId32,
+lesson: PRIu32, PRIu64. `INT64_C(3000000000)` makes the literal an int64_t
+lesson: on every machine, so the multiply is done in 64 bits even where
+lesson: long is only 32.
+lesson:
+lesson: The edges have names. <limits.h> has INT_MIN, INT_MAX, LONG_MIN and
+lesson: LONG_MAX. <stdint.h> has SIZE_MAX and INT32_MAX, INT32_MIN,
+lesson: UINT32_MAX, INT64_MAX, UINT64_MAX and so on.
+spec: Print exactly these six lines. Use `int32_t`, `uint32_t`, `int64_t`
+spec: and `uint64_t` with the matching `PRI` macros, taking `INT32_MAX`,
+spec: `INT32_MIN`, `UINT32_MAX`, `INT64_MAX` and `UINT64_MAX` from
+spec: `stdint.h` rather than typing them:
+spec:
+spec: `int32 max 2147483647`
+spec: `int32 min -2147483648`
+spec: `uint32 max 4294967295`
+spec: `int64 max 9223372036854775807`
+spec: `uint64 max 18446744073709551615`
+spec: `3000000000 * 3 = 9000000000`
+spec:
+spec: The last product must be computed in an `int64_t`; written with plain
+spec: ints it overflows, which is undefined behaviour.
+file: big.c
+need: - the limits are names: INT32_MAX, INT32_MIN, UINT32_MAX, ...
+need: - print stdint types with PRI macros: PRId32 (signed 32),
+need:   PRIu32 (unsigned 32), PRId64, PRIu64
+need: - the macro sits between string pieces: "%" PRId64 "\n"
+need: - INT64_C(3000000000) makes the number 64 bits before the multiply
+prog: #include <inttypes.h>
+prog: #include <stdint.h>
+prog: #include <stdio.h>
+prog: 
+prog: int main(void)
+prog: {
+prog: 	int64_t product = INT64_C(3000000000) * 3;
+prog: 
+prog: 	printf("int32 max %" PRId32 "\n", INT32_MAX);
+prog: 	printf("int32 min %" PRId32 "\n", INT32_MIN);
+prog: 	printf("uint32 max %" PRIu32 "\n", UINT32_MAX);
+prog: 	printf("int64 max %" PRId64 "\n", INT64_MAX);
+prog: 	printf("uint64 max %" PRIu64 "\n", UINT64_MAX);
+prog: 	printf("3000000000 * 3 = %" PRId64 "\n", product);
+prog: 	return 0;
+prog: }
+case: big
+case: big | head -n 3
+case: big | tail -n 1
+case: big; echo $?
+hint: the PRI macros sit between two string pieces: "%" PRId64 "\n"

@@ -1,0 +1,376 @@
+# explain -- break a command line into the pieces you need to run it: the
+# manpage for each command it names, and a gloss for every shell operator and
+# special variable around them. the operators are not commands and have no
+# manpage of their own, but you still have to know them to build the line -- so
+# the tab panel appends them to the command's ref, and `learn explain '<line>'`
+# shows the whole breakdown on its own.
+
+# BASHISMS and bashism_scan live in lib/coach: the miss diagnosis is their
+# one caller, and coach is shared with the arsenal school, whose own misses
+# (a [[ in an nmap pipeline) deserve the same row.
+
+# pin_keys CMD TOKEN... -- the flag rows of CMD's page that the tokens an
+# answer typed stand for. an answer writes `-rn`, `-d:` and `-k2`; the page
+# has rows -r, -n, -d and -k. a token the page documents whole (-maxdepth,
+# --spider) is its own row; anything else is walked a letter at a time the way
+# flag_ok walks it, and the walk stops at the first letter the page does not
+# know, because what follows is a value stuck to the flag and not more flags.
+pin_keys() {
+	local cmd=$1 tok rest c
+	shift
+	for tok in "$@"; do
+		if documented "$cmd" "$tok"; then printf '%s\n' "$tok"; continue; fi
+		case "$tok" in --*) continue ;; -*) rest=${tok#-} ;; *) rest=$tok ;; esac
+		while [ -n "$rest" ]; do
+			c=${rest%"${rest#?}"}
+			if documented "$cmd" "-$c"; then printf '%s\n' "-$c"
+			elif documented "$cmd" "$c"; then printf '%s\n' "$c"
+			else break
+			fi
+			rest=${rest#?}
+		done
+	done | awk '!seen[$0]++' | tr '\n' ' '
+}
+
+# ref_card CMD head [NOVS] -- the name, the usage line and the one-line summary,
+# and the `vs` row unless NOVS: a chain opens two pages, and the second
+# command's quarrel with some third one is not what the card is asking.
+#
+# ref_card CMD pinned PIN -- the rows of the flags this card's own answer uses
+# (pin_keys), one full row each, marked with a > in the gutter. they are never
+# cut: the flag the prompt is asking for used to be listed in page order and
+# cut to the budget like any other, so grep -w sat in "+14 more" on the very
+# card that asks for it.
+#
+# ref_card CMD flags [MAXROWS] [PIN] -- the other flags the curriculum drills,
+# the pinned ones left out; `learn ref CMD` is always the whole thing. two
+# columns once there are enough of them, cut to MAXROWS, and a list that does
+# not fit spends its last row saying so. the name column is measured over the
+# pinned rows too, so the two lists line up as one.
+ref_card() {
+	local r taught pin=
+	case "$2" in pinned) pin=${3:-} ;; flags) pin=${4:-} ;; esac
+	r=$(refname "$1")
+	[ -f "$REF/$r" ] || return 1
+	taught=$(taught_cached | awk -v c="$1" '$1 == c { f = $2; sub(/\[.*/, "", f); printf " %s", f }')
+	_ref_rows "$REF/$r" |
+	awk -v c="$1" -v mode="$2" -v max="${3:-0}" -v pin=" $pin " -v taught="$taught " \
+	    -v cols="${COLS:-80}" -v novs="$([ "$2" = head ] && printf '%s' "${3:-}")" \
+	    -v vs="$(vs_of "$1")" -v summary="$(summary_of "$1")" \
+	    -v B="$B" -v N="$N" -v D="$D" -v C="$C" -v M="$M" '
+		function pad(s, w,   r) { r = s; while (length(r) < w) r = r " "; return r }
+		# a panel that ran out of room says so. it used to just stop: flags
+		# past the budget vanished with nothing on screen to say a page had
+		# been cut, which is the one failure a reference cannot have.
+		function more(k) {
+			if (k > 0) printf "  %s+%d more -- learn ref %s%s\n", D, k, c, N
+		}
+		function clip(s, w) {
+			if (w < 4 || length(s) <= w) return substr(s, 1, w < 1 ? 0 : w)
+			s = substr(s, 1, w - 2); sub(/[ ,][^ ,]*$/, "", s)
+			sub(/[ .,|]+$/, "", s); return s ".."
+		}
+		# one full-width row: a name past the column is printed whole and its
+		# gloss starts after it
+		function row(f, d,   w) {
+			w = (length(f) > fw ? length(f) + 2 : col)
+			if (d == "") printf "  %s%s%s\n", C, f, N
+			else printf "  %s%s%s%s\n", C, pad(f, w), N, clip(d, cols - w - 4)
+		}
+		# the keys a row answers to. a row names its flag first (-c), after
+		# an alias (-, -i), inside brackets ([-s] TIME), after an operand
+		# (N1 -eq N2, ACT1 -o ACT2), or as a bare mode letter (tar c).
+		# every dashed word in the flag field is a key; a field with none is
+		# keyed by its first word, which is how a bare letter gets one.
+		function keys(f,   t, n, i, k) {
+			gsub(/[][]/, " ", f); n = split(f, t, /[ ,]+/); k = ""
+			for (i = 1; i <= n; i++) if (t[i] ~ /^-./) k = k " " t[i]
+			if (k == "" && n > 0) k = " " t[1]
+			return k " "
+		}
+		function hit(k, set,   i, m, a) {
+			m = split(k, a, " ")
+			for (i = 1; i <= m; i++) if (index(set, " " a[i] " ")) return 1
+			return 0
+		}
+		# the usage line comes from the binary, which offers everything it has:
+		# "echo [-neE]" over a card whose only row is -n advertises two flags
+		# the curriculum has decided not to teach. the letters in a bare cluster
+		# are filtered to the taught ones, the cluster goes if none survive,
+		# and a whole [-x ARG] or [--long] bracket is kept or dropped as one.
+		# what nests is tidied after: [[-s] TIME] with -s gone is [TIME].
+		function abridge(u,   out, i, cl, keep, ch, fl) {
+			out = ""
+			while (match(u, /\[-[A-Za-z0-9]+\]/)) {
+				cl = substr(u, RSTART + 2, RLENGTH - 3); keep = ""
+				for (i = 1; i <= length(cl); i++) {
+					ch = substr(cl, i, 1)
+					if (index(taught, " -" ch " ")) keep = keep ch
+				}
+				out = out substr(u, 1, RSTART - 1) (keep == "" ? "" : "[-" keep "]")
+				u = substr(u, RSTART + RLENGTH)
+			}
+			out = out u
+			u = out; out = ""
+			while (match(u, /\[(-[A-Za-z0-9] [A-Za-z_0-9]+|--[A-Za-z0-9][A-Za-z0-9-]*( [A-Za-z_0-9]+)?)\]/)) {
+				fl = substr(u, RSTART + 1, RLENGTH - 2); sub(/ .*/, "", fl)
+				out = out substr(u, 1, RSTART - 1)
+				if (index(taught, " " fl " ")) out = out substr(u, RSTART, RLENGTH)
+				u = substr(u, RSTART + RLENGTH)
+			}
+			out = out u
+			gsub(/\[ +/, "[", out)
+			gsub(/  +/, " ", out); sub(/^ +| +$/, "", out)
+			return out
+		}
+		# the usage line is syntax you type, so it wears the typed colour;
+		# the placeholders in it -- FILE, DATE, URL -- are what you fill in,
+		# and go dim so the flags stand out from them
+		function typed(s) {
+			gsub(/[A-Z][A-Z_0-9]+/, D "&" C, s)
+			return C s N
+		}
+		{ line[NR] = $0 }
+		END {
+			n = 0; fw = 0; np = 0
+			for (i = 2; i <= NR; i++) {
+				l = line[i]
+				if (l ~ /^Usage:/) {
+					usage = substr(l, 8)
+					# a synopsis busybox wraps continues on tab-indented
+					# lines; wget lost everything after [--header STR]
+					while (i < NR && line[i + 1] ~ /^\t/) {
+						l = line[++i]; gsub(/\t/, " ", l); usage = usage " " l
+					}
+					continue
+				}
+				# only a row with ONE leading tab is a row. two or more is
+				# the tail of the description above it (find, ping, kill),
+				# and the rewritten glosses stand on their first line.
+				if (l !~ /^\t[^\t]/) continue
+				sub(/^\t/, "", l); f = l; d = ""
+				if (match(l, /\t+/)) { f = substr(l, 1, RSTART - 1); d = substr(l, RSTART + RLENGTH) }
+				k = keys(f)
+				if (!hit(k, taught) && !hit(k, pin)) continue
+				if (hit(k, pin)) { np++; PF[np] = f; PD[np] = d }
+				else { n++; F[n] = f; Dd[n] = d }
+				# the column fits the names that share a grid; a longer one
+				# gets a row of its own, so it must not widen every other
+				if (length(f) > fw && length(f) <= 16) fw = length(f)
+			}
+			if (mode == "head") {
+				# the usage line repeats the command name, and the header
+				# already prints it -- "ls  ls [-1Aa...]" reads as a stutter.
+				# a usage that is nothing BUT the name (pwd, clear) leaves the
+				# header alone rather than a name and a run of spaces
+				gsub(/[ \t]+/, " ", usage)
+				if (usage == c) usage = ""
+				else if (index(usage, c " ") == 1) usage = substr(usage, length(c) + 2)
+				usage = abridge(usage)
+				# bold, the one title style: hdr(), statusbar() and the full
+				# ref page all draw their subject this way, and a card is the
+				# same page in a panel.
+				if (usage == "") printf "  %s%s%s\n", B, c, N
+				else printf "  %s%s%s  %s\n", B, c, N, typed(clip(usage, cols - length(c) - 6))
+				if (summary != "") print "  " clip(summary, cols - 4)
+				# magenta: the row exists to hold this command against the
+				# one you might have reached for instead, and dim said the
+				# opposite -- that it was frame, not content.
+				if (vs != "" && novs == "") printf "  %s%s%s\n", M, clip(vs, cols - 4), N
+				exit
+			}
+			# a flag name is capped at 16 columns: --no-check-certificate
+			# at full width pushed its row past 80 and wrapped it
+			if (fw > 16) fw = 16
+			col = fw + 2
+			if (mode == "pinned") {
+				# a pinned row has the whole width, so a name past the
+				# column (--no-check-certificate) is printed whole and its
+				# gloss starts after it, rather than cut to "--no-check-cer.."
+				for (i = 1; i <= np; i++) {
+					pw = (length(PF[i]) > fw ? length(PF[i]) + 2 : col)
+					if (PD[i] == "") printf "> %s%s%s\n", C, PF[i], N
+					else printf "> %s%s%s%s\n", C, pad(PF[i], pw), N, clip(PD[i], cols - pw - 4)
+				}
+				exit
+			}
+			# a name past the 16-column cap (--no-check-certificate,
+			# --strip-components) cannot share a grid cell without being cut
+			# to "--no-check-cer..", and a cut flag name is a flag you cannot
+			# type. such rows go last and get a whole row each.
+			ns = 0; nl = 0
+			for (i = 1; i <= n; i++)
+				if (length(F[i]) > fw) { nl++; LF[nl] = F[i]; LD[nl] = Dd[i] }
+				else { ns++; SF[ns] = F[i]; SD[ns] = Dd[i] }
+			# TWO COLUMNS, always, once there are enough flags to be worth
+			# the halved description -- never as a function of the budget, or
+			# the same page takes a different shape on every card and the
+			# layout reads as a property of the level rather than the command.
+			# one column below the threshold, and whenever the terminal is too
+			# narrow to split.
+			twocol = (n > 8 && cols >= 60)
+			# the budget, and the row the footer costs. a card still never
+			# spends a row it was not given: when the list does not fit, the
+			# LAST row goes to saying so rather than to one more flag -- and
+			# ONE row with more than one flag is spent on the count alone.
+			budget = (max > 0 ? max : n)
+			if (n == 0) exit
+			if (!twocol) {
+				shown = (n <= budget ? n : budget - 1)
+				for (i = 1; i <= shown; i++) {
+					if (i <= ns) { f = SF[i]; d = SD[i] } else { f = LF[i - ns]; d = LD[i - ns] }
+					row(f, d)
+				}
+				more(n - shown)
+				exit
+			}
+			need = int((ns + 1) / 2) + nl
+			if (need <= budget) { sshown = ns; lshown = nl }
+			else {
+				# short of room the long rows go first: each costs a whole
+				# row where a grid row holds two flags
+				lshown = 0
+				sshown = (ns <= (budget - 1) * 2 ? ns : (budget - 1) * 2)
+				if (sshown < 0) sshown = 0
+			}
+			half = int((sshown + 1) / 2)
+			# two cells and the gap between them, measured on the plain text --
+			# the colour codes go on afterwards, or every row lands ragged
+			cell = int((cols - 4) / 2); dw = cell - col
+			for (i = 1; i <= half; i++) {
+				j = i + half
+				printf "  %s%s%s%s", C, pad(SF[i], col), N, pad(clip(SD[i], dw), dw)
+				if (j <= sshown) printf "  %s%s%s%s", C, pad(SF[j], col), N, clip(SD[j], dw)
+				printf "\n"
+			}
+			for (i = 1; i <= lshown; i++) row(LF[i], LD[i])
+			more(n - sshown - lshown)
+		}'
+}
+
+# ref_panel_text ANSWER -- the tab/man panel: what the command is, the flags
+# this card's answer uses (pinned, never cut), the other flags the curriculum
+# drills, two real lines from the corpus, and the shell syntax the answer leans
+# on. the one place both learn's word path and the editor's Tab key call into,
+# so they can never drift apart. PANEL_ROWS, when set, is the room the caller
+# has, given out in this order: the head and the pinned rows always, then the
+# syntax, the examples, and whatever is left to the other flags -- a row per
+# page held back for them come what may, so a cut list can always say so.
+# unset or 0 is no limit: a piped `tab` prints the whole card.
+ref_panel_text() {
+	local head syn ex left budget=${PANEL_ROWS:-0} w=${TERM_COLS:-${COLS:-80}}
+	local refs r n each rows novs pinned synall need
+	if [ -z "${Q_REF:-}" ]; then
+		note "no reference for this one"
+		return 0
+	fi
+	# every page this card wants open, the declared one first. a card may
+	# list more than one ref:; a chain lists one and means every command its
+	# answer runs, so the rest are read off the answer itself.
+	refs=$(_panel_refs "$1")
+	# the declared ref always survives the filter (st_block proves it is a
+	# shipped page), but the panel divides by this and a zero here would take
+	# the card down rather than show it short.
+	n=$(printf '%s\n' "$refs" | grep -c .)
+	[ "${n:-0}" -ge 1 ] 2>/dev/null || { refs=$Q_REF; n=1; }
+	# each page's pinned keys, read once off the answer: CMD<TAB>keys
+	printf '%s\n' "$1" | answer_flags > "$TMP/panel.flags"
+	for r in $refs; do
+		# shellcheck disable=SC2046
+		printf '%s\t%s\n' "$r" "$(pin_keys "$r" $(awk -v c="$r" '$1 == c { print $2 }' "$TMP/panel.flags"))"
+	done > "$TMP/panel.pins"
+	head=""; novs=""; pinned=""
+	for r in $refs; do
+		head="${head:+$head
+}$(ref_card "$r" head "$novs")" || { note "no entry for $r"; return 0; }
+		novs=1
+		pinned="$pinned$(ref_card "$r" pinned "$(_pins "$r")")"
+	done
+	# the syntax this ANSWER uses. the rows a page carries whatever you typed
+	# (learn/syn: * ? [...] on every ls card) are the last thing given room --
+	# only once every other flag has fit
+	syn=$(explain_syntax "$1" "" 1) || syn=
+	synall=$(explain_syntax "$1" "$Q_REF" 1) || synall=
+	ex=$(ref_examples "$Q_REF" "${Q_ANSWERS:-}" "" "$(_pins "$Q_REF")") || ex=
+	if [ "$budget" -gt 0 ]; then
+		left=$(( budget - $(printf '%s\n' "$head" | _prows "$w") ))
+		[ -z "$pinned" ] || left=$(( left - $(printf '%s\n' "$pinned" | _prows "$w") ))
+		# a row per page held back for its other flags, or at the least the
+		# line saying how many there are
+		left=$(( left - n ))
+		rows=0; [ -z "$syn" ] || rows=$(( 1 + $(printf '%s\n' "$syn" | _prows "$w") ))
+		if [ "$rows" -le "$left" ]; then left=$(( left - rows )); else syn=; fi
+		if [ -n "$ex" ]; then
+			rows=$(printf '%s\n' "$ex" | _prows "$w")
+			if [ "$rows" -le "$left" ]; then left=$(( left - rows )); else ex=; fi
+		fi
+		# every other flag, whole, against what is left
+		need=0
+		for r in $refs; do
+			need=$(( need + $(ref_card "$r" flags 0 "$(_pins "$r")" | _prows "$w") ))
+		done
+		if [ -n "$synall" ] && [ "$synall" != "$syn" ]; then
+			rows=$(( 1 + $(printf '%s\n' "$synall" | _prows "$w") ))
+			[ -n "$syn" ] && rows=$(( rows - 1 - $(printf '%s\n' "$syn" | _prows "$w") ))
+			[ $(( need - n + rows )) -le "$left" ] && { syn=$synall; left=$(( left - rows )); }
+		fi
+		# the other flags split what is left between the pages, evenly: two
+		# commands on one line are two things you have to know, and a panel
+		# that shows all of one and none of the other has picked for you
+		each=$(( (left + n) / n ))
+		[ "$each" -ge 1 ] || each=1
+	else
+		syn=$synall
+		each=0
+	fi
+	printf '%s\n' "$head"
+	for r in $refs; do
+		ref_card "$r" pinned "$(_pins "$r")"
+		ref_card "$r" flags "$each" "$(_pins "$r")"
+	done
+	[ -n "$ex" ] && printf '%s\n' "$ex"
+	[ -n "$syn" ] && printf '  %sshell syntax%s\n%s\n' "$U" "$N" "$syn"
+	return 0
+}
+
+# _pins CMD -- the pinned keys ref_panel_text read off the answer for CMD
+_pins() { awk -F'\t' -v c="$1" '$1 == c { print $2; exit }' "$TMP/panel.pins" 2>/dev/null; }
+
+# _panel_refs ANSWER -- the pages the panel opens, declared first, then the
+# commands the answer actually runs. deduplicated, and only ones we ship.
+_panel_refs() {
+	{ printf '%s\n' "${Q_REFS:-$Q_REF}"
+	  printf '%s\n' "$1" | answer_cmds
+	} | awk -v r="$REF" '
+		NF && !seen[$1]++ {
+			f = ($1 == "." ? "dot" : $1)
+			if ((getline junk < (r "/" f)) >= 0) { close(r "/" f); print $1 }
+		}'
+}
+
+# explain LINE... -- the one-line summary of every command in the line, then the
+# shell syntax holding them together. `learn <cmd>` still prints a full page;
+# this reads a whole pipeline at once.
+explain() {
+	[ $# -ge 1 ] || die "usage: learn explain 'COMMAND LINE'"
+	local line="$*" c cmds rows pad
+	cmds=$(printf '%s\n' "$line" | answer_cmds | awk 'NF' | sort -u \
+		| while read -r c; do [ -f "$REF/$(refname "$c")" ] && printf '%s\n' "$c"; done)
+	rows=$(_syn_scan "$line" | grep .)
+	# one column through both halves, so it is measured across both at once:
+	# the command names here and the syntax labels below. measuring them
+	# separately would print two columns that only sometimes line up.
+	pad=$(printf '%s\n%s\n' "$cmds" "$rows" | grep . | _exp_w)
+	# a summary wider than the screen wraps under itself, as a gloss does
+	local sw=$(( ${TERM_COLS:-80} - pad - 4 )); [ "$sw" -ge 20 ] || sw=20
+	printf '%s\n' "$cmds" | grep . | while read -r c; do
+		summary_of "$c" | wrap "$sw" | sed 's/ *$//' \
+			| awk -v w="$W" -v n="$N" -v c="$c" -v pad="$pad" '
+				NR == 1 { printf "  %s%-" pad "s%s %s\n", w, c, n, $0; next }
+				{ printf "%" (pad + 3) "s%s\n", "", $0 }'
+	done
+	echo
+	printf '  %sshell syntax%s\n' "$U" "$N"
+	printf '%s\n' "$rows" | _exp_rows "$pad" \
+		|| printf '  %s(none -- a single command, no operators)%s\n' "$D" "$N"
+}

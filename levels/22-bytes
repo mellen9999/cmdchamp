@@ -1,0 +1,242 @@
+name: bytes
+boss: Void
+flavor: Nothing you deleted is as gone as you think.
+brief: Text tools stop at the first byte that is not text. `hexdump` and `od` show what
+brief: is really there. `dd` moves raw blocks with no interpretation, so it can copy
+brief: a whole disk -- and a typo in its arguments is the most expensive typo on
+brief: this system. `dd` names arguments with `=` rather than flags: `if=` in, `of=` out,
+brief: and it moves blocks (chunks): `bs=512 count=2` is two 512-byte blocks, 1024 bytes.
+brief:
+brief: `hexdump -e` takes your own layout: ``COUNT/BYTES "fmt"`` prints COUNT units of
+brief: BYTES bytes each through a printf-style fmt. `-e '4/1 "%02x "'` = four bytes
+brief: as two hex digits each, then a space; a trailing ``"\n"`` ends the line. Two
+brief: special files feed `dd` and friends: ``/dev/zero`` is endless zero bytes,
+brief: ``/dev/urandom`` endless random bytes.
+brief:
+brief: Sizing and slicing: `truncate` sets a file's length to whatever you say,
+brief: `fallocate` reserves the blocks up front, `split` cuts one large file into
+brief: lettered pieces (`xaa`, `xab`, ...) you can move separately. `hexedit` changes
+brief: bytes in place. `shred` overwrites a file before unlinking it. Honest on a
+brief: spinning disk, a half-truth on flash, where the controller picks the cells a
+brief: write lands in and the old ones may still hold your data.
+---
+q: %show% @bin@ as hex with `hexdump`, printable text beside it
+a: hexdump -C @bin@
+cmp: ref
+ref: hexdump
+teach: hexdump -C
+hint: C is the canonical format, and the only one worth memorising
+---
+q: {@bin@'s header -- ``32`` bytes, hex and text|dump @bin@'s ``32`` bytes as hex and text|cap @bin@ at ``32`` bytes, hex and text}, with `hexdump`
+a: hexdump -C -n 32 @bin@
+eg: hexdump -C -n 64 /bin/busybox
+cmp: ref
+ref: hexdump
+teach: hexdump -n
+hint: -n caps how many bytes hexdump reads, from the start
+---
+q: {dump @bin@ from byte 8 on, hex and text|skip @bin@'s first 8 bytes, dump hex and text|show @bin@ from byte 8 onward as hex and text}, with `hexdump`
+a: hexdump -C -s 8 @bin@
+eg: hexdump -C -s 16 /bin/busybox
+cmp: ref
+ref: hexdump
+teach: hexdump -s
+hint: -s skips that many bytes before the dump begins
+---
+setup: you're piping this into something that counts lines, and folded repeats would throw the count off
+q: {@bin@ hex and text, repeats not folded to *|show every line of @bin@, repeats included|@bin@ hex and text, no asterisk for repeats}, with `hexdump`
+a: hexdump -C -v @bin@
+cmp: ref
+ref: hexdump
+teach: hexdump -v
+hint: hexdump normally folds repeated lines into a *; -v turns that off
+---
+setup: another script needs to parse this dump and the usual hex-plus-text layout doesn't line up cleanly for it: it wants 16 bytes per line, each as two lowercase hex digits and a space
+q: {dump @bin@ with your own format string|dump @bin@ with a format string you supply|write your own format, dump @bin@ with it}, with `hexdump`
+a: hexdump -e '16/1 "%02x " "\n"' @bin@
+out: [0-9a-f]
+cmp: ref
+ref: hexdump
+teach: hexdump -e
+hint: -e takes a format string, the same kind -f reads from a file
+---
+q: {dump @txt@ in octal with `od`, the older tool that does the same job|use `od`, hexdump's older cousin, to dump @txt@ in octal|show @txt@ in octal using `od` rather than hexdump}
+a: od @txt@
+cmp: ref
+ref: od
+teach: od
+hint: od's default is octal words -- no flags needed here
+---
+setup: another tool already gave you the offset in decimal -- octal here would only confuse the match
+q: %show% @bin@'s address column with `od`, decimal not octal
+a: od -A d @bin@
+out: ^0000016
+ref: od
+teach: od -A
+hint: -A picks the radix for the address column -- d decimal, x hex, n none at all
+---
+setup: you need to check bytes one at a time, not grouped into the default word-sized chunks
+q: @bin@ is an elf binary -- %show% single hex bytes with `od`
+a: od -t x1 @bin@
+out: 7f 45 4c 46
+ref: od
+teach: od -t
+hint: -t picks the display type -- x1 is hex, one byte at a time
+---
+q: @bin@'s signature -- %show% its first 8 bytes with `od`
+a: od -N 8 @bin@
+out: ^0000010$
+ref: od
+teach: od -N
+hint: -N caps how many bytes od reads, from the start
+---
+q: {`od` @bin@ as hex, skipping its first ``4`` bytes|dump @bin@ hex with `od`, starting ``4`` bytes in|%show% @bin@ hex with `od`, past its first ``4`` bytes}
+a: od -j 4 -t x1 @bin@
+eg: od -j 8 -t x1 /bin/busybox
+cmp: ref
+ref: od
+teach: od -j
+hint: -j skips that many bytes before the dump starts -- it pairs with -N to window a file
+---
+q: {copy @txt@ to ``copy.txt`` using `dd`|use `dd` to copy @txt@ into ``copy.txt``|make a copy of @txt@ named ``copy.txt`` with `dd`}
+a: dd if=@txt@ of=copy.txt
+state: exists:copy.txt
+ref: dd
+teach: dd
+hint: if= is the source, of= is the destination -- no other flags needed
+---
+q: {only need @log@'s start -- copy 512 bytes to ``head.bin``|grab the first 512 bytes of @log@ into ``head.bin``|pull the first 512 bytes off @log@ into ``head.bin``}, with `dd`
+a: dd if=@log@ of=head.bin bs=512 count=1
+state: size:head.bin:512
+ref: dd
+teach: dd
+hint: bs= sets the block size, count= how many blocks to copy
+---
+setup: a binary format's spec puts a field 32 bytes in, 16 bytes long, and you need just that slice
+q: {embedded 32 bytes into @log@ -- read 16 there|starting 32 bytes into @log@, read 16 more|skip 32 bytes into @log@, read 16 from there}, with `dd`
+a: dd if=@log@ bs=1 skip=32 count=16
+out: 16 bytes
+ref: dd
+teach: dd
+hint: skip= moves the read start point; bs=1 makes skip/count mean bytes
+---
+q: %make% ``zero.bin`` with `dd`, a 1 kilobyte file of zero bytes
+a: dd if=/dev/zero of=zero.bin bs=1k count=1
+state: size:zero.bin:1024
+ref: dd
+teach: dd
+hint: /dev/zero is an endless stream of zero bytes; bs=/count= cap it
+---
+q: %make% ``rand.bin`` with `dd`, 32 random bytes for a key
+a: dd if=/dev/urandom of=rand.bin bs=32 count=1
+state: size:rand.bin:32
+ref: dd
+teach: dd
+hint: /dev/urandom is the random byte source; bs= sets how many bytes total
+---
+q: {copy @txt@ to ``copy.txt`` with `dd` for a script -- no progress, no summary|copy @txt@ to ``copy.txt`` with `dd`, no progress or summary output|copy @txt@ to ``copy.txt`` with `dd` as quietly as possible}
+a: dd if=@txt@ of=copy.txt status=none
+state: exists:copy.txt
+ref: dd
+teach: dd
+hint: status= controls dd's progress/summary output -- none silences it
+---
+q: {@log@ is too long to page through -- `split` it into 2-line pieces|break @log@ into 2-line pieces with `split`|cut @log@ into 2-line chunks with `split`}
+a: split -l 2 @log@
+eg: split -l 1000 export.csv
+state: exists:xab
+ref: split
+teach: split -l
+hint: -l counts lines per output piece, split's default unit
+---
+q: {you need to move @log@ in chunks under ``100`` bytes -- `split` it up|break @log@ into 100-byte pieces with `split`|cut @log@ into 100-byte chunks with `split`}
+a: split -b 100 @log@
+eg: split -b 4096 firmware.bin
+state: size:xaa:100
+ref: split
+teach: split -b
+hint: -b counts bytes per piece instead of lines
+---
+q: {open @bin@ in a hex editor to change bytes, not read them|open @bin@ in something that edits bytes, not just views them|unlike hexdump, open @bin@ in a tool that writes bytes back}
+a: hexedit @bin@
+why: interactive
+ref: hexedit
+teach: hexedit
+hint: hexdump shows you bytes; this is how you change them -- ctrl-x saves and leaves
+---
+q: {securely erase @txt@, then remove it|overwrite @txt@'s bytes and unlink it|wipe @txt@ properly, then delete it}, with `shred`
+a: shred -u @txt@
+state: gone:@txt@
+ref: shred
+teach: shred -u
+hint: shred overwrites the bytes first; -u then unlinks the file
+---
+setup: someone insists three passes isn't enough and wants the old-school seven
+q: {overwrite @txt@ seven times before removing it|seven passes over @txt@, then remove it|wipe @txt@ with seven passes, then delete it}, with `shred`
+a: shred -n 7 -u @txt@
+eg: shred -n 3 /tmp/secret.key
+state: gone:@txt@
+ref: shred
+teach: shred -n
+hint: -n sets how many overwrite passes; the default is three
+---
+setup: you want the last pass to leave plain zeros on the disk, not random noise
+q: {`shred` @txt@ with a final zero pass, then remove it|`shred` @txt@, zeroing it last, then delete it|end the `shred` of @txt@ with zeros, then remove it}
+a: shred -z -u @txt@
+eg: shred -z -u /tmp/secret.key
+state: gone:@txt@
+ref: shred
+teach: shred -z
+hint: -z adds a last zero pass
+---
+setup: you need a megabyte-sized file to test with and no megabyte to spend on it
+q: %make% a 1-megabyte file ``sparse.img`` with `truncate`
+a: truncate -s 1M sparse.img
+eg: truncate -s 10G disk.img
+state: size:sparse.img:1048576
+ref: truncate
+teach: truncate -s
+hint: -s sets the size; the file reads as that many bytes without using the space
+---
+setup: you need the space guaranteed now, not created as a hole that might fail to fill later
+q: {preallocate 64 kilobytes of real space for ``blob.bin``|claim 64 kilobytes of actual blocks for ``blob.bin``|reserve 64 kilobytes for ``blob.bin``, blocks and all}, with `fallocate`
+a: fallocate -l 64k blob.bin
+eg: fallocate -l 2G disk.img
+state: size:blob.bin:65536
+ref: fallocate
+teach: fallocate -l
+hint: -l is the length to reserve; unlike truncate this claims the blocks now
+---
+setup: you're checking a binary someone handed you, byte by byte, not by eye
+q: {pull `strings` out of @bin@ and count how many are distinct|run `strings` on @bin@ and report how many are distinct|extract @bin@'s `strings` and count the distinct ones}
+a: strings @bin@ | sort -u | wc -l
+out: ^1$
+cmp: ref
+ref: strings
+teach: strings
+hint: sort -u collapses duplicate lines before wc -l counts what's left
+---
+setup: you're checking a binary someone handed you, byte by byte, not by eye
+q: {count how many null bytes @bin@ has, with `hexdump`|`hexdump` @bin@ one byte per line and count the zero bytes|how many ``00`` bytes does @bin@ contain, via `hexdump`}
+a: hexdump -v -e '1/1 "%02x\n"' @bin@ | grep -c '^00$'
+cmp: ref
+ref: hexdump
+teach: hexdump
+hint: -e '1/1 "%02x\n"' prints one byte per line as two hex digits; -v stops repeats folding into *, so every line counts
+---
+setup: you're checking a binary someone handed you, byte by byte, not by eye
+q: {`split` @log@ into ``100``-byte pieces and report how many resulted|break @log@ into 100-byte chunks with `split` and count the pieces|`split` @log@ into 100-byte pieces, then count how many came out}
+a: split -b 100 @log@ && ls x?? | wc -l
+cmp: ref
+ref: split
+teach: split
+hint: split with no -a writes two-letter suffixes (xaa, xab, ...); ls plus wc -l counts how many pieces it made
+---
+setup: you're checking a binary someone handed you, byte by byte, not by eye
+q: {`dd` @bin@ to ``copy.bin``, stats to ``dd.err``, then `cmp` the two|`dd`-copy @bin@ to ``copy.bin``, stats aside in ``dd.err``, `cmp` it|copy @bin@ to ``copy.bin`` with `dd`, stats to ``dd.err``, `cmp` it}
+a: dd if=@bin@ of=copy.bin 2>dd.err && cmp @bin@ copy.bin
+status: 0
+cmp: ref
+ref: dd
+teach: dd
+hint: dd reports its record counts on stderr, so send those aside; with no bs=/count= it copies the whole file, and cmp exits 0 only on an exact match

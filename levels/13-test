@@ -1,0 +1,211 @@
+name: test and logic
+boss: TestCase
+flavor: Every question I ask has exactly two answers.
+syntax: [ ]
+brief: `[` is a command, not syntax. That is why it needs spaces around it and a
+brief: closing `]` as its last argument -- it is reading arguments like anything
+brief: else. `test` is the same command without the bracket.
+brief:
+brief: It answers by exit status, so it slots straight into `if`, `&&` and `||`.
+brief:
+brief: File tests: `-e` exists, `-f` regular file, `-d` directory, `-s` not empty,
+brief: `-r` `-w` `-x` readable, writable, runnable, `-L` symlink. String tests: `-z`
+brief: empty, `-n` not empty, `=` and `!=`. Number tests: `-eq -lt -gt`. A leading
+brief: `!` flips any of them. A script runs as `./name` -- the `./` means "in this
+brief: directory", because the shell does not search here for commands.
+brief:
+brief: Quote your variables. `[ -f $p ]` with ``p`` empty becomes `[ -f ]`, which is
+brief: true (one lone word counts as "not empty"), the opposite of what you
+brief: asked. `[ -f "$p" ]` is correct.
+---
+setup: you don't know yet whether the path is a file, a directory, or something else -- here it is a named pipe, not a file
+q: {make sure @txt@ is actually there before you read it|check that @txt@ exists before you rely on it|confirm @txt@ is really on disk}, with `[`
+a: [ -e @txt@ ]
+pre: rm -f @txt@ && mkfifo @txt@
+status: 0
+ref: [
+teach: [ -e
+hint: `-e` is true for any kind of existing thing, file or directory
+---
+q: {check @txt@ is a plain file before you try to read it|@txt@ should be an ordinary file, not a directory|verify @txt@ is a regular file, not something else}, with `[`
+a: [ -f @txt@ ]
+pre: rm -f @txt@ && mkdir @txt@
+status: 1
+ref: [
+teach: [ -f
+hint: `-f` is true only for a regular file -- here a directory sits where @txt@ was, so the right test says no
+---
+q: {make sure @dir@ is really a directory before you cd into it|check that @dir@ is actually a directory, not a file|confirm @dir@ names a directory you can work in}, with `[`
+a: [ -d @dir@ ]
+eg: [ -d /etc/dropbear ]
+status: 0
+ref: [
+teach: [ -d
+hint: `-d` is true only when the path is a directory
+---
+setup: the job that writes @txt@ may have died halfway -- here it left the file empty, so the right test says no
+q: {make sure @txt@ isn't empty before you use it as input|check that @txt@ exists and actually has content|confirm @txt@ is there and isn't a zero-byte file}, with `[`
+a: [ -s @txt@ ]
+eg: [ -s /etc/hosts ]
+pre: : > @txt@
+status: 1
+ref: [
+teach: [ -s
+hint: `-s` checks existence AND that the size is greater than zero
+---
+q: {make sure you can actually read @txt@ before you try|check that you have read permission on @txt@|confirm @txt@ isn't locked away from you}, with `[`
+a: [ -r @txt@ ]
+eg: [ -r /etc/hostname ]
+status: 0
+ref: [
+teach: [ -r
+hint: `-r` checks the read permission bit, not just that the file exists
+---
+q: {make sure you can actually edit @script@ before you try|check that you have write permission on @script@|confirm @script@ isn't locked read-only}, with `[`
+a: [ -w @script@ ]
+eg: [ -w /tmp/rotate.sh ]
+status: 0
+ref: [
+teach: [ -w
+hint: `-w` checks the write permission bit
+---
+setup: @script@ was just copied in and lost its execute bit on the way -- the right test says no
+q: {make sure @script@ is runnable before you try ./@script@|check that @script@ has the execute bit set|confirm @script@ can be run, not just read}, with `[`
+a: [ -x @script@ ]
+eg: [ -x /bin/env ]
+pre: chmod 644 @script@
+status: 1
+ref: [
+teach: [ -x
+hint: `-x` checks the execute permission bit
+---
+setup: someone may have replaced the link with a plain copy -- here they did, so the right test says no
+q: {check ``link.txt`` is a symlink before you overwrite its target|confirm ``link.txt`` is a symlink rather than the real file|make sure ``link.txt`` is a link, not the file itself}, with `[`
+a: [ -L link.txt ]
+eg: [ -L /etc/resolv.conf ]
+pre: rm -f link.txt && echo copy > link.txt
+status: 1
+ref: [
+teach: [ -L
+hint: `-L` is true for a symlink even if what it points to is missing
+---
+q: {test whether the variable @var@ is empty|check that @var@ holds nothing|confirm @var@ is empty}, with `[`
+a: [ -z "$@var@" ]
+eg: [ -z "$CFG_PATH" ]
+status: 0
+ref: [
+teach: [ -z
+hint: `-z` is true when the string's length is zero
+---
+q: {test whether the variable @var@ is NOT empty|check that @var@ actually holds something|confirm @var@ is set to a nonempty value}, with `[`
+a: [ -n "$@var@" ]
+eg: [ -n "$HOME" ]
+pre: @var@=set
+status: 0
+ref: [
+teach: [ -n
+hint: `-n` is true when the string's length is nonzero
+---
+q: %show% ``yes`` if @txt@ exists
+a: [ -f @txt@ ] && echo yes
+cmp: ref
+ref: [
+teach: [ -f
+hint: `-f` is true only for a regular file
+---
+q: %show% ``missing`` if @word@-nope.txt does not exist
+a: [ -f @word@-nope.txt ] || echo missing
+out: ^missing$
+cmp: ref
+ref: [
+teach: [ -f
+hint: || only runs echo when the test in front of it fails
+---
+setup: you're reading a portable script written without square brackets
+q: {use `test`, not [ ], to check @dir@ is a directory, printing ``ok``|check @dir@ is a directory with the `test` command, printing ``ok``|run `test` `-d` on @dir@, printing ``ok``, no square brackets}
+a: test -d @dir@ && echo ok
+eg: test -d /etc/dropbear && echo present
+cmp: ref
+ref: test
+teach: test -d
+hint: test and [ are the same command; test just skips the closing bracket
+---
+q: {compare two copies of @word@ as strings, printing ``same`` if they match|use = to test that two copies of @word@ match, printing ``same``|check whether two copies of @word@ are equal, printing ``same``}
+a: [ @word@ = @word@ ] && echo same
+out: ^same$
+ref: [
+teach: [
+hint: = compares strings; use -eq for numbers instead
+---
+q: {check that @word@ and the string ``other`` ``differ``, printing ``differ``|use `!=` to confirm @word@ and ``other`` aren't equal, printing ``differ``|test that @word@ and ``other`` are different strings, printing ``differ``}
+a: [ @word@ != other ] && echo differ
+out: ^differ$
+ref: [
+teach: [
+hint: != is the string inequality operator, the opposite of =
+---
+q: {check @cfg@ has exactly 7 lines, printing ``seven`` or ``other``|make sure @cfg@ still has 7 lines, printing ``seven`` or ``other``|verify @cfg@'s line count is 7, printing ``seven`` or ``other``}
+a: [ "$(wc -l < @cfg@)" -eq 7 ] && echo seven || echo other
+eg: [ "$retries" -eq 0 ] && echo clean || echo retried
+cmp: ref
+ref: [
+teach: [ -eq
+hint: -eq is numeric equality; use = for strings instead
+---
+q: {flag @log@ as too big past ``14`` lines, printing ``more`` or ``few``|check whether @log@ has grown past ``14`` lines, printing ``more`` or ``few``|watch for @log@ passing ``14`` lines, printing ``more`` or ``few``}
+a: [ "$(wc -l < @log@)" -gt 14 ] && echo more || echo few
+eg: [ "$retries" -gt 3 ] && echo abort || echo continue
+cmp: ref
+ref: [
+teach: [ -gt
+hint: -gt is numeric greater-than
+---
+q: {flag @log@ as too short, under ``14`` lines, printing ``fewer`` or ``many``|check whether @log@ is under ``14`` lines, printing ``fewer`` or ``many``|watch for @log@ under ``14`` lines, printing ``fewer`` or ``many``}
+a: [ "$(wc -l < @log@)" -lt 14 ] && echo fewer || echo many
+eg: [ "$freegb" -lt 5 ] && echo low || echo ok
+cmp: ref
+ref: [
+teach: [ -lt
+hint: -lt is numeric less-than
+---
+q: {confirm @word@-nope.txt is really ``gone``, printing ``gone`` if so|check that @word@-nope.txt was actually removed, printing ``gone``|print ``gone`` only when @word@-nope.txt is missing, using ! to invert the test}
+a: [ ! -f @word@-nope.txt ] && echo gone
+out: ^gone$
+ref: [
+teach: [
+hint: ! in front of a test negates its result
+---
+q: {what does this print?|call it -- what comes out?|read it: what does it print?}
+predict: x=; [ -n $x ] && echo yes || echo no
+a: yes
+ref: sh
+teach: sh
+hint: x is empty so $x vanishes, leaving [ -n ] -- a single word, which tests true as non-empty
+---
+q: {what does this print?|call it -- what comes out?|read it: what does it print?}
+predict: unset x; [ -z "$x" ] && echo yes || echo no
+a: yes
+ref: sh
+teach: sh
+hint: -z counts unset the same as empty -- both have length zero
+---
+q: {what does this print?|call it -- what comes out?|read it: what does it print?}
+predict: unset x; [ -n "$x" ] && echo yes || echo no
+a: no
+ref: sh
+teach: sh
+hint: -n is the opposite of -z -- an unset variable has no length, so this fails
+---
+q: {what does this print?|call it -- what comes out?|read it: what does it print?}
+predict: [ 9 = 09 ] && echo eq || echo ne
+a: ne
+ref: sh
+teach: sh
+hint: = compares the characters -- "9" and "09" aren't the same string, leading zero and all
+---
+q: {what does this print?|call it -- what comes out?|read it: what does it print?}
+predict: [ 9 -eq 09 ] && echo eq || echo ne
+a: eq
+ref: sh
+teach: sh
+hint: -eq compares the numbers, not the digits -- 9 and 09 are the same value

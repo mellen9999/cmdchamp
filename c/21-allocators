@@ -1,0 +1,479 @@
+name: allocators
+intro: `malloc` is a general tool: any size, any lifetime, free in any order.
+intro: That generality costs. Each call finds a block, writes bookkeeping
+intro: beside it, and may fragment the heap; each `free` has to undo that. A
+intro: program that makes a hundred thousand tiny allocations spends more
+intro: time in malloc than in its own work, and has a hundred thousand
+intro: frees to forget one of.
+intro:
+intro: Most programs do not need that freedom. A whole parse, a whole
+intro: request, a whole frame of a game: everything allocated lives until
+intro: the same moment and dies together. That is a lifetime, and when many
+intro: things share one, give them one owner.
+intro:
+intro: An arena (a bump allocator) is the plainest owner. Grab one big block.
+intro: Keep a counter of how much is used. To allocate, hand out the next
+intro: bytes and move the counter:
+intro:
+intro:     struct arena { unsigned char *mem; size_t used; };
+intro:
+intro: Always ask who owns each thing, and when it ends.
+---
+q: bumpoff.c -- hand out aligned bytes from a fixed arena
+lesson: Allocating is these four lines (`cap` is the block's size):
+lesson:
+lesson:     start = (a->used + align - 1) & ~(align - 1);
+lesson:     if (start > cap || size > cap - start) return NULL;
+lesson:     a->used = start + size;
+lesson:     return a->mem + start;
+lesson:
+lesson: Alignment matters: a `long` must sit at a multiple of its alignment
+lesson: (`_Alignof(long)`), or the access is undefined and on some hardware
+lesson: crashes. Round `used` up like egg boxes of 8: 13 eggs need 16 slots.
+lesson: With align 8, `(13 + 7) & ~7` is 16: the `& ~7` drops the low 3 bits,
+lesson: so align must be a power of two (and not 0): `a != 0 && (a & (a - 1))
+lesson: == 0`. Write the fit test as `size > cap - start`, never
+lesson: `start + size > cap` -- the sum can wrap.
+lesson:
+lesson: A static byte array promises only byte alignment; `_Alignas(16)` puts
+lesson: it on a 16-byte boundary, enough for every basic type here:
+lesson:
+lesson:     _Alignas(16) static unsigned char mem[4096];
+
+spec: Keep an arena of 256 bytes, starting empty and 16-byte aligned. Read
+spec: lines of the form `SIZE ALIGN` from standard input. SIZE is a whole
+spec: decimal number 0 to 1000000, ALIGN a power of two from 1 to 16.
+spec:
+spec: For each line, round the used count up to a multiple of ALIGN, give
+spec: out SIZE bytes there, and print the offset where the block starts.
+spec: If it does not fit in the 256 bytes print `full` and leave the arena
+spec: as it was. A line that is not exactly two valid numbers, or has an
+spec: ALIGN that is not allowed, prints `bad` and changes nothing.
+spec: Exit 0.
+file: bumpoff.c
+need: - arena: one block + a used counter; alloc moves the counter
+need: - round up to align: (used + align - 1) & ~(align - 1)
+need: - fit test: size > cap - start, never start + size > cap
+need: - align is ok only if a != 0 && (a & (a - 1)) == 0
+need: - _Alignas(16) static unsigned char mem[N];  (file or function)
+need: - strtol(s, &end, 10): bad if end == s or *end != '\0';
+need:   set errno = 0 first, then errno == ERANGE means too big
+need: - fgets(line, sizeof line, stdin) returns NULL at end of input
+need: - strtok(line, " \n") then strtok(NULL, " \n") splits into words (fine
+need:   for tiny space-only lines, unit 18 said why not for more; a tab is
+need:   not a separator here)
+start: #include <errno.h>
+start: #include <stdbool.h>
+start: #include <stdio.h>
+start: #include <stdlib.h>
+start: #include <string.h>
+start: 
+start: #define CAP 256
+start: 
+start: struct arena {
+start: 	unsigned char *base;
+start: 	size_t used;
+start: };
+start: 
+start: int main(void)
+start: {
+start: 	_Alignas(16) static unsigned char mem[CAP];
+start: 	struct arena a = { mem, 0 };
+start: 	char line[64];
+start: 
+start: 	while (fgets(line, sizeof line, stdin) != NULL) {
+start: 		/* split into words, check both numbers, then allocate */
+start: 	}
+start: 	(void)a;
+start: 	return 0;
+start: }
+prog: #include <errno.h>
+prog: #include <stdbool.h>
+prog: #include <stdio.h>
+prog: #include <stdlib.h>
+prog: #include <string.h>
+prog: 
+prog: #define CAP 256
+prog: 
+prog: struct arena {
+prog: 	unsigned char *base;
+prog: 	size_t used;
+prog: };
+prog: 
+prog: /* returns the offset of the new block, or CAP + 1 when it does not fit */
+prog: static size_t arena_alloc(struct arena *a, size_t size, size_t align)
+prog: {
+prog: 	size_t start = (a->used + align - 1) & ~(align - 1);
+prog: 	if (start > CAP || size > CAP - start)
+prog: 		return CAP + 1;
+prog: 	a->used = start + size;
+prog: 	return start;
+prog: }
+prog: 
+prog: /* a whole decimal number inside lo..hi; sscanf cannot say "too big" safely */
+prog: static bool num(const char *s, long lo, long hi, long *out)
+prog: {
+prog: 	char *end;
+prog: 	errno = 0;
+prog: 	long v = strtol(s, &end, 10);
+prog: 	if (end == s || *end != '\0' || errno == ERANGE || v < lo || v > hi)
+prog: 		return false;
+prog: 	*out = v;
+prog: 	return true;
+prog: }
+prog: 
+prog: /* split a line into at most four words, in place; returns how many */
+prog: static int words(char *line, char **w)
+prog: {
+prog: 	int n = 0;
+prog: 	for (char *t = strtok(line, " \n"); t != NULL && n < 4; t = strtok(NULL, " \n"))
+prog: 		w[n++] = t;
+prog: 	return n;
+prog: }
+prog: 
+prog: int main(void)
+prog: {
+prog: 	_Alignas(16) static unsigned char mem[CAP];
+prog: 	struct arena a = { mem, 0 };
+prog: 	char line[64];
+prog: 
+prog: 	while (fgets(line, sizeof line, stdin) != NULL) {
+prog: 		char *w[4];
+prog: 		long size, align;
+prog: 		if (words(line, w) != 2 || !num(w[0], 0, 1000000, &size)
+prog: 		    || !num(w[1], 1, 16, &align) || (align & (align - 1)) != 0) {
+prog: 			puts("bad");
+prog: 			continue;
+prog: 		}
+prog: 		size_t off = arena_alloc(&a, (size_t)size, (size_t)align);
+prog: 		if (off > CAP)
+prog: 			puts("full");
+prog: 		else
+prog: 			printf("%zu\n", off);
+prog: 	}
+prog: 	return 0;
+prog: }
+case: printf '10 1\n4 4\n1 1\n8 8\n' | bumpoff
+case: printf '250 1\n6 1\n1 1\n' | bumpoff
+case: printf '250 1\n100 1\n4 1\n' | bumpoff
+case: printf '3 3\n5 1\n1 16\n99999999999999999999 1\n7\n' | bumpoff
+case: printf '' | bumpoff
+case: printf '0 1\n1 32\n1 0\n0 16\n' | bumpoff
+hint: start = round used up to ALIGN; refuse if start is past 256 or SIZE is more than 256 - start, and only then move used
+---
+q: poolfree.c -- a four-slot pool with a free list
+lesson: A pool is the other small tool: many blocks of one size. Keep the free
+lesson: ones in a list -- inside the free blocks themselves, a `union` of the
+lesson: payload and a "next free" link (a union shares one spot between its
+lesson: members; see unit 11) -- so alloc and free are one step each.
+lesson: Freeing a block twice corrupts that list, so check before you push.
+spec: Keep a pool of 4 slots, numbered 0 to 3, and a free list threaded
+spec: through the free slots (initially 0, 1, 2, 3 in that order). Read
+spec: commands from standard input, one per line:
+spec:
+spec:   `alloc`    take the slot at the head of the free list and print
+spec:              `slot N`; print `full` if none is free
+spec:   `free N`   put slot N back at the head of the free list and print
+spec:              `freed`; N is a whole number 0 to 1000000; `bad free` if it is
+spec:              not 0 to 3 or not allocated (that catches a double free)
+spec:
+spec: Anything else, including a missing or non-numeric N, prints `?`.
+spec: A freed slot is the next one handed out. Exit 0.
+file: poolfree.c
+need: - a union shares one spot between its members:
+need:       union slot { int next; long value; };
+need: - free list: head index, each free slot holds the next free index;
+need:   -1 = end of list
+need: - alloc: take the head, move head to its next
+need: - free: put the slot back at the head
+need: - check before you push: out of range or not in use = bad free
+need:   (that catches a double free)
+need: - strtol(s, &end, 10): bad if end == s or *end != '\0';
+need:   set errno = 0 first, then errno == ERANGE means too big
+need: - strcmp(a, b) == 0 means equal; strtok splits a line into words (fine
+need:   for tiny space-only lines, unit 18 said why not for more; a tab is
+need:   not a separator here)
+start: #include <errno.h>
+start: #include <stdbool.h>
+start: #include <stdio.h>
+start: #include <stdlib.h>
+start: #include <string.h>
+start: 
+start: #define SLOTS 4
+start: 
+start: union slot {
+start: 	int next;
+start: 	long value;
+start: };
+start: 
+start: static union slot pool[SLOTS];
+start: static bool in_use[SLOTS];
+start: static int free_head = 0;
+start: 
+start: int main(void)
+start: {
+start: 	char line[64];
+start: 	/* link the slots 0 -> 1 -> 2 -> 3 -> end */
+start: 	(void)pool;
+start: 	(void)in_use;
+start: 	(void)free_head;
+start: 	while (fgets(line, sizeof line, stdin) != NULL) {
+start: 		/* alloc, free N, or ? */
+start: 	}
+start: 	return 0;
+start: }
+prog: #include <errno.h>
+prog: #include <stdbool.h>
+prog: #include <stdio.h>
+prog: #include <stdlib.h>
+prog: #include <string.h>
+prog: 
+prog: #define SLOTS 4
+prog: 
+prog: /* a slot is either in use (holds a value) or free (holds the index of the
+prog:    next free slot) -- the free list lives inside the free slots themselves */
+prog: union slot {
+prog: 	int next;
+prog: 	long value;
+prog: };
+prog: 
+prog: static union slot pool[SLOTS];
+prog: static bool in_use[SLOTS];
+prog: static int free_head = 0;
+prog: 
+prog: static void pool_init(void)
+prog: {
+prog: 	for (int i = 0; i < SLOTS; i++)
+prog: 		pool[i].next = i + 1 < SLOTS ? i + 1 : -1;
+prog: 	free_head = 0;
+prog: }
+prog: 
+prog: static int pool_alloc(void)
+prog: {
+prog: 	int i = free_head;
+prog: 	if (i < 0)
+prog: 		return -1;
+prog: 	free_head = pool[i].next;
+prog: 	in_use[i] = true;
+prog: 	pool[i].value = 0;
+prog: 	return i;
+prog: }
+prog: 
+prog: static bool pool_free(int i)
+prog: {
+prog: 	if (i < 0 || i >= SLOTS || !in_use[i])
+prog: 		return false;
+prog: 	in_use[i] = false;
+prog: 	pool[i].next = free_head;
+prog: 	free_head = i;
+prog: 	return true;
+prog: }
+prog: 
+prog: /* a whole decimal number inside lo..hi; sscanf cannot say "too big" safely */
+prog: static bool num(const char *s, long lo, long hi, long *out)
+prog: {
+prog: 	char *end;
+prog: 	errno = 0;
+prog: 	long v = strtol(s, &end, 10);
+prog: 	if (end == s || *end != '\0' || errno == ERANGE || v < lo || v > hi)
+prog: 		return false;
+prog: 	*out = v;
+prog: 	return true;
+prog: }
+prog: 
+prog: /* split a line into at most four words, in place; returns how many */
+prog: static int words(char *line, char **w)
+prog: {
+prog: 	int n = 0;
+prog: 	for (char *t = strtok(line, " \n"); t != NULL && n < 4; t = strtok(NULL, " \n"))
+prog: 		w[n++] = t;
+prog: 	return n;
+prog: }
+prog: 
+prog: int main(void)
+prog: {
+prog: 	char line[64];
+prog: 	pool_init();
+prog: 	while (fgets(line, sizeof line, stdin) != NULL) {
+prog: 		char *w[4];
+prog: 		long i;
+prog: 		int n = words(line, w);
+prog: 		if (n == 1 && strcmp(w[0], "alloc") == 0) {
+prog: 			int slot = pool_alloc();
+prog: 			if (slot < 0)
+prog: 				puts("full");
+prog: 			else
+prog: 				printf("slot %d\n", slot);
+prog: 		} else if (n == 2 && strcmp(w[0], "free") == 0 && num(w[1], 0, 1000000, &i)) {
+prog: 			puts(pool_free((int)i) ? "freed" : "bad free");
+prog: 		} else {
+prog: 			puts("?");
+prog: 		}
+prog: 	}
+prog: 	return 0;
+prog: }
+case: printf 'alloc\nalloc\nalloc\nalloc\nalloc\n' | poolfree
+case: printf 'alloc\nalloc\nalloc\nfree 0\nfree 2\nalloc\nalloc\nalloc\n' | poolfree
+case: printf 'alloc\nfree 0\nfree 0\nfree 9\nfree 1\nfree x\nbogus\nalloc\n' | poolfree
+hint: new head = the freed slot; its link points at the old head -- last freed is first reused, not the lowest number
+---
+q: arenarec.c -- parse records into an arena, free once
+lesson: There is no per-object free. You release the whole arena with one
+lesson: `free`. That is the point: no leaks to track, no use-after-free of one
+lesson: node while another lives. The price: nothing is reclaimed early.
+spec: Read lines of the form `NAME SCORE` from standard input: NAME up to 31
+spec: characters with no spaces, SCORE a whole decimal number (-1000000000
+spec: to 1000000000). Store each record, and its own copy of the name, in a
+spec: single 65536-byte arena you get from one `malloc`, linked into a list
+spec: with the newest first. Do not malloc each record.
+spec:
+spec: After the last line print the records from newest to oldest as
+spec: `NAME: SCORE`, then `best: NAME (of N)` for the highest score (the
+spec: first one read wins a tie), N being the record count. No lines at all
+spec: prints just `no records`. Release the arena with one `free`. Exit 0.
+spec:
+spec: A line that does not have exactly a name and a valid score prints
+spec: `arenarec: line L: bad record` to standard error, nothing to
+spec: standard output, and exits 1 (L from 1). If the arena runs out, print
+spec: `arenarec: arena full` instead and exit 1, likewise with no output.
+file: arenarec.c
+need: - one malloc(65536) is the arena; one free releases everything
+need: - alloc: start = (used + align - 1) & ~(align - 1); NULL if
+need:   size > cap - start; else used = start + size
+need: - align a struct with _Alignof(struct rec); chars need align 1
+need: - copy the name into the arena: strlen(name) + 1 bytes, strcpy
+need: - newest first: new->next = head; head = new
+need: - sscanf(line, "%31s %31s %1s", a, b, extra) returns how many
+need:   fields it filled; a 3rd field means a bad line
+need: - strtol(s, &end, 10): bad if end == s or *end != '\0';
+need:   set errno = 0 first, then errno == ERANGE means too big
+need: - on error: stderr only, nothing on stdout, exit 1, still free
+start: #include <errno.h>
+start: #include <stdbool.h>
+start: #include <stdio.h>
+start: #include <stdlib.h>
+start: #include <string.h>
+start: 
+start: #define ARENA_SIZE 65536
+start: 
+start: struct arena {
+start: 	unsigned char *mem;
+start: 	size_t used;
+start: };
+start: 
+start: struct rec {
+start: 	char *name;
+start: 	long score;
+start: 	struct rec *next;
+start: };
+start: 
+start: int main(void)
+start: {
+start: 	struct arena a = { malloc(ARENA_SIZE), 0 };
+start: 	if (a.mem == NULL) {
+start: 		fprintf(stderr, "arenarec: out of memory\n");
+start: 		return 1;
+start: 	}
+start: 	struct rec *head = NULL;
+start: 	char line[128];
+start: 	while (fgets(line, sizeof line, stdin) != NULL) {
+start: 		/* parse, allocate record + name from the arena, link it */
+start: 	}
+start: 	(void)head;
+start: 	free(a.mem);
+start: 	return 0;
+start: }
+prog: #include <errno.h>
+prog: #include <stdbool.h>
+prog: #include <stdio.h>
+prog: #include <stdlib.h>
+prog: #include <string.h>
+prog: 
+prog: #define ARENA_SIZE 65536
+prog: 
+prog: struct arena {
+prog: 	unsigned char *mem;
+prog: 	size_t used;
+prog: };
+prog: 
+prog: static void *arena_alloc(struct arena *a, size_t size, size_t align)
+prog: {
+prog: 	size_t start = (a->used + align - 1) & ~(align - 1);
+prog: 	if (start > ARENA_SIZE || size > ARENA_SIZE - start)
+prog: 		return NULL;
+prog: 	a->used = start + size;
+prog: 	return a->mem + start;
+prog: }
+prog: 
+prog: struct rec {
+prog: 	char *name;
+prog: 	long score;
+prog: 	struct rec *next;
+prog: };
+prog: 
+prog: /* a whole decimal number inside lo..hi; sscanf cannot say "too big" safely */
+prog: static bool num(const char *s, long lo, long hi, long *out)
+prog: {
+prog: 	char *end;
+prog: 	errno = 0;
+prog: 	long v = strtol(s, &end, 10);
+prog: 	if (end == s || *end != '\0' || errno == ERANGE || v < lo || v > hi)
+prog: 		return false;
+prog: 	*out = v;
+prog: 	return true;
+prog: }
+prog: 
+prog: 
+prog: int main(void)
+prog: {
+prog: 	struct arena a = { malloc(ARENA_SIZE), 0 };
+prog: 	if (a.mem == NULL) {
+prog: 		fprintf(stderr, "arenarec: out of memory\n");
+prog: 		return 1;
+prog: 	}
+prog: 	struct rec *head = NULL, *best = NULL;
+prog: 	long count = 0, lineno = 0;
+prog: 	int status = 0;
+prog: 	char line[128];
+prog: 
+prog: 	while (fgets(line, sizeof line, stdin) != NULL) {
+prog: 		lineno++;
+prog: 		char name[32], num_s[32], extra[2];
+prog: 		long score;
+prog: 		if (sscanf(line, "%31s %31s %1s", name, num_s, extra) != 2
+prog: 		    || !num(num_s, -1000000000L, 1000000000L, &score)) {
+prog: 			fprintf(stderr, "arenarec: line %ld: bad record\n", lineno);
+prog: 			status = 1;
+prog: 			break;
+prog: 		}
+prog: 		struct rec *r = arena_alloc(&a, sizeof *r, _Alignof(struct rec));
+prog: 		char *copy = arena_alloc(&a, strlen(name) + 1, 1);
+prog: 		if (r == NULL || copy == NULL) {
+prog: 			fprintf(stderr, "arenarec: arena full\n");
+prog: 			status = 1;
+prog: 			break;
+prog: 		}
+prog: 		strcpy(copy, name);
+prog: 		*r = (struct rec){ copy, score, head };
+prog: 		head = r; /* newest first */
+prog: 		count++;
+prog: 		if (best == NULL || r->score > best->score) /* ties keep the first */
+prog: 			best = r;
+prog: 	}
+prog: 	if (status == 0) {
+prog: 		for (const struct rec *r = head; r != NULL; r = r->next)
+prog: 			printf("%s: %ld\n", r->name, r->score);
+prog: 		if (best == NULL)
+prog: 			puts("no records");
+prog: 		else
+prog: 			printf("best: %s (of %ld)\n", best->name, count);
+prog: 	}
+prog: 	free(a.mem); /* one free releases every record and every name */
+prog: 	return status;
+prog: }
+case: printf 'ann 5\nbob 9\ncy 9\ndee -3\n' | arenarec
+case: printf '' | arenarec
+case: printf 'ann 1\nbob\n' | arenarec 2>&1; echo $?; printf 'ann 1x\n' | arenarec 2>&1; echo $?
+case: awk 'BEGIN { for (i = 0; i < 1000; i++) print "nm 7" }' | arenarec | tail -n 2
+case: awk 'BEGIN { for (i = 0; i < 5000; i++) print "nm 7" }' | arenarec 2>&1; echo $?
+hint: an arena_alloc(arena, size, align) that returns NULL when full; allocate the struct and the name from it, and let the one free at the end cover both

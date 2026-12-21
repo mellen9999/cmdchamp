@@ -1,0 +1,91 @@
+name: hold space
+boss: Palimpsest
+flavor: Erase me and I remember anyway.
+brief: `sed` reads one line at a time and forgets it. The hold space is a sticky
+brief: note beside the line, empty at first: `h` writes the line on the note, `G`
+brief: pastes the note under the line, `x` swaps note and line. `H` adds to the
+brief: note instead of overwriting it, `g` copies the note over the line.
+brief:
+brief: Two lines at once: `N` pulls the next line in under this one (``\n`` matches
+brief: the join), `P` prints just the first of them, `D` deletes it and starts over
+brief: without reading a fresh line. Lowercase `n` prints the line (unless `-n`)
+brief: and loads the next one over it.
+brief:
+brief: Jumps: `:label` marks a spot, `b label` jumps to it, `t label` only if the
+brief: last `s///` changed something -- a loop that runs until nothing is left to
+brief: fix. Addresses pick lines: ``$`` the last, ``1`` the first, ``!`` inverts:
+brief: `$!d` deletes all but the last, `1!G` runs `G` on every line but the first.
+brief: `{ }` groups commands under one address: `sed -n '2{p;p}'` prints line 2
+brief: twice. ``\1`` repeats group 1, so ``\(x*\)\n\1`` matches a run of x's, a
+brief: newline, then the very same run.
+---
+q: {what does this print?|call it -- what comes out?|read it: what does it print?}
+predict: printf 'a\n' | sed G | wc -l
+a: 2
+ref: sed
+teach: sed
+hint: G pastes the note under the line -- the note is still empty, so a blank line follows a
+---
+q: {what does this print?|call it -- what comes out?|read it: what does it print?}
+predict: printf 'one\ntwo\n' | sed -n '1h;2{x;p}'
+a: one
+ref: sed
+teach: sed
+hint: line 1 is written on the note with h; on line 2, x swaps them, so the line printed is the note: one
+---
+setup: tac isn't always around, but sed's hold space can do its job
+q: {reverse the line order of @cfg@ using `sed`'s hold space, no `tac`|read @cfg@ backwards with `sed` alone, not `tac`|flip @cfg@ top-to-bottom with `sed`, no `tac` involved}
+a: sed '1!G;h;$!d' @cfg@
+cmp: ref
+ref: sed
+teach: sed
+hint: G puts the lines saved so far under this one, h saves the result back, and $!d keeps anything from printing until the last line -- each new line lands on top of the older ones
+---
+setup: you want to skim a dense @cfg@ with breathing room between lines, without editing the file
+q: {count @cfg@'s lines once `sed`'s bare `G` double-spaces it, `wc`|count @cfg@'s lines after `sed`'s `G` pads each one, using `wc`|how many lines is @cfg@ after `sed` `G`-pads it, counted with `wc`}
+a: sed 'G' @cfg@ | wc -l
+out: ^[0-9]*[02468]$
+cmp: ref
+ref: sed
+teach: sed
+hint: G appends the hold space, still empty, after every line -- one blank line per real line, so the total count always comes out even
+---
+setup: @log@ carries one line straight after a byte-identical copy of itself, and neither d nor s alone can compare a line to its neighbor
+q: {`sed` out @log@'s adjacent repeat, `grep` count ``connection refused``|drop @log@'s repeat with `sed`, `grep` count ``connection refused``|`sed` away @log@'s repeated line, `grep` the ``connection refused`` count}
+a: sed '$!N; /^\(.*\)\n\1$/!P; D' @log@ | grep -c 'connection refused'
+out: ^1$
+cmp: ref
+ref: sed
+teach: sed
+hint: N pulls the next line in beside this one; if the backreference finds them equal nothing prints, otherwise P prints the first and D loops on the second
+---
+setup: you need @cfg@ as one line to search across a value, and there's no fixed number of lines to N through
+q: {join @cfg@ into one space-separated line, with `sed`|flatten @cfg@ to a single line with `sed`, spaces between|collapse @cfg@ onto one line with `sed`, space-joined}
+a: sed ':a;N;$!ba;s/\n/ /g' @cfg@
+out: listen.*port.*timeout
+cmp: ref
+ref: sed
+teach: sed
+hint: the label and b pull in every remaining line first -- only once N has swallowed the whole file does the final s/// turn the newlines into spaces
+---
+setup: two settings need to trade places line-for-line through the whole file, not just the first pair
+q: {swap each pair of lines in @cfg@ with `sed`, odd last one dropped|trade each @cfg@ line with the next via `sed`; a lone last line goes|flip @cfg@ two lines at a time with `sed`, a lone last line dropped}
+a: sed -n 'h;n;p;x;p' @cfg@
+cmp: ref
+ref: sed
+teach: sed
+hint: h banks the first line of the pair, n reads the second and p prints it, then x swaps the bank back in for the first -- a leftover odd line has no partner and is dropped
+---
+q: {what does this print?|call it -- what comes out?|read it: what does it print?}
+predict: printf 'a\nb\n' | sed -n '1h;1!H;${g;s/\n/+/;p}'
+a: a+b
+ref: sed
+teach: sed
+hint: the first line seeds the hold space with h; every line after that appends with H; nothing prints until the last line copies the whole thing back with g
+---
+q: {what does this print?|call it -- what comes out?|read it: what does it print?}
+predict: printf 'aaaa\n' | sed ':a;s/aa/a/;ta'
+a: a
+ref: sed
+teach: sed
+hint: each pass eats one pair of a's; t loops back to :a only while the last s/// actually matched, so it keeps squeezing until a single a is left
