@@ -18,7 +18,7 @@ cmdchamp
 
 Update later with `git pull && ./install.sh` -- your progress is kept.
 
-Needs `bash` (or busybox) and the usual coreutils. Recommended, and `./install.sh` prints the exact line for your distro:
+Needs `bash` and the usual coreutils. Recommended, and `./install.sh` prints the exact line for your distro:
 
 - `bubblewrap` -- answers run behind a wall: read-only system, your home hidden, no network but the lab, a made-up user and host so nothing on screen is yours. Without it shell answers run as you behind a text fence, and the tools track grades on text only
 - a C compiler (`gcc`, `clang` or `tcc`) for the c track, and `vi` (or set `EDITOR`)
@@ -46,7 +46,7 @@ Coming from cmdchamp 1: your bosses place you on the matching levels and your da
 
 ```sh
 ./test quick   # corpus checks, seconds
-./test         # every card run under bash+GNU and busybox, the c track under gcc and clang
+./test         # every card run under bash, busybox and dash, the c track under gcc and clang
 ```
 
 MIT
