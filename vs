@@ -51,4 +51,4 @@ umount	vs sync: sync flushes but leaves it mounted; umount also detaches
 top	vs ps: top refreshes and sorts itself; ps is one line per process
 killall	vs kill: killall matches the name, so it can hit more than you meant
 traceroute	vs ping: traceroute names every hop; ping only the far end
-vi	vs cat: vi edits in place; on a read-only root only /tmp will save
+vi	vs cat: vi edits the file in place; cat only reads it
