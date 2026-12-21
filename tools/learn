@@ -9,14 +9,14 @@
 # does in the fort. a miss is graded and revealed at once rather than held open
 # for retries -- as base learn's boss mode already does.
 #
-#   arsenal learn              the menu (continue, practice, review, daily, ...)
-#   arsenal learn 04-web       a mission by name (or `4` by number)
-#   arsenal learn review       the cards that are due, or the weakest
-#   arsenal learn daily        one card a day, under the clock
-#   arsenal learn stats        mastery, what is due, the streak, the leeches
-#   arsenal learn brief 4      reprint a mission's brief
-#   arsenal learn reset        erase all progress (--yes skips the question)
-#   arsenal learn selftest     check every card; run-grade the ones that carry
+#   learn tools              the menu (continue, practice, review, daily, ...)
+#   learn tools 04-web       a mission by name (or `4` by number)
+#   learn tools review       the cards that are due, or the weakest
+#   learn tools daily        one card a day, under the clock
+#   learn tools stats        mastery, what is due, the streak, the leeches
+#   learn tools brief 4      reprint a mission's brief
+#   learn tools reset        erase all progress (--yes skips the question)
+#   learn tools selftest     check every card; run-grade the ones that carry
 #                              an assertion (out:/state:/status:), when the tool is present
 set -u
 
@@ -36,9 +36,9 @@ INPROG="$STATE/inprogress"
 DAILY="$STATE/daily"
 BRIEFED="$STATE/briefed"
 EDIT_HIST="$STATE/edit-hist"   # the vi line editor's own history
-REF_CMD="arsenal learn ref"    # what the panel's cut marker tells you to run
+REF_CMD="learn tools ref"    # what the panel's cut marker tells you to run
 
-die() { echo "arsenal learn: $*" >&2; exit 1; }
+die() { echo "learn tools: $*" >&2; exit 1; }
 
 mkdir -p "$STATE" 2>/dev/null || die "cannot create $STATE"
 mkdir -p "$LEVELS" 2>/dev/null || die "cannot create $LEVELS"
@@ -70,10 +70,14 @@ trap 'cleanup; trap - EXIT; exit 129' HUP
 # the shell grammar the panel glosses is the fort's own table: one source, read
 # from beside the school once installed, from the repo's learn/ in a dev tree.
 SYNTAX="$AROOT/syntax"
-[ -f "$SYNTAX" ] || SYNTAX="$AROOT/../learn/syntax"
-for _l in ui ctx cards coach jail grade lab edit panel; do
-	[ -f "$AROOT/lib/$_l" ] || die "missing lib/$_l"
-	. "$AROOT/lib/$_l"
+[ -f "$SYNTAX" ] || SYNTAX="$AROOT/../syntax"
+# the track's own libs (jail grade lab) beside it; the engine's shared ones
+# (host wall ui ctx cards coach edit panel) from the shell track's lib/, one
+# copy for both -- or beside it, where an install keeps the two apart.
+for _l in host wall ui ctx cards coach jail grade lab edit panel; do
+	if   [ -f "$AROOT/lib/$_l" ];    then . "$AROOT/lib/$_l"
+	elif [ -f "$AROOT/../lib/$_l" ]; then . "$AROOT/../lib/$_l"
+	else die "missing lib/$_l"; fi
 done
 
 ctx_init
@@ -85,11 +89,10 @@ cards_init
 cards_rehome
 cards_decay
 
-# where carried tool binaries live: on the stick they are in ~/tools (installed
-# by provision), on a dev host they are staged in ~/.local/share/xos-arsenal.
-# ARSENAL_BIN overrides. tool_path resolves a tool name to a binary, searching
-# those and finally $PATH (so a busybox stand-in resolves in the sample level).
-ARSENAL_BIN="${ARSENAL_BIN:-$HOME/tools:$HOME/.local/share/xos-arsenal}"
+# ARSENAL_BIN: where a machine that carries its own builds of these tools keeps
+# them (a colon list). unset -- most machines -- the distro's tools on PATH are
+# the ones taught and graded. tool_path resolves a name: carried, then PATH.
+ARSENAL_BIN="${ARSENAL_BIN:-}"
 # tool_carried is the first half alone: the carried build or nothing. a tool
 # found only on $PATH is a NAMESAKE -- same name, the host's version -- fine to
 # practise on, never something a card's truth can be held against.
@@ -132,7 +135,13 @@ level_jail() {
 		# the jail cannot run the card and the run-grade FAILs on a dev host that
 		# never carried the tree. count a tree present only when its path is the
 		# real dir; otherwise it is missing and its card is noted+skipped.
-		if p=$(tool_path "$t") && [ -n "$p" ] && { [ -z "$spec" ] || [ -d "$p" ]; }; then
+		# the distro's own tools (JAIL_HOST) are the truth and run where they are;
+		# a tree tool there is whatever its shim name finds on PATH (python3).
+		if [ "$JAIL_HOST" = 1 ]; then
+			_have=""
+			for _n in ${spec:+${spec#*|}} $t; do command -v "$_n" >/dev/null 2>&1 && _have=1; done
+			[ -n "$_have" ] || JAIL_MISSING="$JAIL_MISSING $t${spec:+ ${spec#*|}}"
+		elif p=$(tool_path "$t") && [ -n "$p" ] && { [ -z "$spec" ] || [ -d "$p" ]; }; then
 			paths="$paths $p"
 			tool_carried "$t" >/dev/null || JAIL_NAMESAKE="$JAIL_NAMESAKE $t${spec:+ ${spec#*|}}"
 		else
@@ -335,7 +344,7 @@ $Q_SEED
 # that names the whole page. never the card's own answer: busybox pages list
 # flags, but arsenal pages list whole command lines, so a row that IS an
 # accepted answer would hand it over -- the panel drops it, and the examples
-# refuse this card's lines the same way. the prose stays on `arsenal learn ref`.
+# refuse this card's lines the same way. the prose stays on `learn tools ref`.
 ref_panel_text() {
 	local refs r n each left rows head pinned syn ex budget=${PANEL_ROWS:-0} w=${TERM_COLS:-${COLS:-80}}
 	[ -n "${Q_REF:-}" ] && [ -f "$REF/$Q_REF" ] || { note "no reference for this one"; return 0; }
@@ -473,17 +482,16 @@ _panel_card() {
 		}'
 }
 
-# show_ref TOOL -- print a whole reference page, framed and coloured. `arsenal learn ref TOOL`
+# show_ref TOOL -- print a whole reference page, framed and coloured. `learn tools ref TOOL`
 # and the non-terminal Tab fallback both use it; the interactive Tab opens the
 # panel above instead.
 show_ref() {
 	local _c=${1:-}
 	[ -n "$_c" ] || { ref_index; return 0; }
 	# a tool name, never a path: ../ would page any file the user can read.
-	case "$_c" in */*|.*) echo "arsenal learn: no reference for '$_c'" >&2; return 1 ;; esac
+	case "$_c" in */*|.*) echo "learn tools: no reference for '$_c'" >&2; return 1 ;; esac
 	if [ ! -f "$REF/$_c" ]; then
-		echo "arsenal learn: no reference for '$_c'" >&2
-		echo "try: sh ~/tools/arsenal $_c   (its recipe playbook)" >&2
+		echo "learn tools: no reference for '$_c'" >&2
 		return 1
 	fi
 	ref_page "$REF/$_c"
@@ -502,7 +510,7 @@ ref_summaries() {
 }
 ref_summary() { ref_summaries "$REF/$1" | cut -f2-; }
 
-# ref_index -- `arsenal learn ref` with no tool: every page there is, a line
+# ref_index -- `learn tools ref` with no tool: every page there is, a line
 # each. it is the answer to "which tools does the school drill", and the list
 # of names `ref TOOL` and Tab will open.
 ref_index() {
@@ -519,7 +527,7 @@ ref_index() {
 				printf "  %s%s%s %s\n", W, sprintf("%-" m "s", n[i]), N, t
 			}
 		}'
-	note "arsenal learn ref TOOL opens one"
+	note "learn tools ref TOOL opens one"
 }
 
 # explain LINE -- break a tool line into its pieces, the mirror of the fort's
@@ -528,7 +536,7 @@ ref_index() {
 # construct that would stop it running in this ash. a tool with no page here is
 # not named (the school lists what it drills); a line of pure shell says so.
 explain() {
-	[ $# -ge 1 ] || die "usage: arsenal learn explain 'TOOL LINE'"
+	[ $# -ge 1 ] || die "usage: learn tools explain 'TOOL LINE'"
 	local line="$*" c cmds pad gl bs
 	cmds=$(printf '%s\n' "$line" | answer_cmds | awk 'NF' | sort -u \
 		| while read -r c; do [ -f "$REF/$c" ] && printf '%s\n' "$c"; done)
@@ -540,7 +548,7 @@ explain() {
 		done
 	else
 		printf '  %sno carried tool with a page here -- this is plain shell%s\n' "$D" "$N"
-		note "arsenal learn ref shows every tool the school drills"
+		note "learn tools ref shows every tool the school drills"
 	fi
 	gl=$(gloss_rows "$line" 6)
 	[ -n "$gl" ] && { echo; printf '  %swords%s\n' "$U" "$N"
@@ -633,7 +641,7 @@ ask() {   # ask LEVEL INDEX ; returns 0 right, 1 wrong, 2 quit, 3 show the brief
 					_meta_clear
 				else
 					if [ -n "${Q_HINT:-}" ]; then note "$(printf '%s' "$Q_HINT" | hi_expand "$D")"
-					else note "no hint. try: arsenal learn ref $Q_REF"; fi
+					else note "no hint. try: learn tools ref $Q_REF"; fi
 					rescue_text "$Q_MISSES" | while IFS= read -r _m; do note "$_m"; done
 				fi
 				continue ;;
@@ -646,7 +654,7 @@ ask() {   # ask LEVEL INDEX ; returns 0 right, 1 wrong, 2 quit, 3 show the brief
 					ASK_AGAIN="$1/$2" ASK_TRIES=$tries
 					return 3
 				fi
-				note "no brief here${SEP}try: arsenal learn brief N"
+				note "no brief here${SEP}try: learn tools brief N"
 				continue ;;
 			"$E_TAB"|man|tab)
 				if [ "$MODE" != learn ]; then note "no reference under the clock."
@@ -785,7 +793,7 @@ base_note() {
 # scenario/project unlocks (arsenal has none). the in-progress ledger and the
 # boss-fall -> passed write ARE kept: a half-finished mission resumes at the
 # cards it still owes, and a mission whose boss falls is recorded so a bare
-# `arsenal learn` moves on to the next one.
+# `learn tools` moves on to the next one.
 run_level() {
 	local id=$1 nq i k right=0 total=0 rc lname lsub fp order rest
 	nq=$(level_nq "$id")
@@ -796,7 +804,7 @@ run_level() {
 	level_jail "$id"
 
 	# the brief teaches once, on its own screen; after that the header alone, so
-	# a resume is the questions, not the lecture. `arsenal learn brief N`
+	# a resume is the questions, not the lecture. `learn tools brief N`
 	# reprints it.
 	if ! level_is_briefed "$id"; then
 		cls
@@ -1043,7 +1051,9 @@ selftest_graded() {
 			for _m in ${JAIL_NAMESAKE:-}; do
 				case " $first " in *" $_m "*|*"/$_m "*|*"$_m;"*|*"$_m|"*) _skip=$_m; _why="here only as the host's own build, not the carried one" ;; esac
 			done
-			if [ -n "${Q_OUT:-}${Q_STATE:-}${Q_STATUS:-}" ] && [ -n "$first" ] && [ -n "$_skip" ]; then
+			if [ -n "${Q_OUT:-}${Q_STATE:-}${Q_STATUS:-}" ] && [ -n "$first" ] && ! jail_runs; then
+				echo "note $id/$i: skip run-grade -- no wall to run it behind"
+			elif [ -n "${Q_OUT:-}${Q_STATE:-}${Q_STATUS:-}" ] && [ -n "$first" ] && [ -n "$_skip" ]; then
 				echo "note $id/$i: skip run-grade -- '$_skip' $_why"
 			elif [ -n "${Q_OUT:-}${Q_STATE:-}${Q_STATUS:-}" ] && [ -n "$first" ]; then
 				_g=$(run_answer "$first"); _rc=$?
@@ -1097,7 +1107,7 @@ selftest_graded() {
 	awk '/^selftest[a-z_]*\(\) *\{/, /^}/ { next } { print FILENAME ":" FNR ": " $0 }' "$AROOT/learn" "$AROOT"/lib/* \
 		| grep -E '(^|[^[:alnum:]_])(:|exec)[[:space:]][^;&|]*>[^;&|]*\$\{?(CARDS|FUMBLES|STATE)' \
 		| grep -vE 'command (:|exec) ' \
-		&& { echo "FAIL state: a bare : or exec redirects onto the state dir, and a failed open ends arsenal learn"; bad=$((bad + 1)); }
+		&& { echo "FAIL state: a bare : or exec redirects onto the state dir, and a failed open ends learn tools"; bad=$((bad + 1)); }
 
 	# the in-progress ledger round-trips, and resume_target skips a passed level.
 	_first=$(level_ids | head -1)
@@ -1206,7 +1216,7 @@ lint_report() {
 			while(match(s,/@[a-z]+@/)){ tk=substr(s,RSTART,RLENGTH); s=substr(s,RSTART+RLENGTH); if(!named(tk,q,hint))atok[tk]=1 }
 			for(tk in atok)ut++
 		}
-		END{ printf "arsenal lint: %d cards, %d single-phrasing, %d same-words, %d unnamed-token, %d ungraded, %d hintless\n", cards, single+0, sw+0, ut+0, ung+0, hl+0 }
+		END{ printf "tools lint: %d cards, %d single-phrasing, %d same-words, %d unnamed-token, %d ungraded, %d hintless\n", cards, single+0, sw+0, ut+0, ung+0, hl+0 }
 	' "$LEVELS"/*
 }
 
@@ -1259,7 +1269,7 @@ usage() {
 	  what WORD	a word the question uses, in plain words
 	  quit	leave -- your place is kept
 
-	usage: arsenal learn [mission|verb]   (or "learn arsenal" from the base school)
+	usage: learn tools [level|verb]
 	  (no arg)	the menu (piped: pick up where you left off)
 	  <name|n>	a mission by name or number
 	  review	the cards that are due, or the weakest
@@ -1328,7 +1338,7 @@ resume() {
 	done
 	[ "$ran" = 1 ] && return 0
 	cls
-	hdr "arsenal learn" "every boss has fallen"
+	hdr "learn tools" "every boss has fallen"
 	note "'r' brings back the cards that are due."
 	pause_card
 	return 0
@@ -1360,14 +1370,14 @@ resume_confirm() {
 }
 
 # a full-screen home steered with one key; every mode returns here, not to the
-# shell. only a bare `arsenal learn` on a terminal reaches it.
+# shell. only a bare `learn tools` on a terminal reaches it.
 menu() {
 	local k p t h id rc due _nx
 	level_ids > "$TMP/ids"
 	t=$(grep -c . "$TMP/ids")
 	# a write-protected stick shows your progress and keeps none of this boot's
 	local _sub="the carried tools, one card at a time"
-	[ -e /tmp/.xos-vault ] && _sub="vault: progress here is not kept"
+	[ -n "${LEARN_NOKEEP:-}" ] && _sub="progress here is not kept"
 	while :; do
 		[ -n "${LEDGER_FAIL:-}" ] && _sub="progress is not being saved"
 		# recounted every loop: a boss just fought or a review just taken has
@@ -1380,7 +1390,7 @@ menu() {
 		due=$(cards_ndue); due=${due:-0}
 
 		cls
-		hdr "arsenal learn" "$_sub"
+		hdr "learn tools" "$_sub"
 		held_line "$h" "$t" "$p"
 		# what to press first, so the menu is never eight equal letters (the fort's)
 		if progress_any; then
@@ -1463,7 +1473,7 @@ order() {
 	done > "$TMP/ord" 2>&1
 	bad=$(awk 'END { print NR }' "$TMP/ord")
 	[ "$bad" -eq 0 ] || cat "$TMP/ord" >&2
-	printf 'arsenal: %d mission(s) checked for order, %d violation(s)\n' \
+	printf 'tools: %d mission(s) checked for order, %d violation(s)\n' \
 		"$(level_ids | grep -c .)" "$bad"
 	[ "$bad" -eq 0 ]
 }
@@ -1477,7 +1487,7 @@ main() {
 		ref)      shift; show_ref "${1:-}"; exit $? ;;
 		what)     shift; what_line "$@"; exit $? ;;
 		explain)  shift; explain "$@"; exit $? ;;
-		brief)    shift; [ -n "${1:-}" ] || die "usage: arsenal learn brief N"
+		brief)    shift; [ -n "${1:-}" ] || die "usage: learn tools brief N"
 		          lvl=$(resolve_level "$1")
 		          [ -n "$lvl" ] || die "no mission $1"
 		          hdr "$(level_field "$lvl" name)" "mission $(level_no "$lvl")"
@@ -1494,7 +1504,7 @@ main() {
 		          else k=; fi
 		          case "$k" in
 		          	y|Y|yes) state_wipe || die "cannot clear $STATE"; ok "progress cleared" ;;
-		          	*)       note "nothing erased (arsenal learn reset --yes skips the question)" ;;
+		          	*)       note "nothing erased (learn tools reset --yes skips the question)" ;;
 		          esac
 		          exit 0 ;;
 		-h|--help|help) usage; exit 0 ;;
@@ -1503,7 +1513,7 @@ main() {
 	# the old straight-in resume, so nothing automated waits on a keypress.
 	[ -z "$arg" ] && [ -t 0 ] && [ -t 1 ] && { menu; exit 0; }
 	if [ -z "$arg" ]; then
-		# bare `arsenal learn` resumes at the first mission whose boss has not
+		# bare `learn tools` resumes at the first mission whose boss has not
 		# fallen, not always the first one.
 		lvl=$(resume_target) || lvl=$(level_ids | head -1)
 	else
@@ -1514,7 +1524,7 @@ main() {
 	# the due queue, surfaced where a returning learner will see it: after the
 	# mission, below the boss screen, so the mastery labels connect to something.
 	ndue=$(cards_ndue)
-	[ "${ndue:-0}" -gt 0 ] && printf '  %s%s due%s -- %sarsenal learn review%s\n' "$D" "$ndue" "$N" "$W" "$N"
+	[ "${ndue:-0}" -gt 0 ] && printf '  %s%s due%s -- %slearn tools review%s\n' "$D" "$ndue" "$N" "$W" "$N"
 	return "$rc"
 }
 
