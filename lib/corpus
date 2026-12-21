@@ -150,7 +150,13 @@ order() {
 		sed -n 's/^teach: \{0,1\}//p' "$(level_path "$id")" | awk '{ print $1 }' >> "$TMP/seen"
 		sort -u "$TMP/seen" -o "$TMP/seen" 2>/dev/null || {
 			sort -u "$TMP/seen" > "$TMP/seen2"; mv "$TMP/seen2" "$TMP/seen"; }
-		sed -n 's/^a: \{0,1\}//p' "$(level_path "$id")" | answer_cmds | sort -u | while read -r c; do
+		# a vi card's answer is keystrokes typed inside the editor, not a
+		# command line: its dd deletes a line, it does not run dd
+		awk 'function flush(  i) { if (!vi) for (i = 1; i <= na; i++) print a[i]; na = 0; vi = 0 }
+			/^---$/ { flush(); next }
+			/^ref: *vi *$/ { vi = 1 }
+			/^a:/ { x = $0; sub(/^a: ?/, "", x); a[++na] = x }
+			END { flush() }' "$(level_path "$id")" | answer_cmds | sort -u | while read -r c; do
 			[ -n "$c" ] || continue
 			# only judge things that are actually commands on this system
 			[ -f "$REF/$(refname "$c")" ] || continue
@@ -626,7 +632,7 @@ st_block() {
 	# tests wrong at once. it matched any two @ characters rather than the
 	# token SHAPE, and it matched them across the join -- so one @ in the
 	# prompt paired with one in an answer. a card teaching "$@" could not
-	# name "$@" in its own prompt, which is exactly the card 12-exit-status
+	# name "$@" in its own prompt, which is exactly the card 13-exit-status
 	# wanted to write. match the shape, and match each side on its own line.
 	if printf '%s\n%s\n' "$Q_PROMPT" "$Q_ANSWERS" \
 		| grep -qE '@[A-Za-z0-9._]+@'; then

@@ -929,22 +929,20 @@ review() {
 	done 3< "$TMP/rev"
 }
 
-# daily -- one card from the top third of the curriculum, under boss rules (no
-# hints, the clock), the same one for everybody on a given UTC day. ported from
-# learn/learn:944; keeps the day-streak ledger. like review it stages the jail
-# itself -- nothing upstream did.
+# daily -- one card a day from the levels you have beaten (before the first
+# boss, from the level you are on), under boss rules: no hints, the clock.
+# keeps the day-streak ledger. like review it stages the jail itself.
 daily() {
-	local day nl lo lvl nq idx rc
-	# label and seed must agree on "today": date +%s is UTC seconds regardless
-	# of TZ, so the label goes UTC too or the same-one-everywhere claim breaks
-	# for anyone west of UTC after 5pm.
+	local day nl lvl nq idx rc _d
+	# label and seed agree on "today": date +%s is UTC seconds regardless of TZ
 	day=$(date -u +%Y-%m-%d 2>/dev/null || echo today)
-	RANDOM=$(( $(date +%s 2>/dev/null || echo 0) / 86400 ))
-	nl=$(level_ids | grep -c .)
+	level_ids | while read -r _d; do level_is_passed "$_d" && echo "$_d"; done > "$TMP/daily.pool"
+	[ -s "$TMP/daily.pool" ] || resume_target > "$TMP/daily.pool" || level_ids | head -1 > "$TMP/daily.pool"
+	nl=$(grep -c . "$TMP/daily.pool")
 	[ "$nl" -gt 0 ] || { no "no levels yet."; return 1; }
-	lo=$(( nl * 2 / 3 ))
-	# draw in THIS shell: a subshell re-seeds RANDOM from its own pid.
-	rnd $(( nl - lo )); lvl=$(level_ids | sed -n "$(( lo + REPLY + 1 ))p")
+	# seeded by the day, drawn in THIS shell: a subshell re-seeds RANDOM from its pid
+	RANDOM=$(( $(date +%s 2>/dev/null || echo 0) / 86400 ))
+	rnd "$nl"; lvl=$(sed -n "$((REPLY + 1))p" "$TMP/daily.pool")
 	nq=$(level_nq "$lvl")
 	[ "$nq" -gt 0 ] || { no "no daily today: $lvl has no questions."; return 1; }
 	rnd "$nq"; idx=$((REPLY + 1))
@@ -1411,7 +1409,7 @@ menu() {
 		else _mi c "new game" "start at level 1"; fi
 		_mi p practice "any level by number"
 		_mi r review   "$([ "$due" -gt 0 ] && echo "$due due" || echo "weakest cards first")"
-		_mi d daily    "one hard card, same for all"
+		_mi d daily    "one card a day, from what you've beaten"
 		_mi f find     "any tool's reference"
 		_mi s stats    "what you've mastered"
 		_mi h help     "usage and every command"

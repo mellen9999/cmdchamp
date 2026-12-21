@@ -1135,24 +1135,26 @@ place() {
 # the pinned shell fixes the rand() stream, so one build asks one daily everywhere.
 # (RANDOM is seedable -- ASH_RANDOM_SUPPORT is on for exactly this.)
 daily() {
-	local day nl lo lvl nq idx rc
-	# the label and the seed must agree on what "today" is, or "the same one
-	# everywhere" only holds until someone west of UTC opens it after 5pm --
-	# date +%s is UTC seconds regardless of TZ, so the label goes UTC too
+	local day nl lvl nq idx rc _d
+	# the label and the seed agree on what "today" is: date +%s is UTC
+	# seconds regardless of TZ, so the label goes UTC too
 	day=$(date -u +%Y-%m-%d 2>/dev/null || echo today)
+	# drawn from the levels you have beaten -- a card you were never taught is
+	# a guess, not a test -- and before the first boss, from the level you are on
+	level_ids | while read -r _d; do level_is_passed "$_d" && echo "$_d"; done > "$TMP/daily.pool"
+	[ -s "$TMP/daily.pool" ] || resume_target > "$TMP/daily.pool" || level_ids | head -1 > "$TMP/daily.pool"
+	nl=$(grep -c . "$TMP/daily.pool")
+	# seeded by the day and drawn in THIS shell: a subshell re-seeds RANDOM
+	# from its own pid, and the card would change every time you opened it
 	RANDOM=$(( $(date +%s 2>/dev/null || echo 0) / 86400 ))
-	nl=$(level_ids | grep -c .)
-	lo=$(( nl * 2 / 3 ))
-	# draw in THIS shell: a subshell re-seeds RANDOM from its own pid, which
-	# would make the "same one everywhere" claim quietly false
-	rnd $(( nl - lo )); lvl=$(level_ids | sed -n "$(( lo + REPLY + 1 ))p")
+	rnd "$nl"; lvl=$(sed -n "$((REPLY + 1))p" "$TMP/daily.pool")
 	nq=$(level_nq "$lvl")
 	[ "$nq" -gt 0 ] || { no "no daily today: level $lvl has no questions."; return 1; }
 	rnd "$nq"; idx=$(q_avail "$lvl" | sed -n "$((REPLY + 1))p")
 	BOSS_LIMIT=$(boss_limit "$lvl")   # the clock that level's own boss runs
 	cls
 	hdr "daily" "$day"
-	note "one card from levels $(level_num "$(level_ids | sed -n "$((lo + 1))p")")-$(level_num "$(level_ids | sed -n "${nl}p")"). $(boss_limit "$lvl")s on the clock. no hints."
+	note "one card from what you have beaten. $(boss_limit "$lvl")s on the clock. no hints."
 	pause_card || return 0
 	cls
 	statusbar "daily" "$day  no hints  quit: leave" 1 1 ""
@@ -1512,7 +1514,7 @@ usage() {
 	$ME list	every command with a reference page
 	$ME place	placement: skip past the levels you already know
 	$ME review [N]	re-ask your weakest cards, weakest first
-	$ME daily	today's one -- a hard card under the clock, same everywhere
+	$ME daily	today's one -- a card from what you have beaten, under the clock
 	$ME challenge	the gauntlet: timed chains, one life, a best to beat
 	$ME scenario [NAME]	missions -- narrative pipelines, or the list of unlocked ones
 	$ME project [NAME]	write a program against a spec, or the list of them
@@ -1771,7 +1773,7 @@ menu() {
 		else _mi c "new game" "start at level 0"; fi
 		_mi p practice  "any level by number"
 		_mi r review    "$([ "$due" -gt 0 ] && echo "$due due" || echo "weakest cards first")"
-		_mi d daily     "one hard card, same for all"
+		_mi d daily     "one card a day, from what you've beaten"
 		if [ "$unlocked" = 1 ]; then _mi g gauntlet "30s a stage, one life"
 		elif [ "$p" -eq "$t" ]; then _mi_off g gauntlet "$((t - h)) level(s) gone stale -- review"
 		else _mi_off g gauntlet "locked until every level is held"; fi
