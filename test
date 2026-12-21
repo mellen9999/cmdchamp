@@ -10,7 +10,7 @@
 # be true on both. answers also run under dash when it is installed (DASH=path
 # picks one), the strictest posix sh there is.
 set -u
-src=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+src=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 t=$(mktemp -d "${TMPDIR:-/tmp}/cmdchamp-test.XXXXXX") || exit 1
 trap 'rm -rf "$t"' EXIT
 export HOME="$t/home" XDG_STATE_HOME="$t/state" XDG_DATA_HOME="$t/data" TMPDIR="$t/tmp" LEARN_ROOT="$src"
@@ -24,6 +24,14 @@ step() {
 }
 L="$src/learn"
 step "shell syntax"      sh -n "$L"
+if command -v shellcheck >/dev/null 2>&1; then
+	# the engine at error level (shellcheck has no ash dialect, so `local` and
+	# `read -s` read as warnings there); the small entry scripts at warning
+	step "shellcheck" sh -c 'cd "$1" && export LC_ALL=C.UTF-8 &&
+		shellcheck -S error learn tools/learn &&
+		shellcheck -S error -s sh lib/* tools/lib/* &&
+		shellcheck -S warning -s sh hook.sh install.sh push test wrapper' _ "$src"
+else echo "shellcheck                   skipped: not installed"; fi
 step "lint"              bash "$L" lint
 step "c lint"            bash "$L" c lint
 if [ "${1:-}" != quick ]; then

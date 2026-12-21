@@ -21,8 +21,10 @@ check() {
 package() {
   cd "$pkgname-$pkgver"
   install -d "$pkgdir/usr/share/cmdchamp"
-  tar cf - --exclude=PKGBUILD --exclude=.SRCINFO --exclude=demo.gif --exclude=social-preview.png . \
+  tar cf - --exclude=PKGBUILD --exclude=.SRCINFO --exclude=.github --exclude='.git*' \
+    --exclude=Makefile --exclude=install.sh --exclude=push --exclude=test . \
     | tar xf - -C "$pkgdir/usr/share/cmdchamp"
+  echo "$pkgver" > "$pkgdir/usr/share/cmdchamp/VERSION"
   install -Dm755 wrapper "$pkgdir/usr/bin/cmdchamp"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

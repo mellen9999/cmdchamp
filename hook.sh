@@ -6,7 +6,7 @@
 # learn reads next time it opens. never a flag, a path, an argument, a time
 # or the status. no queue file (fumbles off), and it costs nothing: one test.
 _fumble() {
-	_fq="${XDG_STATE_HOME:-$HOME/.local/state}/learn/fumbles" _fs="${1:-0}" _fl= _fp=
+	_fq="${XDG_STATE_HOME:-$HOME/.local/state}/learn/fumbles" _fs="${1:-0}" _fl='' _fp=''
 	[ "$_fs" = 0 ] && return 0
 	[ -f "$_fq" ] || return 0
 	# the last line typed: the shell's own history where it has fc, else the

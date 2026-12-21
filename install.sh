@@ -10,7 +10,7 @@
 # costs you a streak.
 set -eu
 
-src=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+src=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 [ -f "$src/learn" ] && [ -d "$src/levels" ] || { echo "install: run this from the cmdchamp clone" >&2; exit 1; }
 
 # the corpus has a folder of its own: the one above it is where cmdchamp 1
@@ -46,6 +46,7 @@ echo "install: cmdchamp $(cat "$share/VERSION") -> $bindir/cmdchamp"
 
 # what would make it better here, each with the line that gets it
 . "$share/lib/host"
+# shellcheck disable=SC2034 # pkg_of in lib/host reads it
 ROOT=$share
 miss=0
 for c in bwrap cc vi; do
