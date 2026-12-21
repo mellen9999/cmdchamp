@@ -1,9 +1,19 @@
-# jail -- containment for the graded arsenal. base learn grades by RUNNING what
+# jail -- containment for the tools track.
+#
+# two shapes. on most machines (JAIL_HOST=1: no ARSENAL_BIN) the tools are the
+# distro's own, on PATH, and an answer runs behind lib/wall's bwrap -- read-only
+# root, home hidden, its own network where only the lab answers on 127.0.0.1.
+# no bwrap there, and no answer runs at all: these are scanners and crackers,
+# and a typed one aimed past loopback must never leave the machine. the rest
+# of this header is the other shape: a root-only machine whose tools are
+# carried on noexec storage and staged per level (ARSENAL_BIN set).
+#
+# the carried shape: containment for the graded tools. base learn grades by RUNNING what
 # you type and stays safe by dropping the answer to user `nobody` in a throwaway
 # tree: root owns everything the answer must not touch, so plain file permissions
-# refuse it. the xos stick console is root too, so the same wall works here -- the
-# one extra job is that arsenal answers invoke CARRIED tools, which live on noexec
-# p3. so the jail stages those tools onto an exec tmpfs, remounts it READ-ONLY
+# refuse it. a root-only machine's console is root too, so the same wall works here -- the
+# one extra job is that tools-track answers invoke CARRIED tools, which live on noexec
+# storage. so the jail stages those tools onto an exec tmpfs, remounts it READ-ONLY
 # (write-once -- the level-29 W^X contract holds), and runs the typed answer as
 # nobody against a nobody-owned scratch. nobody can exec the staged tools and can
 # write only its own scratch; the real encrypted home, the keys and the loot are
@@ -12,7 +22,7 @@
 # on a normal-user dev host there is no root to drop from and no mount: the jail
 # degrades to a plain scratch dir run as the current user -- exactly the DROP=""
 # path base learn takes on its build host. real containment is proven on the
-# stick (root), and on any root host via the selftest.
+# a root machine, and on any root host via the selftest.
 #
 # proven 2026-09-23 on real root: a destructive typed answer cannot read or
 # delete a root-owned secret, cannot write the read-only exec surface, and can
@@ -30,32 +40,31 @@ fi
 
 JAIL_BASE=""; JAIL_EXEC=""; JAIL_SCRATCH=""; JAIL_MOUNTED=0
 
-# the PATH an answer sees behind the staged tools. on the stick every command
+# the PATH an answer sees behind the staged tools. on a busybox-only machine every command
 # is a busybox applet and $PATH holds nothing else; a dev host's $PATH is gnu
-# coreutils plus whatever is installed, and that masked a stick-only failure
+# coreutils plus whatever is installed, and that masked a busybox-only failure
 # for weeks (the rabin2 card passed on a host that had one in /usr/bin). so an
-# applet dir stands in for the stick when one exists -- ARSENAL_BB names it,
+# applet dir stands in for that machine when one exists -- ARSENAL_BB names it,
 # else the installed share's bb/ (install.sh builds it) -- and the answer runs
 # under its sh. with neither, the host PATH, and selftest says so once.
 JAIL_PATH=""
-for _d in "${ARSENAL_BB:-}" "${ARSENAL_ROOT:-${XDG_DATA_HOME:-$HOME/.local/share}/xos-arsenal}/bb"; do
-	[ -n "$_d" ] && [ -x "$_d/sh" ] && { JAIL_PATH="$_d"; break; }
-done
+[ -n "${ARSENAL_BB:-}" ] && [ -x "$ARSENAL_BB/sh" ] && JAIL_PATH=$ARSENAL_BB
+JAIL_HOST=1
+[ -n "${ARSENAL_BIN:-}" ] && JAIL_HOST=0
 
-# the carried CA bundle, for a python card that does TLS: xexec exports these but
+# the carried CA bundle, for a python card that does TLS: the carried-tool launcher (xexec) exports these but
 # the jail never did, so a graded TLS answer would fail verification. point the
 # trust-store env at the staged cacert.pem when one is present (a dev host's own
 # /etc/ssl still covers it when absent).
 JAIL_CA=""
-for _c in "${ARSENAL_ROOT:-${XDG_DATA_HOME:-$HOME/.local/share}/xos-arsenal}/cacert.pem" \
-          "${ARSENAL_ROOT:-${XDG_DATA_HOME:-$HOME/.local/share}/xos-arsenal}/tools/cacert.pem"; do
+[ -n "${ARSENAL_ROOT:-}" ] && for _c in "$ARSENAL_ROOT/cacert.pem" "$ARSENAL_ROOT/tools/cacert.pem"; do
 	[ -f "$_c" ] && { JAIL_CA="$_c"; break; }
 done
 
 # tree_spec NAME -- for a tool that ships as a directory tree (an interpreter +
 # its stdlib + .so's, not one static binary), print "ENTRY|SHIM...": the path to
 # run RELATIVE to the staged tree, and the command name(s) to expose on the jail
-# PATH for it. this is the same tree-vs-binary knowledge arsenal's runline() holds
+# PATH for it. this is the same tree-vs-binary knowledge the launcher's runline() holds
 # for xexec (arsenal:24-35) -- the jail is a ported-apart lib and cannot source
 # the launcher, so the handful of carried trees are named here too. empty = not a
 # tree (stage as a single binary). only trees with a SAFE, target-free invocation
@@ -79,7 +88,8 @@ tree_spec() {
 # none). staging a tree the host does not carry is a silent no-op (its card is then
 # skipped by selftest, run recognition-only in a real session).
 jail_init() {
-	JAIL_BASE=$(mktemp -d "${TMPDIR:-/tmp}/arsjail.$$.XXXXXX") || return 1
+	# inside learn's own $TMP: the one place the wall lets an answer write
+	JAIL_BASE=$(mktemp -d "${TMP:-${TMPDIR:-/tmp}}/arsjail.$$.XXXXXX") || return 1
 	# a jail built in a subshell ($(run_level ...), a pipeline) dies with that
 	# shell's JAIL_BASE, so jail_teardown never sees it. the ledger outlives the
 	# subshell; jail_reap clears every jail it names at exit.
@@ -87,7 +97,10 @@ jail_init() {
 	chmod 755 "$JAIL_BASE"
 	JAIL_EXEC="$JAIL_BASE/bin"; JAIL_SCRATCH="$JAIL_BASE/work"
 	mkdir -p "$JAIL_EXEC" "$JAIL_SCRATCH"
-	# size the exec tmpfs to the tools it must hold + margin: a single arsenal
+	# the distro's tools are already on PATH, outside any noexec mount: there is
+	# nothing to stage.
+	[ "$JAIL_HOST" = 1 ] && return 0
+	# size the exec tmpfs to the tools it must hold + margin: a single carried
 	# binary can be 130+MB (nuclei) and a python tree ~280MB, and a fixed cap
 	# silently truncated the copy so a late tool never staged and its card failed.
 	# tmpfs size is a LIMIT, not a reservation -- only the bytes actually copied
@@ -97,8 +110,8 @@ jail_init() {
 	# $HOME -- which jail_run points at the scratch. so inside the jail the
 	# carried `file` found no magic at all ("could not find any valid magic
 	# files") and the first cards of the files mission could not be answered
-	# right, on the stick itself. the db is staged with the tool -- beside it in
-	# a dev staging, ~/.magic.mgc where provision puts it on the stick -- and
+	# right, on a provisioned machine itself. the db is staged with the tool -- beside it in
+	# a dev staging, ~/.magic.mgc where provision puts it on such a machine -- and
 	# jail_run names it. a host's own `file` has neither and keeps its own db.
 	_mgc=""
 	for _t in "$@"; do
@@ -138,9 +151,9 @@ jail_init() {
 					&& chmod 755 "$JAIL_EXEC/$_s" || echo "jail: failed to shim $_s" >&2
 			done
 			# the tree may carry the musl loader (python is dynamic against
-			# /lib/ld-musl-x86_64.so.1). the fort has no /lib and the kernel ships
+			# /lib/ld-musl-x86_64.so.1). a root-only machine has no /lib and its kernel ships
 			# CONFIG_NAMESPACES=n, so provide it GLOBALLY at /lib on an exec surface,
-			# once, left ro -- exactly as xexec does. only when root (mounting needs
+			# once, left ro -- exactly as the launcher (xexec) does. only when root (mounting needs
 			# it); a dev host already has its own /lib so python runs there regardless.
 			if [ -n "$JAIL_DROP" ] && [ -f "$JAIL_EXEC/.$_b/lib/ld-musl-x86_64.so.1" ] && [ ! -e /lib/ld-musl-x86_64.so.1 ]; then
 				mount -t tmpfs -o nosuid,nodev,size=4m tmpfs /lib 2>/dev/null \
@@ -174,8 +187,21 @@ jail_run() {
 	_ans=$1; _seed=${2:-}
 	rm -rf "$JAIL_SCRATCH" 2>/dev/null; mkdir -p "$JAIL_SCRATCH"
 	[ -n "$_seed" ] && ( cd "$JAIL_SCRATCH" 2>/dev/null && "$_seed" )
+	if [ "$JAIL_HOST" = 1 ]; then
+		# no wall, no run: the caller grades the text alone (jail_runs)
+		[ "${WALL_KIND:-none}" = bwrap ] || { echo "no wall here: $(pkg_hint bwrap)"; return 126; }
+		# the lab's servers start inside the wall, on its own loopback, and die
+		# with it: the answer can reach them and nothing else.
+		_lab=$(lab_inside)
+		[ -n "$_lab" ] && _lab="$_lab
+"
+		( cd "$JAIL_SCRATCH" 2>/dev/null || exit 1
+		  HOME="$JAIL_SCRATCH" TMPDIR="$JAIL_SCRATCH" timeout 15 $DROP "${SHELLBIN:-/bin/sh}" -c \
+			"$_lab"'cd "$1" && exec "$2" -c "$3"' _ "$JAIL_SCRATCH" "${SHELLBIN:-/bin/sh}" "$_ans" </dev/null 2>&1 )
+		return
+	fi
 	[ -n "$JAIL_DROP" ] && chown -R nobody "$JAIL_SCRATCH" 2>/dev/null
-	# the default shell is the applet dir's when one stands in for the stick;
+	# the default shell is the applet dir's when one stands in for a busybox-only machine;
 	# a caller that chose a shell explicitly keeps it.
 	_sh=${SHELLBIN:-/bin/sh}
 	[ "$_sh" = /bin/sh ] && [ -n "$JAIL_PATH" ] && _sh="$JAIL_PATH/sh"
@@ -189,6 +215,9 @@ jail_run() {
 	  env PATH="$JAIL_EXEC:${JAIL_PATH:-$PATH}" HOME="$JAIL_SCRATCH" TMPDIR="$JAIL_SCRATCH" $_cae \
 	    timeout 10 $JAIL_DROP "$_sh" -c "$_ans" </dev/null 2>&1 )
 }
+
+# jail_runs -- can an answer run here at all
+jail_runs() { [ "$JAIL_HOST" = 0 ] || [ "${WALL_KIND:-none}" = bwrap ]; }
 
 # jail_scratch -- absolute path of the writable scratch, for state: assertions.
 jail_scratch() { printf '%s' "$JAIL_SCRATCH"; }

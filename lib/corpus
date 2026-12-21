@@ -1,9 +1,9 @@
 # corpus -- the authoring contract, checked. what each level teaches and in
 # what order (order, order_syntax, compose), what every answer reaches for
 # (the answer walker the graders and the panel share), which flags a reference
-# page documents and which learn/skip retired (coverage, refcheck, necessity).
+# page documents and which learn/skip retired (coverage, necessity).
 # nothing here asks a question; it is what ci and the G24-G27/G62/G63 gates run,
-# and what `learn coverage|order|compose|refcheck` print. split out of the
+# and what `learn coverage|order|compose` print. split out of the
 # driver on 2026-10-03 -- same text, its own file.
 
 # answer_cmds -- every command an answer invokes, one per line. same boundary
@@ -189,14 +189,14 @@ order() {
 
 # ---- coverage -------------------------------------------------------------
 #
-# xos's programs are fixed at build time, so "we teach everything" is a finite
+# a build's programs are fixed at build time, so "we teach everything" is a finite
 # claim and this is the ledger that settles it.
 #
 # every flag documented in the ref corpus is in exactly one of two sets:
 #   taught -- some question claims it in a teach: line
 #   skipped -- listed in learn/skip with a reason, on purpose
 # anything in neither is a hole, and the build fails on it. that is what keeps
-# the curriculum honest across a busybox version bump: a new flag arrives
+# the curriculum honest across a tool-version bump: a new flag arrives
 # undocumented in both sets, and the build stops until someone decides.
 
 # flags_of CMD -- the flags this build's own --help documents, one per line.
@@ -259,27 +259,6 @@ taught_set() {
 taught_cached() {
 	[ -s "$TMP/taught.all" ] || taught_set > "$TMP/taught.all"
 	cat "$TMP/taught.all"
-}
-
-# refcheck -- the committed ref pages still describe the binary that ships.
-# seed() fills gaps and never overwrites a page (fifteen are improved by
-# hand), so a busybox bump that adds a flag to an EXISTING applet changed
-# nothing in learn/ref and G26 saw nothing to rule on -- "a bump stops the
-# build" was only true of new applets. this reads every applet's live --help
-# through the same flags_of the corpus is measured with and fails on any
-# flag the binary documents that its page does not.
-refcheck() {
-	local a live bad=0 n=0 missing
-	mkdir -p "$TMP/live"
-	for a in $(busybox --list 2>/dev/null | sort); do
-		[ -f "$REF/$(refname "$a")" ] || continue
-		n=$((n + 1))
-		{ busybox "$a" --help 2>&1 || true; } | sed -n '/^Usage:/,$p' > "$TMP/live/$(refname "$a")"
-		missing=$( { (REF="$TMP/live"; flags_of "$a"); flags_of "$a"; flags_of "$a"; } | sort | uniq -u | tr '\n' ' ')
-		[ -z "$missing" ] || { bad=$((bad + 1)); printf 'STALE %s: --help documents %s-- not in learn/ref/%s (re-seed by hand)\n' "$a" "$missing" "$a"; }
-	done
-	printf 'learn: refcheck: %d pages checked against the shipped binary, %d stale\n' "$n" "$bad"
-	[ "$bad" -eq 0 ]
 }
 
 # taught_cmds -- every command some card CLAIMS to teach: the first word of a
@@ -345,7 +324,7 @@ coverage() {
 		awk '{ a[$1] = a[$1] " " $2 } END { for (c in a) print "  " c a[c] }' "$TMP/holes" | sort
 	fi
 	rule
-	note "learn coverage -v lists the holes. learn/skip is where a flag, or a"
+	note "$ME coverage -v lists the holes. the skip file is where a flag, or a"
 	note "whole command as '<cmd> *', is retired on purpose with the reason."
 	[ "$holes" -eq 0 ] && [ "$both" -eq 0 ]
 }
@@ -357,7 +336,7 @@ coverage() {
 #
 # for every question, in every level:
 #   every listed answer is accepted by the grader
-#   the ref: it points at is a command xos actually ships
+#   the ref: it points at is a command this build actually ships
 #   every flag it claims to teach appears in one of its answers AND is
 #     documented in the ref -- so a coverage claim cannot be a lie
 #   every flag any answer USES is documented too, whether it is claimed or not
@@ -707,7 +686,7 @@ st_block() {
 	# learn/skip retired has no business there. later answers are the
 	# grader being generous -- `cp -R` is still right -- and may use one.
 	printf '%s\n' "$Q_ANSWERS" | head -1 | answer_flags | while read -r ac af; do
-		retired "$ac" "$af" && echo "FAIL $lbl: first answer uses $ac $af, retired in learn/skip"
+		retired "$ac" "$af" && echo "FAIL $lbl: first answer uses $ac $af, retired in skip"
 	done > "$TMP/rt.$$" 2>&1
 	if [ -s "$TMP/rt.$$" ]; then cat "$TMP/rt.$$" >&2; bad=$((bad + $(grep -c . "$TMP/rt.$$"))); fi
 	rm -f "$TMP/rt.$$"
@@ -763,7 +742,7 @@ st_block() {
 		printf '%s\n' "$e" | answer_flags | while read -r ac af; do
 			[ -f "$REF/$ac" ] || continue
 			flag_ok "$ac" "$af" || echo "FAIL $lbl: eg: uses $ac $af, undocumented in ref/$ac"
-			retired "$ac" "$af" && echo "FAIL $lbl: eg: uses $ac $af, retired in learn/skip"
+			retired "$ac" "$af" && echo "FAIL $lbl: eg: uses $ac $af, retired in skip"
 		done
 		grep -qxF -- "a: $e" "$LEVELS"/* "$SCENARIOS"/* "$CHAINS" 2>/dev/null \
 			&& echo "FAIL $lbl: eg: is some card's answer: $e"
@@ -822,7 +801,7 @@ st_block() {
 		# so it has to say which.
 		# ...but only where this host's sandbox is the authority on what the
 		# line prints. an answer reading an absolute path reads the BUILD
-		# machine, not the stick, and /proc/cmdline is empty here and the
+		# machine, not the learner's, and /proc/cmdline is empty here and the
 		# whole point there; -user and -group turn on the privilege drop,
 		# which is real under root and absent on a builder. judging those
 		# here would fail cards that are perfectly discriminating in the only
@@ -862,7 +841,7 @@ st_block() {
 # pass/fail. cmp: ref cards are exempt (full-output compare makes every
 # output-changing flag load-bearing already); ungraded cards are exempt (they
 # accept only the spellings listed). run it under a busybox PATH + LEARN_SH so a
-# host run mirrors the image the answers really execute on.
+# host run mirrors the system the answers really execute on.
 necessity() {
 	local id nq i lbl _cA _dg
 	sandbox_build || die "cannot build sandbox at $SANDBOX"

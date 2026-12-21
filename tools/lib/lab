@@ -4,20 +4,22 @@
 # planted secret page and a wordlist, and hands the card the live address through
 # the @url@/@port@/@aurl@/@aport@ tokens (blk_load injects them after render).
 #
-# the servers run OUTSIDE the jail (they only listen on loopback); the jailed
-# nobody answer connects to them -- the jail isolates the filesystem and the uid,
-# not the loopback network, so this composes cleanly with lib/jail.
+# behind the bwrap wall (JAIL_HOST=1) the servers start INSIDE each answer's
+# wall, on its own loopback, at fixed ports (nothing else lives in that
+# network), and die with it -- lab_inside writes the lines that do it. on a
+# carried-tools machine they run outside the jail on the real loopback: that
+# jail isolates the filesystem and the uid, not the network.
 #
-# targets are ALWAYS 127.0.0.1. the whole arsenal rule is one line: only ever aim
+# targets are ALWAYS 127.0.0.1. the whole tools-track rule is one line: only ever aim
 # these at a machine you own; here the only machine in range is this one.
 #
-# python: on a dev host the carried python runs directly; on the stick p3 is
-# noexec so it goes through xexec (LAB_PY can override with the xexec form).
+# python: the first python3 on PATH (LAB_PY overrides, for a machine whose
+# python must be launched some other way).
 LAB_DIR=""; LAB_PORT=""; LAB_APORT=""; LAB_URL=""; LAB_AURL=""; LAB_WEB_PG=""; LAB_AUTH_PG=""
 LAB_PY="${LAB_PY:-}"
 _lab_py() {
 	[ -n "$LAB_PY" ] && { printf '%s' "$LAB_PY"; return; }
-	for c in "$HOME/.local/share/xos-arsenal/python/bin/python3" python3 python; do
+	for c in python3 python; do
 		command -v "$c" >/dev/null 2>&1 && { printf '%s' "$c"; return; }
 		[ -x "$c" ] && { printf '%s' "$c"; return; }
 	done
@@ -32,13 +34,13 @@ _lab_open() {
 socket.create_connection(("127.0.0.1", int(sys.argv[1])), 1).close()' "$1" >/dev/null 2>&1
 }
 _lab_freeport() { p=$1; while _lab_open "$p"; do p=$((p + 1)); done; printf '%s' "$p"; }
-_lab_wait()     { i=0; while [ $i -lt 6 ]; do _lab_open "$1" && return 0; sleep 1; i=$((i + 1)); done; return 1; }
+_lab_wait()     { i=0; while [ $i -lt 10 ]; do _lab_open "$1" && return 0; sleep 1; i=$((i + 1)); done; return 1; }
 
 # lab_seed -- the target tree the web server serves. planted so cards can assert
 # on real findings (a hidden /secret page, known words, a title).
 lab_seed() {
 	[ -n "$LAB_DIR" ] && return 0
-	LAB_DIR=$(mktemp -d "${TMPDIR:-/tmp}/arslab.XXXXXX") || return 1
+	LAB_DIR=$(mktemp -d "${TMP:-${TMPDIR:-/tmp}}/arslab.XXXXXX") || return 1
 	printf '<title>practice site</title><h1>practice site</h1>\n' > "$LAB_DIR/index.html"
 	printf 'you found the hidden page\n'                          > "$LAB_DIR/secret"
 	printf 'admin\nbackup\nsecret\nlogin\nhello\ndemo\n'          > "$LAB_DIR/words.txt"
@@ -63,6 +65,7 @@ lab_web() {
 	[ -n "$LAB_WEB_PG" ] && return 0
 	lab_seed || return 1
 	local py; py=$(_lab_py); [ -n "$py" ] || return 1
+	[ "${JAIL_HOST:-0}" = 1 ] && { LAB_PORT=8000 LAB_URL="http://127.0.0.1:8000" LAB_WEB_PG=inside; return 0; }
 	LAB_PORT=$(_lab_freeport 8000)
 	setsid sh -c "cd '$LAB_DIR' && exec '$py' -m http.server $LAB_PORT --bind 127.0.0.1" >/dev/null 2>&1 &
 	LAB_WEB_PG=$!
@@ -74,6 +77,7 @@ lab_auth() {
 	[ -n "$LAB_AUTH_PG" ] && return 0
 	lab_seed || return 1
 	local py; py=$(_lab_py); [ -n "$py" ] || return 1
+	[ "${JAIL_HOST:-0}" = 1 ] && { LAB_APORT=8100 LAB_AURL="http://127.0.0.1:8100" LAB_AUTH_PG=inside; return 0; }
 	LAB_APORT=$(_lab_freeport 8100)
 	setsid sh -c "exec '$py' '$LAB_DIR/authserver.py' $LAB_APORT" >/dev/null 2>&1 &
 	LAB_AUTH_PG=$!
@@ -91,7 +95,26 @@ lab_ensure() {
 	done
 }
 
+# lab_inside -- the shell lines that stand the asked-for servers up inside a
+# wall and wait (up to 3s, one python) until they answer. nothing when none.
+lab_inside() {
+	local py ports=""
+	[ "$LAB_WEB_PG" = inside ] || [ "$LAB_AUTH_PG" = inside ] || return 0
+	py=$(_lab_py)
+	if [ "$LAB_WEB_PG" = inside ]; then
+		printf "( cd '%s' && exec '%s' -m http.server %s --bind 127.0.0.1 ) >/dev/null 2>&1 &\n" "$LAB_DIR" "$py" "$LAB_PORT"
+		ports="$ports $LAB_PORT"
+	fi
+	if [ "$LAB_AUTH_PG" = inside ]; then
+		printf "'%s' '%s/authserver.py' %s >/dev/null 2>&1 &\n" "$py" "$LAB_DIR" "$LAB_APORT"
+		ports="$ports $LAB_APORT"
+	fi
+	printf "'%s' -c 'import socket, sys, time\nend = time.time() + 10\nfor p in sys.argv[1:]:\n    while True:\n        try: socket.create_connection((\"127.0.0.1\", int(p)), 1).close(); break\n        except OSError:\n            if time.time() > end: sys.exit(1)\n            time.sleep(0.02)'%s\n" "$py" "$ports"
+}
+
 lab_down() {
+	[ "$LAB_WEB_PG" = inside ] && LAB_WEB_PG=""
+	[ "$LAB_AUTH_PG" = inside ] && LAB_AUTH_PG=""
 	for pg in $LAB_WEB_PG $LAB_AUTH_PG; do kill -TERM "-$pg" 2>/dev/null; kill -TERM "$pg" 2>/dev/null; done
 	[ -n "$LAB_PORT" ]  && pkill -f "http.server $LAB_PORT" 2>/dev/null
 	[ -n "$LAB_DIR" ]   && rm -rf "$LAB_DIR" 2>/dev/null

@@ -23,11 +23,33 @@ DROP="" WALL_KIND=none WALL_I=""
 # _wall_write FILE EXTRA -- one small script per mode, so every caller keeps its
 # plain `$DROP cmd` shape and no path is ever word-split: the binds are fixed
 # here, quoted, once.
+# /tmp is a fresh empty one, writable like on any machine; home is empty too.
 _wall_write() {
 	{ echo '#!/bin/sh'
-	  printf 'exec bwrap --ro-bind / / --tmpfs %s --ro-bind %s %s --bind %s %s --dev /dev --proc /proc --unshare-all --die-with-parent %s -- "$@"\n' \
-		"'$HOME'" "'$ROOT'" "'$ROOT'" "'$TMP'" "'$TMP'" "$2"
+	  printf 'exec bwrap --ro-bind / / --tmpfs /tmp --tmpfs %s --ro-bind %s %s --bind %s %s --dev /dev --proc /proc' \
+		"'$HOME'" "'$ROOT'" "'$ROOT'" "'$TMP'" "'$TMP'"
+	  # a tool dir that lives under /tmp (a test's busybox, an unpacked shell)
+	  # would vanish under the fresh /tmp: carry those across, read-only.
+	  local _d _ifs=$IFS; IFS=:
+	  for _d in $PATH ${LEARN_SH:+${LEARN_SH%/*}}; do
+		case "$_d" in /tmp/*[!/]*) case "$_d" in *"'"*) ;; *) printf " --ro-bind-try '%s' '%s'" "$_d" "$_d" ;; esac ;; esac
+	  done; IFS=$_ifs
+	  # a made-up identity: inside, you are `sandbox` on host `sandbox`, and the
+	  # kernel line is a stock one. nothing an answer prints can show your real
+	  # name, your machine's name or your disks -- a screen that is being shared
+	  # or streamed stays yours.
+	  printf ' --ro-bind %s /etc/passwd --ro-bind %s /etc/group --ro-bind %s /etc/hostname --ro-bind %s /proc/cmdline --hostname sandbox' \
+		"'$TMP/.etc/passwd'" "'$TMP/.etc/group'" "'$TMP/.etc/hostname'" "'$TMP/.etc/cmdline'"
+	  printf ' --unshare-all --die-with-parent %s -- "$@"\n' "$2"
 	} > "$1" && chmod 0700 "$1"
+}
+_wall_etc() {
+	local u g; u=$(id -u) g=$(id -g)
+	mkdir -p "$TMP/.etc" || return 1
+	printf 'root:x:0:0:root:/root:/bin/sh\nsandbox:x:%s:%s:sandbox:/home/sandbox:/bin/sh\nnobody:x:65534:65534:nobody:/:/bin/false\n' "$u" "$g" > "$TMP/.etc/passwd"
+	printf 'root:x:0:\nsandbox:x:%s:\nnobody:x:65534:\n' "$g" > "$TMP/.etc/group"
+	echo sandbox > "$TMP/.etc/hostname"
+	echo 'BOOT_IMAGE=/boot/vmlinuz root=/dev/sda2 rw quiet' > "$TMP/.etc/cmdline"
 }
 
 # LEARN_WALL=bwrap|nobody|none pins one (a test, or a machine that needs it)
@@ -38,7 +60,7 @@ case "${LEARN_WALL:-auto}" in
 		   && bwrap --ro-bind / / --unshare-all --die-with-parent true 2>/dev/null; then
 			# --new-session for answers: no ioctl back into your terminal. the
 			# playground keeps the terminal, or it would have no job control.
-			_wall_write "$TMP/.wall" "--new-session" \
+			_wall_etc && _wall_write "$TMP/.wall" "--new-session" \
 			  && _wall_write "$TMP/.wall-i" "" \
 			  && DROP="$TMP/.wall" WALL_I="$TMP/.wall-i" WALL_KIND=bwrap
 		fi ;; esac ;;

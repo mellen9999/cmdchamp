@@ -585,7 +585,7 @@ setup_budget_under() {
 #
 # cmp: ref grades by running the first listed answer and comparing the
 # learner's output to it. that is only sound when the two runs see the same
-# world. reading the image's own files is fine -- they are read-only and
+# world. reading the system's own files is fine -- they are read-only and
 # identical on every boot -- but a command whose output changes between two
 # consecutive runs makes the gate fail at random, on a busy machine, hours
 # after the change that "caused" it. this has bitten twice: a mount-option
@@ -748,7 +748,7 @@ foldcollide() {
 		"$LEVELS"/* "$SCENARIOS"/* "$CHAINS" 2>/dev/null | sort -u > "$TMP/fold.raw"
 	cut -f2 "$TMP/fold.raw" | flagnorm > "$TMP/fold.key"
 	# awk, not paste: paste is not a shipped applet either, and lib/lint ships
-	# on the image the same as everything else in lib/.
+	# with the build the same as everything else in lib/.
 	awk 'NR == FNR { k[FNR] = $0; next } { print k[FNR] "\t" $0 }' \
 		"$TMP/fold.key" "$TMP/fold.raw" | sort | awk -F'\t' '
 		{ key = $1; card = $2; ans = $3
@@ -973,7 +973,7 @@ unmarked_literal() {
 		# blank out every span that already carries a mark, leaving its width
 		# so nothing on either side fuses into a word it is not part of.
 		# busybox awk has no %*s, and the host awk this was written under
-		# does: mask() died on its first card, on the image, and the gate
+		# does: mask() died on its first card, on a busybox-only machine, and the gate
 		# went quiet for two days with its complaint in /dev/null.
 		function sp(n,   s) { s = ""; while (length(s) < n) s = s " "; return s }
 		function mask(t,   out, p, e) {
@@ -1115,4 +1115,30 @@ unmarked_name() {
 		inblk && /^q: / && q == "" { q = substr($0, 4); ql = FNR }
 		END { flush() }
 	' "$@" 2>/dev/null
+}
+
+# lint_words -- no line a learner can read names a machine they may not have.
+# the corpus was written for one distribution and is read on every other; a
+# card that says "busybox prints" teaches a stranger about a tool they will
+# never run. code comments are free to say what they like: only the fields a
+# person sees are read here. a hit prints file:line and fails.
+LINT_WORDS='xos|busybox|xexec|the stick|the fort|the vault|the arsenal|p3|titan|this image|the image'
+lint_words() {
+	local hits
+	hits=$( {
+		# corpus files: every field is something a person reads
+		grep -n -i -E -- "\\b($LINT_WORDS)\\b|\\bash\\b" \
+			"$ROOT"/levels/* "$ROOT"/scenarios/* "$ROOT"/projects/* "$ROOT"/c/* \
+			"$ROOT"/ref/* "$ROOT"/chains "$ROOT"/vs "$ROOT"/acts "$ROOT"/phrases \
+			"$ROOT"/tools/levels/* "$ROOT"/tools/ref/* "$ROOT"/tools/phrases 2>/dev/null
+		# ledgers whose rows carry a reason a person can read; their # header is notes
+		grep -n -i -E -- "\\b($LINT_WORDS)\\b|\\bash\\b" "$ROOT"/bashisms "$ROOT"/skip 2>/dev/null | grep -v ':[0-9]*:#'
+		# the engine's own strings: quoted text on lines that print
+		grep -n -i -E -- "\\b($LINT_WORDS)\\b" "$ROOT"/learn "$ROOT"/lib/* "$ROOT"/tools/learn 2>/dev/null | grep -v "^$ROOT/lib/selftest:" \
+			| grep -v -E ':[0-9]+:[[:space:]]*#' | grep -E '(note|no|ok|say|hdr|die|echo|printf) .*"'
+	} | sed "s|^$ROOT/||")
+	[ -z "$hits" ] && return 0
+	printf '%s\n' "$hits" | sed 's/^/  /' >&2
+	printf 'learn: lint: %s line(s) name a machine the learner may not have\n' "$(printf '%s\n' "$hits" | grep -c .)" >&2
+	return 1
 }
