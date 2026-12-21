@@ -4,22 +4,26 @@ flavor: Every privilege is a door I already opened.
 brief: A disk is a blank notebook; a filesystem is the ruled pages and index you
 brief: write onto it; mounting opens it at a folder so its files show up there.
 brief: Every /dev name in this level is an example: look with `lsblk` first, and
-brief: never format a disk you have not named out loud. The host's own drives are
-brief: invisible here (no NVMe or SATA drivers); the boot stick and USB show.
-brief: Looking: `lsblk` lists devices, `blkid` names each filesystem and its uuid,
-brief: `findfs` turns a `UUID=` back into a device, `blockdev` asks a device its
-brief: size, `df` how full a mount is, `du` what a directory costs (`-s` totals).
+brief: never format a disk you have not named out loud. Your own system disk is
+brief: usually /dev/sda or /dev/nvme0n1; every card here uses /dev/sdb.
+brief: Looking: `lsblk` draws the devices as a tree (``lsblk -o NAME,SIZE`` picks
+brief: the columns), `blkid` names each filesystem and its uuid, `findmnt` shows
+brief: what is mounted where, `findfs` turns a ``UUID=`` back into a device,
+brief: `blockdev` asks a device its size, `df` how full a mount is (``df -h /home``),
+brief: `du` what a directory costs (``du -sh ~/Music``; `-s` totals it).
 brief: Making: `fdisk` edits the partition table, `partprobe` re-reads it, `mkdosfs`
 brief: and `mke2fs` write a fat or ext filesystem, `losetup` turns a file into a
 brief: device. Attaching: `mount`, `mountpoint` tests a path, `sync` forces writes
 brief: out, `umount` detaches. `chroot` runs a command inside a mounted tree,
 brief: `blkdiscard` makes a device forget everything, `flock FILE CMD` runs CMD
 brief: holding FILE's lock (``-n``: fail at once if it is taken).
-brief: `mount -o` takes a comma list: ``ro`` read-only, ``nosuid``, ``nodev``, ``noexec``;
-brief: `-r` is ``-o ro``, `-t TYPE` names the filesystem, ``-o loop`` mounts an image.
+brief: `mount -o` takes a comma list: ``ro`` read-only, ``nosuid``, ``nodev``,
+brief: ``noexec``; `-r` is ``-o ro``, `-t TYPE` names the filesystem, ``-o loop``
+brief: mounts an image file.
 brief: `cryptsetup luksFormat DEV` makes a locked box (erases DEV); `open DEV NAME`
 brief: unlocks it as ``/dev/mapper/NAME``, `close NAME` locks it, `status` and
-brief: `luksDump` inspect it; luksFormat takes ``--type luks2``, ``--integrity`` and kin.
+brief: `luksDump` inspect it; luksFormat takes ``--type luks2``, ``--integrity``
+brief: and kin. Most of this needs root, so these cards check what you type.
 ---
 q: {how full are this machine's disks -- show free space on each filesystem|how much free space is left on the mounted filesystems|report the free space on every mounted filesystem}
 a: df
@@ -30,7 +34,7 @@ hint: df alone reports every mounted filesystem, one line each
 ---
 q: %show% free space in a human readable form, with `df`
 a: df -h
-eg: df -h /state
+eg: df -h /home
 out: [0-9]+\.[0-9]+[KMGT]
 ref: df
 teach: df -h
@@ -47,15 +51,15 @@ hint: -i swaps the space columns for inode counts and percent-used
 ---
 q: mounted filesystems -- %show% free space, type in a column, with `df`
 a: df -T
-eg: df -T /state
+eg: df -T /home
 out: Filesystem +Type
 ref: df
 teach: df -T
 hint: -T adds a column naming each filesystem's type
 ---
-q: is the read-only root full -- %show% free space for ``squashfs``, with `df`
-a: df -t squashfs
-eg: df -t vfat
+q: only the ram-backed mounts -- %show% free space for ``tmpfs``, with `df`
+a: df -t tmpfs
+eg: df -t ext4
 why: live-hw
 ref: df
 teach: df -t
@@ -122,8 +126,9 @@ ref: blkid
 teach: blkid
 hint: blkid reads filesystem superblocks for uuid, label and type -- no mount needed
 ---
-q: %find% which device holds the filesystem XOS-ROOT, with `findfs`
-a: findfs LABEL=XOS-ROOT
+q: %find% which device holds the filesystem labelled ``backup``, with `findfs`
+a: findfs LABEL=backup
+eg: findfs LABEL=photos
 why: root
 ref: findfs
 teach: findfs
@@ -217,7 +222,7 @@ eg: losetup -o 2097152 -f evidence.img
 why: root
 ref: losetup
 teach: losetup -o
-hint: -o takes a byte offset into the image to start the mapping at
+hint: -o takes a byte offset into the file to start the mapping at
 ---
 q: {attach ``disk.img`` with `losetup`, scanning it for partitions|loop-attach ``disk.img`` with `losetup`, having it scanned for partitions|attach ``disk.img`` with `losetup`, exposing any partitions it contains}
 a: losetup -P -f disk.img
@@ -225,35 +230,35 @@ eg: losetup -P -f evidence.img
 why: root
 ref: losetup
 teach: losetup -P
-hint: -P scans the attached image for a partition table
+hint: -P scans the attached file for a partition table
 ---
-q: you don't know how ``/dev/sda`` is carved up -- %list% its table, with `fdisk`
-a: fdisk -l /dev/sda
-eg: fdisk -l /dev/sdb
+q: you don't know how ``/dev/sdb`` is carved up -- %list% its table, with `fdisk`
+a: fdisk -l /dev/sdb
+eg: fdisk -l /dev/sdc
 why: root
 ref: fdisk
 teach: fdisk -l
 hint: -l just lists the partition table, no interactive prompt
 ---
-q: {you need ``/dev/sda``'s exact size before imaging -- `blockdev`, in bytes|with `blockdev`, what is the size of ``/dev/sda``, in bytes|find the exact byte size of ``/dev/sda``, with `blockdev`}
-a: blockdev --getsize64 /dev/sda
-eg: blockdev --getsize64 /dev/sdb
+q: {you need ``/dev/sdb``'s exact size before imaging -- `blockdev`, in bytes|with `blockdev`, what is the size of ``/dev/sdb``, in bytes|find the exact byte size of ``/dev/sdb``, with `blockdev`}
+a: blockdev --getsize64 /dev/sdb
+eg: blockdev --getsize64 /dev/sdc
 why: root
 ref: blockdev
 teach: blockdev --getsize64
 hint: --getsize64 reports the size in bytes, not sectors
 ---
-q: {mark ``/dev/sda`` read-only at the block layer, with `blockdev`|with `blockdev`, flip ``/dev/sda`` read-only below the filesystem|set the block-level read-only flag on ``/dev/sda``, `blockdev`}
-a: blockdev --setro /dev/sda
-eg: blockdev --setro /dev/sdb
+q: {mark ``/dev/sdb`` read-only at the block layer, with `blockdev`|with `blockdev`, flip ``/dev/sdb`` read-only below the filesystem|set the block-level read-only flag on ``/dev/sdb``, `blockdev`}
+a: blockdev --setro /dev/sdb
+eg: blockdev --setro /dev/sdc
 why: root
 ref: blockdev
 teach: blockdev --setro
 hint: --setro flips the read-only flag at the block layer, below any filesystem
 ---
-q: {confirm the read-only flag on ``/dev/sda`` stuck, with `blockdev`|with `blockdev`, check whether ``/dev/sda``'s read-only flag is set|is ``/dev/sda`` read-only at the block layer, with `blockdev`}
-a: blockdev --getro /dev/sda
-eg: blockdev --getro /dev/sdb
+q: {confirm the read-only flag on ``/dev/sdb`` stuck, with `blockdev`|with `blockdev`, check whether ``/dev/sdb``'s read-only flag is set|is ``/dev/sdb`` read-only at the block layer, with `blockdev`}
+a: blockdev --getro /dev/sdb
+eg: blockdev --getro /dev/sdc
 why: root
 ref: blockdev
 teach: blockdev --getro
@@ -293,94 +298,93 @@ ref: flock
 teach: flock -s
 hint: -s takes a shared lock, which can coexist with other shared locks
 ---
-setup: p3 is the state partition -- the only thing on this stick that survives
-setup: a reboot, and the only place a key can live -- it is encrypted, and
+setup: this partition holds keys and nothing else -- it is encrypted, and
 setup: also authenticated, which is a different property and the harder one
-q: {format ``/dev/sda3`` as LUKS2 with `cryptsetup`, ``hmac-sha256`` integrity|make ``/dev/sda3`` LUKS2 via `cryptsetup`, tamper-proofed by ``hmac-sha256``|``/dev/sda3`` needs an authenticated LUKS2 header -- `cryptsetup`, ``hmac-sha256``}
-a: cryptsetup luksFormat --type luks2 --integrity hmac-sha256 /dev/sda3
-a: cryptsetup luksFormat --integrity hmac-sha256 --type luks2 /dev/sda3
-eg: cryptsetup luksFormat --type luks2 --integrity hmac-sha256 /dev/sdb2
+q: {format ``/dev/sdb2`` as LUKS2 with `cryptsetup`, ``hmac-sha256`` integrity|make ``/dev/sdb2`` LUKS2 via `cryptsetup`, tamper-proofed by ``hmac-sha256``|``/dev/sdb2`` needs an authenticated LUKS2 header -- `cryptsetup`, ``hmac-sha256``}
+a: cryptsetup luksFormat --type luks2 --integrity hmac-sha256 /dev/sdb2
+a: cryptsetup luksFormat --integrity hmac-sha256 --type luks2 /dev/sdb2
+eg: cryptsetup luksFormat --type luks2 --integrity hmac-sha256 /dev/sdc2
 why: root
 ref: cryptsetup
 teach: cryptsetup --type
 teach: cryptsetup --integrity
 hint: --type luks2 picks the format, --integrity hmac-sha256 adds tamper detection: encryption stops them reading it, integrity stops them changing it
 ---
-q: {unlock ``/dev/sda3`` and expose it as ``/dev/mapper/state``|`open` ``/dev/sda3`` and map it as ``/dev/mapper/state``|decrypt ``/dev/sda3``, exposing it under ``/dev/mapper`` as ``state``}
-a: cryptsetup open /dev/sda3 state
+q: {unlock ``/dev/sdb2`` and expose it as ``/dev/mapper/crypt``|`open` ``/dev/sdb2`` and map it as ``/dev/mapper/crypt``|decrypt ``/dev/sdb2``, exposing it under ``/dev/mapper`` as ``crypt``}
+a: cryptsetup open /dev/sdb2 crypt
 why: root
 ref: cryptsetup
 teach: cryptsetup
 hint: open maps the decrypted device under /dev/mapper by the name you give
 ---
-q: {unlock ``/dev/sda3`` as ``state`` with `cryptsetup`, allowing no writes|with `cryptsetup`, `open` ``/dev/sda3`` read-only as ``state``, no writes|decrypt ``/dev/sda3`` as ``state`` with `cryptsetup`, permitting no writes}
-a: cryptsetup open --readonly /dev/sda3 state
-eg: cryptsetup open --readonly /dev/sdb2 vault
+q: {unlock ``/dev/sdb2`` as ``crypt`` with `cryptsetup`, allowing no writes|with `cryptsetup`, `open` ``/dev/sdb2`` read-only as ``crypt``, no writes|decrypt ``/dev/sdb2`` as ``crypt`` with `cryptsetup`, permitting no writes}
+a: cryptsetup open --readonly /dev/sdb2 crypt
+eg: cryptsetup open --readonly /dev/sdc2 backup
 why: root
 ref: cryptsetup
 teach: cryptsetup --readonly
 hint: cryptsetup open --readonly maps the device, no writes through it
 ---
-q: {lock ``/dev/sda3`` again by removing the ``state`` mapping|`close` the ``state`` mapping and re-lock the device|tear down ``/dev/mapper/state`` and lock ``/dev/sda3`` again}
-a: cryptsetup close state
+q: {lock ``/dev/sdb2`` again by removing the ``crypt`` mapping|`close` the ``crypt`` mapping and re-lock the device|tear down ``/dev/mapper/crypt`` and lock ``/dev/sdb2`` again}
+a: cryptsetup close crypt
 why: root
 ref: cryptsetup
 teach: cryptsetup
 hint: close tears down the /dev/mapper entry and re-locks the device
 ---
-q: {is ``state`` currently open, and with what cipher|check whether ``state`` is open, and which cipher it is using|report ``state``'s current `status` and cipher}
-a: cryptsetup status state
+q: {is ``crypt`` currently open, and with what cipher|check whether ``crypt`` is open, and which cipher it is using|report ``crypt``'s current `status` and cipher}
+a: cryptsetup status crypt
 why: root
 ref: cryptsetup
 teach: cryptsetup
 hint: status reports whether it's active and which cipher it's using
 ---
-q: %show% the LUKS header of ``/dev/sda3``, with `cryptsetup`
-a: cryptsetup luksDump /dev/sda3
+q: %show% the LUKS header of ``/dev/sdb2``, with `cryptsetup`
+a: cryptsetup luksDump /dev/sdb2
 why: root
 ref: cryptsetup
 teach: cryptsetup
 hint: luksDump reads the header itself -- it never touches the encrypted data
 ---
 setup: cryptsetup's default cipher can change between versions, and whatever unlocks this later has to match exactly
-q: {format ``/dev/sda3`` with `cryptsetup`, naming ``aes-xts-plain64`` cipher|with `cryptsetup`, format ``/dev/sda3`` with ``aes-xts-plain64``, not default|choose ``aes-xts-plain64`` yourself, formatting ``/dev/sda3``, `cryptsetup`}
-a: cryptsetup luksFormat --cipher aes-xts-plain64 /dev/sda3
-eg: cryptsetup luksFormat --cipher aes-xts-plain64 /dev/sdb2
+q: {format ``/dev/sdb2`` with `cryptsetup`, naming ``aes-xts-plain64`` cipher|with `cryptsetup`, format ``/dev/sdb2`` with ``aes-xts-plain64``, not default|choose ``aes-xts-plain64`` yourself, formatting ``/dev/sdb2``, `cryptsetup`}
+a: cryptsetup luksFormat --cipher aes-xts-plain64 /dev/sdb2
+eg: cryptsetup luksFormat --cipher aes-xts-plain64 /dev/sdc2
 why: root
 ref: cryptsetup
 teach: cryptsetup --cipher
 hint: --cipher names the cipher instead of taking cryptsetup's default
 ---
 setup: xts splits the key across two sub-ciphers, so a 256 bit cipher takes a 512 bit key
-q: {format ``/dev/sda3`` with a ``512`` bit key, with `cryptsetup`|a ``512`` bit key on a newly formatted ``/dev/sda3``, via `cryptsetup`|choose a ``512`` bit key formatting ``/dev/sda3``, with `cryptsetup`}
-a: cryptsetup luksFormat --key-size 512 /dev/sda3
-eg: cryptsetup luksFormat --key-size 256 /dev/sdb2
+q: {format ``/dev/sdb2`` with a ``512`` bit key, with `cryptsetup`|a ``512`` bit key on a newly formatted ``/dev/sdb2``, via `cryptsetup`|choose a ``512`` bit key formatting ``/dev/sdb2``, with `cryptsetup`}
+a: cryptsetup luksFormat --key-size 512 /dev/sdb2
+eg: cryptsetup luksFormat --key-size 256 /dev/sdc2
 why: root
 ref: cryptsetup
 teach: cryptsetup --key-size
 hint: --key-size is in bits, and must match what the cipher supports
 ---
-setup: argon2id needs more memory to derive the key than this device can spare
-q: {format ``/dev/sda3`` with `cryptsetup`, choosing ``pbkdf2`` over argon2id|with `cryptsetup`, format ``/dev/sda3`` with ``pbkdf2``, not argon2id|swap ``/dev/sda3``'s key derivation to ``pbkdf2``, with `cryptsetup`}
-a: cryptsetup luksFormat --pbkdf pbkdf2 /dev/sda3
-eg: cryptsetup luksFormat --pbkdf argon2id /dev/sdb2
+setup: argon2id needs more memory to derive the key than this old device can spare
+q: {format ``/dev/sdb2`` with `cryptsetup`, choosing ``pbkdf2`` over argon2id|with `cryptsetup`, format ``/dev/sdb2`` with ``pbkdf2``, not argon2id|swap ``/dev/sdb2``'s key derivation to ``pbkdf2``, with `cryptsetup`}
+a: cryptsetup luksFormat --pbkdf pbkdf2 /dev/sdb2
+eg: cryptsetup luksFormat --pbkdf argon2id /dev/sdc2
 why: root
 ref: cryptsetup
 teach: cryptsetup --pbkdf
 hint: --pbkdf picks the key derivation function used to slow down password guessing
 ---
-q: {format ``/dev/sda3`` with no prompt, for a script, with `cryptsetup`|with `cryptsetup`, format ``/dev/sda3`` with no confirmation, scripted|skip the are-you-sure prompt, formatting ``/dev/sda3``, `cryptsetup`}
-a: cryptsetup luksFormat --batch-mode /dev/sda3
-eg: cryptsetup luksFormat --batch-mode /dev/sdb2
+q: {format ``/dev/sdb2`` with no prompt, for a script, with `cryptsetup`|with `cryptsetup`, format ``/dev/sdb2`` with no confirmation, scripted|skip the are-you-sure prompt, formatting ``/dev/sdb2``, `cryptsetup`}
+a: cryptsetup luksFormat --batch-mode /dev/sdb2
+eg: cryptsetup luksFormat --batch-mode /dev/sdc2
 why: root
 ref: cryptsetup
 teach: cryptsetup --batch-mode
 hint: --batch-mode skips the are-you-sure prompt, for scripting
 ---
-setup: /state is yours, but nothing stored on it is ever meant to run
-q: {`mount` ``/dev/mapper/state`` at ``/state`` -- no setuid, no device nodes, no exec|`mount` the unlocked state device at ``/state``: nosuid, nodev, noexec|`mount` ``/dev/mapper/state`` at ``/state`` with nosuid, nodev and noexec}
-a: mount -o nosuid,nodev,noexec /dev/mapper/state /state
-a: mount -o noexec,nodev,nosuid /dev/mapper/state /state
+setup: /crypt is yours, but nothing stored on it is ever meant to run
+q: {`mount` ``/dev/mapper/crypt`` at ``/crypt`` -- no setuid, no device nodes, no exec|`mount` the unlocked crypt device at ``/crypt``: nosuid, nodev, noexec|`mount` ``/dev/mapper/crypt`` at ``/crypt`` with nosuid, nodev and noexec}
+a: mount -o nosuid,nodev,noexec /dev/mapper/crypt /crypt
+a: mount -o noexec,nodev,nosuid /dev/mapper/crypt /crypt
 why: root
 ref: mount
 teach: mount -o
@@ -389,7 +393,7 @@ hint: same nosuid,nodev,noexec trio, now applied to the decrypted volume
 setup: a disk someone hands you is untrusted input, and a filesystem driver is
 setup: a parser that runs it in your kernel -- the safest read of a disk you
 setup: don't trust is dd at the block level, where no parser runs at all
-q: {image @txt@ (standing in for ``/dev/sda``) to ``disk.img``, byte for byte|make an image of @txt@ (stands in for ``/dev/sda``) as ``disk.img``|read @txt@ (it stands in for ``/dev/sda``) block by block into ``disk.img``}
+q: {image @txt@ (standing in for ``/dev/sdb``) to ``disk.img``, byte for byte|make an image of @txt@ (stands in for ``/dev/sdb``) as ``disk.img``|read @txt@ (it stands in for ``/dev/sdb``) block by block into ``disk.img``}
 a: dd if=@txt@ of=disk.img
 state: exists:disk.img
 ref: dd
@@ -397,37 +401,37 @@ teach: dd
 hint: no mount, no parser -- just the bytes. this is the forensically safe read
 ---
 setup: untrusted media goes at /mnt with ro,nosuid,nodev,noexec
-q: {`mount` fat32 stick ``/dev/sda1`` at ``/mnt`` read-only, nosuid, nodev, noexec|`mount` ``/dev/sda1`` on ``/mnt`` as untrusted fat32 media: ro, nosuid, nodev, noexec|`mount` the fat32 volume ``/dev/sda1`` under ``/mnt``: ``ro,nosuid,nodev,noexec``}
-a: mount -t vfat -o ro,nosuid,nodev,noexec /dev/sda1 /mnt
-a: mount -t vfat -r -o nosuid,nodev,noexec /dev/sda1 /mnt
-a: mount -t vfat -r -o noexec,nodev,nosuid /dev/sda1 /mnt
-a: mount -t vfat -o noexec,nodev,nosuid,ro /dev/sda1 /mnt
+q: {`mount` fat32 drive ``/dev/sdb1`` at ``/mnt`` read-only, nosuid, nodev, noexec|`mount` ``/dev/sdb1`` on ``/mnt`` as untrusted fat32 media: ro, nosuid, nodev, noexec|`mount` the fat32 volume ``/dev/sdb1`` under ``/mnt``: ``ro,nosuid,nodev,noexec``}
+a: mount -t vfat -o ro,nosuid,nodev,noexec /dev/sdb1 /mnt
+a: mount -t vfat -r -o nosuid,nodev,noexec /dev/sdb1 /mnt
+a: mount -t vfat -r -o noexec,nodev,nosuid /dev/sdb1 /mnt
+a: mount -t vfat -o noexec,nodev,nosuid,ro /dev/sdb1 /mnt
 why: root
 ref: mount
 teach: mount -t
 hint: ro, and noexec, because you do not trust what is on it
 ---
 setup: untrusted media goes at /mnt with ro,nosuid,nodev,noexec
-q: {`mount` ``exfat`` card ``/dev/sda1`` at ``/mnt`` read-only, nosuid, nodev, noexec|`mount` ``/dev/sda1`` on ``/mnt`` as untrusted ``exfat`` media: ro, nosuid, nodev, noexec|`mount` the ``exfat`` volume ``/dev/sda1`` under ``/mnt``: ``ro,nosuid,nodev,noexec``}
-a: mount -t exfat -o ro,nosuid,nodev,noexec /dev/sda1 /mnt
-a: mount -t exfat -r -o nosuid,nodev,noexec /dev/sda1 /mnt
-a: mount -t exfat -r -o noexec,nodev,nosuid /dev/sda1 /mnt
-a: mount -t exfat -o noexec,nodev,nosuid,ro /dev/sda1 /mnt
+q: {`mount` ``exfat`` card ``/dev/sdb1`` at ``/mnt`` read-only, nosuid, nodev, noexec|`mount` ``/dev/sdb1`` on ``/mnt`` as untrusted ``exfat`` media: ro, nosuid, nodev, noexec|`mount` the ``exfat`` volume ``/dev/sdb1`` under ``/mnt``: ``ro,nosuid,nodev,noexec``}
+a: mount -t exfat -o ro,nosuid,nodev,noexec /dev/sdb1 /mnt
+a: mount -t exfat -r -o nosuid,nodev,noexec /dev/sdb1 /mnt
+a: mount -t exfat -r -o noexec,nodev,nosuid /dev/sdb1 /mnt
+a: mount -t exfat -o noexec,nodev,nosuid,ro /dev/sdb1 /mnt
 why: root
 ref: mount
 teach: mount -t
 hint: same ro,nosuid,nodev,noexec pattern, this time for exfat
 ---
 setup: untrusted media goes at /mnt with ro,nosuid,nodev,noexec
-q: {`mount` ``ntfs3`` disk ``/dev/sda2`` at ``/mnt`` read-only, nosuid, nodev, noexec|`mount` ``/dev/sda2`` on ``/mnt`` as untrusted ``ntfs3`` media: ro, nosuid, nodev, noexec|`mount` the ``ntfs3`` volume ``/dev/sda2`` under ``/mnt``: ``ro,nosuid,nodev,noexec``}
-a: mount -t ntfs3 -o ro,nosuid,nodev,noexec /dev/sda2 /mnt
-a: mount -t ntfs3 -r -o nosuid,nodev,noexec /dev/sda2 /mnt
-a: mount -t ntfs3 -r -o noexec,nodev,nosuid /dev/sda2 /mnt
-a: mount -t ntfs3 -o noexec,nodev,nosuid,ro /dev/sda2 /mnt
+q: {`mount` ``ntfs3`` disk ``/dev/sdb2`` at ``/mnt`` read-only, nosuid, nodev, noexec|`mount` ``/dev/sdb2`` on ``/mnt`` as untrusted ``ntfs3`` media: ro, nosuid, nodev, noexec|`mount` the ``ntfs3`` volume ``/dev/sdb2`` under ``/mnt``: ``ro,nosuid,nodev,noexec``}
+a: mount -t ntfs3 -o ro,nosuid,nodev,noexec /dev/sdb2 /mnt
+a: mount -t ntfs3 -r -o nosuid,nodev,noexec /dev/sdb2 /mnt
+a: mount -t ntfs3 -r -o noexec,nodev,nosuid /dev/sdb2 /mnt
+a: mount -t ntfs3 -o noexec,nodev,nosuid,ro /dev/sdb2 /mnt
 why: root
 ref: mount
 teach: mount -t
-hint: read only -- xos will not write ntfs, by design
+hint: read only: a disk from another os may be marked dirty, and a write would make it worse
 ---
 setup: image.iso is an iso9660 image; mount it at /mnt.
 q: {loop-mount ``image.iso`` read-only, without burning it|`mount` ``image.iso`` read-only at ``/mnt`` through a loop device|attach ``image.iso`` at ``/mnt`` as a read-only loop `mount`}
@@ -437,26 +441,26 @@ a: mount -r -t iso9660 -o loop image.iso /mnt
 why: root
 ref: mount
 teach: mount -t
-hint: -o ro,loop (read-only + loop device) reads the iso straight off the image file, no burn needed
+hint: -o ro,loop (read-only + loop device) reads the iso straight off the file, no burn needed
 ---
-q: keys need a home -- %make% an ext filesystem on ``/dev/mapper/state``
-a: mke2fs /dev/mapper/state
+q: keys need a home -- %make% an ext filesystem on ``/dev/mapper/crypt``
+a: mke2fs /dev/mapper/crypt
 why: root
 ref: mke2fs
 teach: mke2fs
 hint: mke2fs with no flags builds an ext2 filesystem by default
 ---
 setup: you are formatting an image file, and mke2fs only writes onto real disks unless forced
-q: %make% an ext filesystem on ``/dev/mapper/state``, with `mke2fs`
-a: mke2fs -F /dev/mapper/state
+q: %make% an ext filesystem on ``/dev/mapper/crypt``, with `mke2fs`
+a: mke2fs -F /dev/mapper/crypt
 eg: mke2fs -F /dev/mapper/backup
 why: root
 ref: mke2fs
 teach: mke2fs -F
 hint: -F forces it onto something that is not a block device, like an image file; it never asks
 ---
-q: %make% an ext filesystem on ``/dev/mapper/state`` labelled ``data``, with `mke2fs`
-a: mke2fs -L data /dev/mapper/state
+q: %make% an ext filesystem on ``/dev/mapper/crypt`` labelled ``data``, with `mke2fs`
+a: mke2fs -L data /dev/mapper/crypt
 eg: mke2fs -L backup /dev/mapper/backup
 why: root
 ref: mke2fs
@@ -464,24 +468,24 @@ teach: mke2fs -L
 hint: -L sets the filesystem's volume label
 ---
 setup: ext reserves a slice of every filesystem for root to log in when it's full -- nothing here ever needs that margin
-q: {make ``/dev/mapper/state``'s filesystem with `mke2fs`, no admin space|with `mke2fs`, reserve zero blocks for admin on ``/dev/mapper/state``|build ``/dev/mapper/state``'s filesystem with `mke2fs`, none for root}
-a: mke2fs -m 0 /dev/mapper/state
+q: {make ``/dev/mapper/crypt``'s filesystem with `mke2fs`, no admin space|with `mke2fs`, reserve zero blocks for admin on ``/dev/mapper/crypt``|build ``/dev/mapper/crypt``'s filesystem with `mke2fs`, none for root}
+a: mke2fs -m 0 /dev/mapper/crypt
 eg: mke2fs -m 1 /dev/mapper/backup
 why: root
 ref: mke2fs
 teach: mke2fs -m
 hint: -m sets the percent reserved for root; 0 reserves nothing
 ---
-q: {format the usb partition ``/dev/sda1`` as fat32|make a fat32 filesystem on ``/dev/sda1``|turn the usb partition ``/dev/sda1`` into fat32}
-a: mkdosfs /dev/sda1
+q: {format the usb partition ``/dev/sdb1`` as fat32|make a fat32 filesystem on ``/dev/sdb1``|turn the usb partition ``/dev/sdb1`` into fat32}
+a: mkdosfs /dev/sdb1
 why: root
 ref: mkdosfs
 teach: mkdosfs
 hint: mkdosfs with no flags builds fat32
 ---
-q: {format ``/dev/sda1`` as fat with `mkdosfs`, volume label ``BACKUP``|with `mkdosfs`, make a fat filesystem on ``/dev/sda1``, labelled ``BACKUP``|format ``/dev/sda1`` as fat with `mkdosfs`, labelling it ``BACKUP``}
-a: mkdosfs -n BACKUP /dev/sda1
-eg: mkdosfs -n TRANSFER /dev/sdb1
+q: {format ``/dev/sdb1`` as fat with `mkdosfs`, volume label ``BACKUP``|with `mkdosfs`, make a fat filesystem on ``/dev/sdb1``, labelled ``BACKUP``|format ``/dev/sdb1`` as fat with `mkdosfs`, labelling it ``BACKUP``}
+a: mkdosfs -n BACKUP /dev/sdb1
+eg: mkdosfs -n TRANSFER /dev/sdc1
 why: root
 ref: mkdosfs
 teach: mkdosfs -n
@@ -494,6 +498,58 @@ ref: lsblk
 teach: lsblk
 hint: lsblk draws every disk and its partitions; what it shows is the machine you booted on
 ---
+q: %show% each device's filesystem, label and uuid beside the tree, with `lsblk`
+a: lsblk -f
+eg: lsblk -f /dev/sdc
+why: live-hw
+ref: lsblk
+teach: lsblk -f
+hint: -f adds the filesystem type, label, uuid and mountpoint columns
+---
+q: %show% only each device's name, size and mountpoint, with `lsblk`
+a: lsblk -o NAME,SIZE,MOUNTPOINT
+eg: lsblk -o NAME,FSTYPE
+why: live-hw
+ref: lsblk
+teach: lsblk -o
+hint: -o takes a comma list of column names, in the order you want them
+---
+q: %show% every mounted filesystem as a tree, with `findmnt`
+a: findmnt
+out: TARGET
+ref: findmnt
+teach: findmnt
+hint: findmnt with no arguments draws the whole mount tree, source and type beside each
+---
+q: {which filesystem is mounted at ``/proc``|what is attached at ``/proc``, and from where|%show% only the mount at ``/proc``}, with `findmnt`
+a: findmnt /proc
+eg: findmnt /home
+out: proc
+ref: findmnt
+teach: findmnt
+hint: a path argument makes findmnt answer for that one mount point
+---
+q: %show% only the ``tmpfs`` mounts, with `findmnt`
+a: findmnt -t tmpfs
+eg: findmnt -t ext4
+out: tmpfs
+cmp: ref
+ref: findmnt
+teach: findmnt -t
+hint: -t keeps only mounts of one filesystem type
+---
+setup: a script needs the bare word, with no header and no other columns
+q: {print just the filesystem type of ``/proc``|give only the type of the filesystem at ``/proc``, nothing else|the bare filesystem type at ``/proc``, no header}, with `findmnt`
+a: findmnt -n -o FSTYPE /proc
+a: findmnt -no FSTYPE /proc
+eg: findmnt -n -o SOURCE /home
+out: ^proc$
+cmp: ref
+ref: findmnt
+teach: findmnt -n
+teach: findmnt -o
+hint: -n drops the header line, -o names the one column to print
+---
 q: {is ``/proc`` a `mountpoint`? ask `mountpoint`|ask `mountpoint` whether ``/proc`` is one|does ``/proc`` have a filesystem on it? ask `mountpoint`}
 a: mountpoint /proc
 out: is a mountpoint
@@ -503,7 +559,7 @@ hint: mountpoint says whether a path is where a filesystem is attached
 ---
 q: {quietly confirm ``/proc`` is a `mountpoint`, exit status only|`mountpoint` ``/proc`` silently -- answer in the exit status|check ``/proc`` with `mountpoint`, printing nothing, status only}
 a: mountpoint -q /proc
-eg: mountpoint -q /state
+eg: mountpoint -q /home
 status: 0
 cmp: ref
 ref: mountpoint

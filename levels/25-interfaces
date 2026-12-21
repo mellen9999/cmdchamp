@@ -5,22 +5,34 @@ brief: An interface is a way onto a network. `ip` is the modern tool for all of
 brief: it -- addresses, links, routes, neighbours -- and `ifconfig` and `route` are
 brief: the older ones you will still meet on machines that have not moved on.
 brief:
-brief: `ip` has a shape: `ip OBJECT COMMAND`. `ip addr`, `ip link`, `ip route`, `ip neigh`.
-brief: They all take `show`; `ip addr` and `ip route` also take `add` and `del`
-brief: (`ip neigh` is `show`/`flush`, `ip link` sets or shows).
+brief: `ip` has a shape: `ip OBJECT COMMAND`. `ip addr`, `ip link`, `ip route`,
+brief: `ip neigh`. They all take `show` (``ip link show eth0`` is one interface);
+brief: `ip addr` and `ip route` also take `add` and `del` (`ip neigh` is
+brief: `show`/`flush`, `ip link` sets or shows). `nmcli` is what most desktops use
+brief: to ask the network manager the same questions.
 brief:
 brief: The link layer underneath: a neighbour is a machine on your own wire,
 brief: found by `arp`, which is the old view of the table `ip neigh` now shows.
 brief: `arping` asks one address directly whether anybody holds it -- an answer
-brief: that arrives before any routing is involved. `ipcalc` does the subnet
-brief: arithmetic: what a ``/24`` covers, where it starts, where it ends.
+brief: that arrives before any routing is involved. Subnet arithmetic needs no
+brief: tool: a ``/28`` leaves 4 bits for hosts, so ``awk 'BEGIN { print 2^4 }'`` is
+brief: its 16 addresses, and ``IFS=. read a b c d`` splits an address into 4 numbers.
 ---
-q: you just booted this stick -- %show% every interface's addresses, with `ip`
+q: new machine, no idea what is on it -- %show% every interface's addresses, with `ip`
 a: ip addr
 out: inet [0-9]
 ref: ip
 teach: ip
 hint: ip addr with no filter lists every interface and its addresses
+---
+q: %show% only the loopback interface's addresses, with `ip`
+a: ip addr show dev lo
+eg: ip addr show dev eth0
+out: 127.0.0.1
+cmp: ref
+ref: ip
+teach: ip
+hint: show dev NAME narrows the listing to one interface
 ---
 q: piping this on -- %show% every interface's addresses one per line, with `ip`
 a: ip -o addr
@@ -106,6 +118,14 @@ ref: ip
 teach: ip
 hint: ip neigh is ip's own view of the arp table
 ---
+q: %show% only the neighbours seen through @iface@, with `ip`
+a: ip neigh show dev @iface@
+eg: ip neigh show dev vlan10
+why: live-hw
+ref: ip
+teach: ip
+hint: show dev NAME filters the neighbour table to one interface
+---
 q: scripting -- %show% just the interface names, one per line, with `ip`
 a: ip -o link | cut -d: -f2
 out: ^ *lo *$
@@ -151,7 +171,7 @@ hint: -n skips dns lookups on every address in the table
 ---
 q: see which macs this machine already knows about -- %show% the `arp` cache
 a: arp
-out: \) at .*\[
+why: live-hw
 ref: arp
 teach: arp
 hint: arp with no arguments lists the whole cache
@@ -187,6 +207,13 @@ why: live-hw
 ref: arp
 teach: arp -i
 hint: -i filters the cache down to one interface
+---
+q: %show% which interfaces the network manager controls, and their state, with `nmcli`
+a: nmcli device status
+why: live-hw
+ref: nmcli
+teach: nmcli
+hint: nmcli device status lists every interface with its type and connection, the way ip link lists them
 ---
 setup: three probes, then stop
 q: {is anyone using @ip@ -- ask at the link layer, with `arping`|check at the link layer whether @ip@ is in use, with `arping`|find out, below ip, whether @ip@ has an owner, with `arping`}
@@ -232,41 +259,46 @@ ref: arping
 teach: arping -w
 hint: -w caps the total time arping will run
 ---
-q: {the broadcast, network and netmask for @ip@/24, with `ipcalc`|derive @ip@/24's broadcast, network, netmask with `ipcalc`|split @ip@/24 into broadcast, network, netmask, with `ipcalc`}
-a: ipcalc -bnm @ip@/24
+q: {how many addresses does a ``/24`` cover -- work it out with `awk`|a ``/24`` leaves 8 bits for hosts -- print how many addresses that is, with `awk`|count the addresses in a ``/24`` using `awk` and its power operator}
+a: awk 'BEGIN { print 2^(32-24) }'
+a: awk 'BEGIN { print 2**8 }'
+eg: awk 'BEGIN { print 2^(32-27) }'
+out: ^256$
 cmp: ref
-ref: ipcalc
-teach: ipcalc
-hint: with no flag ipcalc only prints its usage -- ask for the parts you want: -b -n -m together
+ref: awk
+teach: awk
+hint: the host bits are 32 minus the prefix, and awk's ^ raises 2 to that power
 ---
-q: %show% just the broadcast address for @ip@/24, with `ipcalc`
-a: ipcalc -b @ip@/24
-eg: ipcalc -b 192.168.50.1/24
+q: %show% just the broadcast address for @ip@/24 -- host part all ones, ``255`` -- with `read` and `echo`
+a: echo @ip@ | { IFS=. read a b c d; echo "$a.$b.$c.255"; }
+eg: echo 192.168.50.7 | { IFS=. read a b c d; echo "$a.$b.$c.255"; }
 cmp: ref
-ref: ipcalc
-teach: ipcalc -b
-hint: -b isolates just the broadcast address
+ref: read
+teach: read
+hint: IFS=. read splits the address at its dots into a b c d; a /24 broadcast ends in 255
 ---
-q: %show% just the network address for @ip@/24, with `ipcalc`
-a: ipcalc -n @ip@/24
-eg: ipcalc -n 192.168.50.1/24
+q: %show% just the network address for @ip@/24 -- host part zeroed, ``0`` -- with `read` and `echo`
+a: echo @ip@ | { IFS=. read a b c d; echo "$a.$b.$c.0"; }
+eg: echo 192.168.50.7 | { IFS=. read a b c d; echo "$a.$b.$c.0"; }
 cmp: ref
-ref: ipcalc
-teach: ipcalc -n
-hint: -n isolates just the network address
+ref: read
+teach: read
+hint: the network address of a /24 keeps the first three numbers and zeroes the host part
 ---
-q: %show% just the netmask for @ip@/24, with `ipcalc`
-a: ipcalc -m @ip@/24
-eg: ipcalc -m 192.168.50.1/24
+q: {the last number of a ``/26``'s netmask -- work it out with `awk`|print the fourth number of a ``/26`` netmask, with `awk`|a ``/26`` netmask ends in what number? calculate it with `awk`}
+a: awk 'BEGIN { print 256-2^(32-26) }'
+eg: awk 'BEGIN { print 256-2^(32-27) }'
+out: ^192$
 cmp: ref
-ref: ipcalc
-teach: ipcalc -m
-hint: -m isolates just the netmask
+ref: awk
+teach: awk
+hint: 6 host bits make blocks of 64 addresses; the mask's last number is 256 minus the block size
 ---
-q: %show% @ip@'s prefix length for netmask ``255.255.255.0``, with `ipcalc`
-a: ipcalc -p @ip@ 255.255.255.0
-eg: ipcalc -p 192.168.50.1 255.255.0.0
+q: {how many hosts can sit on a ``/27`` once network and broadcast are taken off -- print it with `awk`|count a ``/27``'s usable hosts with `awk` and its power operator|print the usable host count of a ``/27`` with `awk` -- its first and last addresses are not for hosts}
+a: awk 'BEGIN { print 2^(32-27)-2 }'
+eg: awk 'BEGIN { print 2^(32-29)-2 }'
+out: ^30$
 cmp: ref
-ref: ipcalc
-teach: ipcalc -p
-hint: -p converts a dotted netmask into its prefix length
+ref: awk
+teach: awk
+hint: the block is 2^(32-prefix) addresses; the first and last are not for hosts
