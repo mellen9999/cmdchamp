@@ -709,7 +709,11 @@ cmpref_moving() {
 			if (inblk && cmp && ans != "") {
 				a = ans
 				# commands that report what the machine is doing right now
-				if (a ~ /(^|[ |;&(])(netstat|ps|top|free|uptime|date|dmesg|pgrep|pidof|lsof|fuser)([ |;&)]|$)/)
+				# ...except the process tools when the card seeds its own world
+				# with pre: -- the wall gives every answer a fresh pid namespace,
+				# so the pids it prints are the same on every run
+				if (a ~ /(^|[ |;&(])(netstat|top|free|uptime|date|dmesg)([ |;&)]|$)/ \
+				    || (!haspre && a ~ /(^|[ |;&(])(ps|pgrep|pidof|lsof|fuser)([ |;&)]|$)/))
 					printf "  %s: cmp: ref over live state -- %s\n", bf, a
 				# /proc/mounts is only steady if the answer pins one mount;
 				# scanning every row races anything that mounts or unmounts
@@ -723,11 +727,12 @@ cmpref_moving() {
 				else if (a ~ /(^|[ |;&(])(ip|ifconfig|route|arp)([ |;&)]|$)/)
 					printf "  %s: cmp: ref over live network state -- %s\n", bf, a
 			}
-			inblk = 0; cmp = 0; ans = ""
+			inblk = 0; cmp = 0; haspre = 0; ans = ""
 		}
 		FNR == 1 { flush() }
 		/^---$/  { flush(); inblk = 1; bf = FILENAME; next }
 		inblk && /^cmp: ref/ { cmp = 1 }
+		inblk && /^pre: /    { haspre = 1 }
 		inblk && /^a: / && ans == "" { ans = $0; sub(/^a: /, "", ans) }
 		END { flush() }
 	' "$LEVELS"/* "$SCENARIOS"/* "$CHAINS" 2>/dev/null

@@ -182,7 +182,7 @@ norm() { spaced | uncat | spaced; }
 # accident. the wall is the privilege drop in fixtures: on a root-only machine the
 # answer runs as nobody, and file permissions do the refusing.
 unsafe() {
-	awk -v lab="${Q_LAB:-}" '
+	awk -v lab="${Q_LAB:-}" -v pidns="$([ "${WALL_KIND:-}" = bwrap ] && echo 1)" '
 		BEGIN {
 			split("rm mv cp ln chmod chown tee touch mkdir rmdir dd shred truncate", w, " ")
 			for (i in w) writer[w[i]] = 1
@@ -190,7 +190,7 @@ unsafe() {
 			# one to judge (xargs rm /x, sh -c "rm /x", timeout 5 rm /x)
 			# exec and eval belong here too: exec rm -rf /x and eval rm /x both
 			# reach the real command, and the fence judged exec/eval instead.
-			split("xargs env timeout nohup setsid sh ash nice exec eval", wr, " ")
+			split("xargs env timeout nohup setsid sh ash nice exec eval unshare nsenter", wr, " ")
 			for (i in wr) wrapper[wr[i]] = 1
 			split("swapon swapoff halt reboot poweroff udhcpc dropbearkey", b, " ")
 			for (i in b) banned[b[i]] = 1
@@ -203,9 +203,13 @@ unsafe() {
 			      " losetup blockdev blkdiscard wipefs tune2fs e2fsck fsck", d, " ")
 			for (i in d) devtool[d[i]] = 1
 			# signal senders reach live processes; only their -l listing form
-			# (read-only: names and numbers) may run
-			split("kill pkill killall", s, " ")
-			for (i in s) sig[s[i]] = 1
+			# (read-only: names and numbers) may run -- unless the wall gives
+			# the answer its own pid namespace (pidns), where the only
+			# processes it can signal are its own
+			if (!pidns) {
+				split("kill pkill killall", s, " ")
+				for (i in s) sig[s[i]] = 1
+			}
 		}
 		# a path that LOOKS like it leaves the sandbox: absolute, home-relative,
 		# or a variable that expands to home. this is a text scan run before the
@@ -426,6 +430,7 @@ ran_show() {
 #   differs:A:B        both are there and do not
 #   stamp:PATH:DATE    the path's mtime falls on that YYYY-MM-DD
 #   sametime:A:B       both are there and carry the same mtime
+#   zeros:PATH         the path is there, not empty, and every byte of it is zero
 #   made:file|dir|none what the answer PRINTED is now a file, a directory,
 #                      or nothing -- the only way to judge a command whose
 #                      whole output is a name it invented (mktemp)
@@ -485,6 +490,7 @@ check_state() {
 		# the file exactly as it was in every other respect.
 		stamp:*)  _r=${1#stamp:}; _p=${_r%%:*}; _d=${_r#*:}
 		          [ "$(stat -c %y "$SANDBOX/$_p" 2>/dev/null | cut -c1-10)" = "$_d" ] ;;
+		zeros:*)  [ -s "$SANDBOX/${1#zeros:}" ] && [ -z "$(tr -d '\000' < "$SANDBOX/${1#zeros:}" | head -c 1)" ] ;;
 		sametime:*) _r=${1#sametime:}; _p=${_r%%:*}; _q=${_r#*:}
 		          _t=$(stat -c %Y "$SANDBOX/$_p" 2>/dev/null)
 		          [ -n "$_t" ] && [ "$_t" = "$(stat -c %Y "$SANDBOX/$_q" 2>/dev/null)" ] ;;

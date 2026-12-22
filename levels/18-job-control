@@ -37,12 +37,12 @@ fixed: match:worker.sh:^sleep "\$2"$
 solve: printf '#!/bin/sh\nrm -rf out; mkdir out\ntimeout 2 sh worker.sh a 1 &\npa=$!\ntimeout 2 sh worker.sh b 1 &\npb=$!\ntimeout 2 sh worker.sh c 30 &\npc=$!\nwait $pa; wait $pb\nwait $pc; rc=$?\necho "finished: $(ls out | wc -l)"\n[ "$rc" = 0 ] || { echo "timed out: c"; exit 1; }\n' > jobs.sh
 clock: 210
 ---
-q: {run "`sleep` 2" in the background|background a `sleep` 2 command|start `sleep` 2 without blocking your prompt}
-a: sleep 2 &
-why: interactive
+q: {run `sleep` ``20`` in the background|background a `sleep` ``20`` command|start `sleep` ``20`` without blocking your prompt}
+a: sleep 20 &
+status: 0
 ref: sleep
 teach: sleep
-hint: an ampersand at the end
+hint: an ampersand at the end hands your prompt straight back, so the answer returns at once
 ---
 q: {run "`sleep` 2" in the background and print the pid it was given|background `sleep` 2, then print the pid it got|start `sleep` 2 in the background and show its pid}
 a: sleep 2 & echo $!
@@ -51,47 +51,54 @@ ref: sleep
 teach: sleep
 hint: $! holds the pid of whatever you just backgrounded
 ---
-q: {start "`sleep` 1" in the background and then `wait` for it to finish|background `sleep` 1, then `wait` for it to complete|run `sleep` 1 in the background, then `wait` until it's done}
-a: sleep 1 & wait
-why: interactive
+q: {background ``(sleep 1; echo done > out.txt)``, `wait`, then `cat` ``out.txt``|run ``(sleep 1; echo done > out.txt)`` backgrounded, `wait`, then show ``out.txt``|start ``(sleep 1; echo done > out.txt)`` in the background, `wait`, `cat` ``out.txt``}
+a: (sleep 1; echo done > out.txt) & wait; cat out.txt
+out: ^done$
 ref: wait
 teach: wait
-hint: wait with no argument blocks until every background job finishes
+hint: wait with no argument blocks until every background job finishes -- without it cat runs before the file exists
 ---
-q: {run two `sleep` 1 commands at once, then `wait` for both|background two `sleep` 1 commands, then `wait` for both to finish|run two `sleep` 1 commands concurrently, then `wait` until both finish}
-a: sleep 1 & sleep 1 & wait
-why: interactive
+q: {two background jobs, each ``sleep 1`` then a line into ``out.txt``; `wait`, count|two background jobs, each ``sleep 1``, then append to ``out.txt``; `wait`, `wc -l`|background two ``sleep 1``-then-append jobs on ``out.txt``, `wait`, count lines}
+a: (sleep 1; echo a >> out.txt) & (sleep 1; echo b >> out.txt) & wait; wc -l < out.txt
+out: ^[[:space:]]*2$
+cmp: ref
 ref: wait
 teach: wait
-hint: wait with no argument waits for all backgrounded jobs, not just one
+hint: wait with no argument waits for all backgrounded jobs, not just one -- the count is 2 only once both have written
 ---
-q: {`wait` for one specific background job by its pid|background `sleep` 1, then `wait` on just its pid|use `wait` with a pid to block on one particular job}
-a: sleep 1 & wait $!
-why: interactive
+q: {`wait` on one background job by pid, then show its ``out.txt``|background ``(sleep 1; echo a > out.txt)``, `wait` on its pid, then `cat` ``out.txt``|`wait` with a pid for ``(sleep 1; echo a > out.txt)``, then print ``out.txt``}
+a: (sleep 1; echo a > out.txt) & wait $!; cat out.txt
+out: ^a$
+cmp: ref
 ref: wait
 teach: wait
 hint: passing $! to wait waits for that one job specifically
 ---
+setup: you backgrounded a `sleep` a minute ago and lost track of it
 q: %list% the `jobs` running in this shell
 a: jobs
-why: interactive
+pre: sleep 30 &
+out: Running
 ref: sh
 teach: sh
 hint: jobs lists what this shell has running or stopped, not the whole system
 ---
-q: {run @script@ in the background so it outlives the terminal, `nohup`|use `nohup` to run @script@ in the background past a terminal close|start @script@ in the background immune to hangup, with `nohup`}
-a: nohup ./@script@ &
-why: interactive
+setup: you want to be sure a program ignores the hangup signal when your terminal goes away
+q: {run ``grep SigIgn /proc/self/status`` immune to hangup, with `nohup`|use `nohup` so ``grep SigIgn /proc/self/status`` ignores hangup|start ``grep SigIgn /proc/self/status`` under `nohup`}
+a: nohup grep SigIgn /proc/self/status
+eg: nohup ./server.sh &
+out: SigIgn:[[:space:]]+[0-9a-f]*[13579bdf]$
 ref: nohup
 teach: nohup
-hint: `nohup ./name &` -- nohup makes the process ignore the hangup signal
+hint: nohup makes the process ignore the hangup signal; signal 1 is the lowest bit of that SigIgn mask, so the last digit reads odd
 ---
-q: {run @script@ in a new session, cut off from this terminal, with `setsid`|use `setsid` to start @script@ with no controlling terminal|start @script@ in its own session, cut off from this one, with `setsid`}
-a: setsid ./@script@
-why: interactive
+q: {run ``ps -o pid,sid,comm`` in a new session, with `setsid`|use `setsid` to start ``ps -o pid,sid,comm`` with no terminal|start ``ps -o pid,sid,comm`` in its own session, with `setsid`}
+a: setsid ps -o pid,sid,comm
+pre: (exec sleep 30) & sleep 0.2
+cmp: ref
 ref: setsid
 teach: setsid
-hint: `setsid ./name` -- setsid starts the process in a new session with no controlling terminal at all
+hint: setsid starts the process in a new session with no controlling terminal at all -- its pid and sid come out the same
 ---
 setup: a step in your script might hang forever waiting on something
 q: {cap @script@ at 5 seconds with `timeout`, then kill it|run @script@ under a 5 second `timeout`|use `timeout` to cap @script@ at 5 seconds}
@@ -104,27 +111,28 @@ hint: `timeout 5 ./name` -- timeout runs the command and sends TERM if it's stil
 q: {cap `sleep` ``10`` at 2 seconds with `timeout`, force-killing it, no TERM first|run `sleep` ``10`` under a 2 second `timeout` that skips straight to ``KILL``|give `sleep` ``10`` two seconds under `timeout`, then make sure it dies via ``KILL``}
 a: timeout -s KILL 2 sleep 10
 eg: timeout -s KILL 30 tar -czf backup.tar.gz /etc
-why: interactive
+status: 137
 ref: timeout
 teach: timeout -s
-hint: `-s KILL` picks the signal timeout sends at the limit, here KILL
+hint: `-s KILL` picks the signal timeout sends at the limit, here KILL -- and 137 is the status that says KILL ended it
 ---
-q: {give `sleep` ``10`` one second under `timeout`, then force-kill it if it won't die|cap `sleep` ``10`` at 1 second with `timeout`, escalating to KILL if it won't die|run `sleep` ``10`` under a 1 second `timeout` that escalates to KILL}
-a: timeout -k 1 1 sleep 10
+setup: `./stubborn` ignores TERM and loops forever, so a plain timeout never ends it
+q: {give ``./stubborn`` one second under `timeout`, then force-kill it if it won't die|cap ``./stubborn`` at 1 second with `timeout`, escalating to KILL if it won't die|run ``./stubborn`` under a 1 second `timeout` that escalates to KILL}
+a: timeout -k 1 1 ./stubborn
 eg: timeout -k 5 30 tar -czf app-backup.tar.gz /etc
-why: interactive
+pre: printf '#!/bin/sh\ntrap "" TERM\nwhile :; do sleep 0.1; done\n' > stubborn; chmod +x stubborn
+status: 137
 ref: timeout
 teach: timeout -k
 hint: `timeout -k 1 1 cmd` -- `-k 1` is the grace period, then it escalates to KILL if the first signal didn't work; then the main time, then the command
 ---
-setup: abduco sessions here are called work and run /bin/sh
-q: {start a detached session called ``work`` running ``/bin/sh``|use `abduco` `-n` to create ``work``, detached, running ``/bin/sh``|create the detached session ``work`` running ``/bin/sh``}
-a: abduco -n work /bin/sh
+q: {start a detached `abduco` session ``work`` running ``/bin/sh``, then list sessions|use `abduco` `-n` to create ``work`` running ``/bin/sh``, then run `abduco` bare|create detached ``work`` running ``/bin/sh``, then list what `abduco` holds}
+a: abduco -n work /bin/sh; abduco
 eg: abduco -n build /bin/sh
-why: interactive
+out: work
 ref: abduco
 teach: abduco -n
-hint: `-n` creates the session detached, without attaching to it
+hint: `-n` creates the session detached, without attaching to it; bare abduco lists sessions
 ---
 setup: abduco sessions here are called work and run /bin/sh
 q: {start a session called ``work`` running ``/bin/sh`` and attach now|use `abduco` `-c` to create ``work`` on ``/bin/sh``, attaching at once|create ``work`` running ``/bin/sh`` with `abduco`, attaching right away}
@@ -160,9 +168,11 @@ ref: abduco
 teach: abduco -r
 hint: `-r` attaches read-only, so your input never reaches the session
 ---
+setup: a session called work is already running
 q: %list% the sessions `abduco` is holding
 a: abduco
-why: interactive
+pre: abduco -n work /bin/sh
+out: work
 ref: abduco
 teach: abduco
 hint: abduco with no session name lists what it's holding
@@ -170,17 +180,20 @@ hint: abduco with no session name lists what it's holding
 q: %list% the `jobs` in this shell, with pids, after backgrounding `sleep` 1
 a: sleep 1 & jobs -l
 eg: sleep 5 & true; jobs -l
-why: interactive
+out: \][+-]?[[:space:]]+[0-9]+[[:space:]]+Running
 ref: jobs
 teach: jobs -l
 hint: `jobs -l` adds the pid alongside each job's normal listing
 ---
-q: {tell process ``12345`` to reload -- send it HUP by number, with `kill`|nudge process ``12345`` to reload its config, with `kill`|send process ``12345`` signal 1 (HUP) with `kill`, to make it reload}
-a: kill -1 12345
-why: interactive
+setup: a `sleep` runs in the background and its pid is in `$!`
+q: {reload `sleep` -- HUP by number, then ``wait $!``, ``echo $?``|nudge the background `sleep` to reload, then ``wait $!``, ``echo $?``|signal 1 (HUP) to the background `sleep`, then ``wait $!``, ``echo $?``}, with `kill`
+a: kill -1 $!; wait $!; echo $?
+pre: sleep 30 & sleep 0.2
+out: ^129$
+status: 0
 ref: kill
 teach: kill -1
-hint: `-1` is the signal number for HUP, same as -HUP
+hint: `-1` is the signal number for HUP, same as -HUP; a program ended by signal N exits as 128+N
 ---
 q: %show% every resource limit this shell is under, with `ulimit`
 a: ulimit -a

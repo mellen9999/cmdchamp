@@ -72,6 +72,7 @@ q: {grab one cpu/mem reading to paste into a note, no live screen|capture curren
 a: top -b -n 1
 eg: top -b -n 3 > snapshot.txt
 out: PID|Mem
+status: 0
 ref: top
 teach: top -b
 teach: top -n
@@ -85,95 +86,117 @@ ref: top
 teach: top -d
 hint: -d sets the refresh interval in seconds
 ---
-setup: something called @proc@ is eating the cpu
-q: %find% the process ids of anything called @proc@
-a: pgrep @proc@
-why: live-hw
+setup: two `sleep` processes are running and one of them is eating the cpu
+q: %find% the process ids of anything called ``sleep``, with `pgrep`
+a: pgrep sleep
+pre: (exec sleep 30) & sleep 0.2; (exec sleep 31) & sleep 0.2
+cmp: ref
 ref: pgrep
 teach: pgrep
 hint: pgrep prints matching pids and nothing else
 ---
-q: {too generic a name -- match @proc@'s full command line|match @proc@ by whole command line, not just the name|you need @proc@ found via full command line, not the name}, with `pgrep`
-a: pgrep -f @proc@
-eg: pgrep -f mysqld
-why: live-hw
+setup: two `sleep` processes are running and you want only the one given `31`
+q: {match the process whose command line says ``sleep 31``|match the `sleep` run as ``sleep 31`` by its whole command line|you need the ``sleep 31`` process, found via its full command line}, with `pgrep`
+a: pgrep -f 'sleep 31'
+a: pgrep -f "sleep 31"
+eg: pgrep -f 'python app.py'
+pre: (exec sleep 30) & sleep 0.2; (exec sleep 31) & sleep 0.2
+cmp: ref
 ref: pgrep
 teach: pgrep -f
 hint: -f matches against the full command line, not just the process name
 ---
-q: %list% every @proc@ pid together with its name, with `pgrep`
-a: pgrep -l @proc@
+setup: two `sleep` processes are running and you want to see which pid is which
+q: %list% every ``sleep`` pid together with its name, with `pgrep`
+a: pgrep -l sleep
 eg: pgrep -l mysqld
-why: live-hw
+pre: (exec sleep 30) & sleep 0.2; (exec sleep 31) & sleep 0.2
+cmp: ref
 ref: pgrep
 teach: pgrep -l
 hint: -l adds the process name next to each pid
 ---
-q: you started @proc@ more than once -- %find% the newest, with `pgrep`
-a: pgrep -n @proc@
+setup: you started `sleep` twice and only want the newer one
+q: you started ``sleep`` more than once -- %find% the newest, with `pgrep`
+a: pgrep -n sleep
 eg: pgrep -n mysqld
-why: live-hw
+pre: (exec sleep 30) & sleep 0.2; (exec sleep 31) & sleep 0.2
+cmp: ref
 ref: pgrep
 teach: pgrep -n
 hint: -n keeps only the most recently started match
 ---
-q: several @proc@ run -- %find% the oldest one, with `pgrep`
-a: pgrep -o @proc@
+setup: two `sleep` processes run and you want the one that has run longest
+q: several ``sleep`` run -- %find% the oldest one, with `pgrep`
+a: pgrep -o sleep
 eg: pgrep -o mysqld
-why: live-hw
+pre: (exec sleep 30) & sleep 0.2; (exec sleep 31) & sleep 0.2
+cmp: ref
 ref: pgrep
 teach: pgrep -o
 hint: -o keeps only the oldest match
 ---
-setup: another process has a name that merely contains "@proc@"
-q: %find% processes named exactly @proc@, not lookalikes, with `pgrep`
-a: pgrep -x @proc@
+setup: another process, `sleepy`, has a name that merely contains `sleep`
+q: %find% processes named exactly ``sleep``, not ``sleepy``, with `pgrep`
+a: pgrep -x sleep
 eg: pgrep -x mysqld
-why: live-hw
+pre: printf '#!/bin/sh\nwhile :; do /bin/sleep 30; done\n' > sleepy; chmod +x sleepy; ./sleepy & sleep 0.3; (exec sleep 30) & sleep 0.2
+cmp: ref
 ref: pgrep
 teach: pgrep -x
 hint: -x requires an exact name match, not a substring
 ---
-q: %find% every process except @proc@, with `pgrep`
-a: pgrep -v @proc@
+q: %find% every process except ``sleep``, with `pgrep`
+a: pgrep -v sleep
 eg: pgrep -v mysqld
-why: live-hw
+pre: (exec sleep 30) & sleep 0.2; (exec sleep 31) & sleep 0.2
+cmp: ref
 ref: pgrep
 teach: pgrep -v
 hint: -v inverts the match, like grep -v
 ---
-setup: something keeps reparenting to pid 1 and you want to know what's running under it
-q: %find% the children of process 1, with `pgrep`
-a: pgrep -P 1
+setup: something keeps reparenting to pid 1 and you want to know how much is running under it
+q: %count% the children of process 1, with `pgrep`
+a: pgrep -P 1 | wc -l
 eg: pgrep -P $$
-why: live-hw
+pre: (exec sleep 30) & sleep 0.2
+out: ^[[:space:]]*[0-9]+$
+cmp: ref
 ref: pgrep
 teach: pgrep -P
-hint: -P filters by parent pid
+hint: -P filters by parent pid; wc -l counts the lines it prints
 ---
-setup: you've tracked the runaway process down to pid 12345
-q: {politely ask process ``12345`` to exit|send process ``12345`` the default signal, asking it to exit|ask process ``12345`` to terminate, with no explicit signal}
-a: kill 12345
-why: live-hw
+setup: a `sleep` runs in the background and its pid is in `$!` -- you want it gone
+q: {ask the background `sleep` to exit, then ``wait $!``, ``echo $?``|send the default signal to `sleep`, then ``wait $!``, ``echo $?``|terminate `sleep`, no signal named, then ``wait $!``, ``echo $?``}, with `kill`
+a: kill $!; wait $!; echo $?
+pre: (exec sleep 30) & sleep 0.2
+out: ^143$
+status: 0
 ref: kill
 teach: kill
-hint: no flag means TERM, which the program may catch
+hint: no flag means TERM (15), which the program may catch; a program ended by signal N exits as 128+N
 ---
-q: {TERM didn't work -- force ``12345`` to die immediately, uncatchably|``12345`` ignored TERM -- give it no chance to clean up|``12345`` won't die politely -- send the signal it can't ignore}, with `kill`
-a: kill -9 12345
+setup: a `sleep` runs in the background and its pid is in `$!` -- TERM was not enough
+q: {TERM didn't work -- force `sleep` to die, then ``wait $!``, ``echo $?``|`sleep` ignored TERM -- no chance to clean up, show its status|send the signal `sleep` can't ignore, then ``wait $!``, ``echo $?``}, with `kill`
+a: kill -9 $!; wait $!; echo $?
 eg: kill -9 6789
-why: live-hw
+pre: (exec sleep 30) & sleep 0.2
+out: ^137$
+status: 0
 ref: kill
 teach: kill -9
-hint: 9 is KILL, the one signal a process cannot catch or ignore
+hint: 9 is KILL, the one signal a process cannot catch or ignore; 128+9 is the 137 you read back
 ---
-q: {a doc gives a signal number, not a name -- send ``12345`` signal 15|send ``12345`` signal 15, the number for default TERM|told to send signal 15, not just the bare command, to ``12345``}, with `kill`
-a: kill -15 12345
-eg: kill -15 6789
-why: live-hw
+setup: a `sleep` runs in the background and its pid is in `$!` -- a doc gives a signal number, not a name
+q: {send the background `sleep` signal 1, then ``wait $!``, ``echo $?``|send HUP, by number, to `sleep`, then ``wait $!``, ``echo $?``|the doc says signal 1: send it to `sleep`, then ``wait $!``, ``echo $?``}, with `kill`
+a: kill -1 $!; wait $!; echo $?
+eg: kill -1 6789
+pre: (exec sleep 30) & sleep 0.2
+out: ^129$
+status: 0
 ref: kill
-teach: kill -15
-hint: 15 is TERM by number, same as the default
+teach: kill -1
+hint: 1 is HUP by number, the same as -HUP; 128+1 is the 129 you read back
 ---
 q: %list% the signal names `kill` can send
 a: kill -l
@@ -183,30 +206,37 @@ ref: kill
 teach: kill -l
 hint: -l lists every signal name kill understands
 ---
-q: {skip hunting for pids -- kill every @proc@ by name in one shot|kill every @proc@ running, by name, no pid lookup first|end every @proc@ running without looking up its pid}
-a: pkill @proc@
-why: live-hw
+setup: a `sleep` runs in the background and you want it gone without looking up its pid
+q: {kill every ``sleep`` by name in one shot, then ``wait $!``, ``echo $?``|kill every ``sleep`` by name, no pid lookup, then show its status|end every ``sleep`` by name, then ``wait $!``, ``echo $?``}, with `pkill`
+a: pkill sleep; wait $!; echo $?
+pre: (exec sleep 30) & sleep 0.2
+out: ^143$
+status: 0
 ref: pkill
 teach: pkill
 hint: pkill matches by name and sends the signal itself, no pgrep needed first
 ---
 setup: it won't die to a plain kill, and its name is too generic to match alone
-q: {force-kill everything whose command line mentions @proc@|nothing else works -- kill by command line for @proc@|kill `-9` anything whose command line, not name, has @proc@}, with `pkill`
-a: pkill -9 -f @proc@
-eg: pkill -15 -f mysqld
-why: live-hw
+q: {kill `-9` ``sleep 30`` by command line, anchored with ``^``, show status|kill `-9` a command line anchored ``^sleep 30``, then ``wait $!``, ``echo $?``|kill `-9` by line ``^sleep 30``, then ``wait $!``, ``echo $?``}, with `pkill`
+a: pkill -9 -f '^sleep 30'; wait $!; echo $?
+a: pkill -9 -f "^sleep 30"; wait $!; echo $?
+eg: pkill -15 -f '^mysqld'
+pre: (exec sleep 30) & sleep 0.2
+out: ^137$
+status: 0
 ref: pkill
 teach: pkill -f
-hint: -f matches the whole command line, and -9 makes it unignorable
+hint: -f matches the whole command line, -9 makes it unignorable, and ^ keeps the pattern from matching the shell that runs it
 ---
-setup: another process has a name that merely contains "@proc@"
-q: {kill only @proc@ by exact name, not the lookalike|end @proc@ by exact name, leaving the lookalike alone|kill @proc@ by name, not lookalike names}, with `pkill`
-a: pkill -x @proc@
+setup: another process, `sleepy`, has a name that merely contains `sleep`
+q: {kill only ``sleep``, not ``sleepy``, then run ``pgrep sleepy``|end ``sleep`` by exact name, leaving ``sleepy``, then ``pgrep sleepy``|kill ``sleep``, no lookalikes, then check ``pgrep sleepy`` finds it}, with `pkill`
+a: pkill -x sleep; sleep 1; pgrep sleepy
 eg: pkill -x mysqld
-why: live-hw
+pre: printf '#!/bin/sh\nwhile :; do /bin/sleep 30; done\n' > sleepy; chmod +x sleepy; ./sleepy & sleep 0.3; (exec sleep 30) & sleep 0.2
+cmp: ref
 ref: pkill
 teach: pkill -x
-hint: -x requires an exact name match, so lookalikes survive
+hint: -x requires an exact name match, so sleepy survives and pgrep still finds it
 ---
 q: %show% how much memory this machine has, human readable, with `free`
 a: free -h
@@ -231,32 +261,36 @@ ref: nproc
 teach: nproc --all
 hint: --all counts every CPU, even ones your process can't use
 ---
-q: multiple @proc@ run with different args -- %list% each, with `pgrep`
-a: pgrep -a @proc@
+q: two ``sleep`` run with different args -- %list% each in full, with `pgrep`
+a: pgrep -a sleep
 eg: pgrep -a mysqld
-why: live-hw
+pre: (exec sleep 30) & sleep 0.2; (exec sleep 31) & sleep 0.2
+cmp: ref
 ref: pgrep
 teach: pgrep -a
 hint: -a shows the full command line beside each match
 ---
-q: %find% the process id of @proc@ in one step
-a: pidof @proc@
-why: live-hw
+q: %find% the process id of ``sleep`` in one step
+a: pidof sleep
+pre: (exec sleep 30) & sleep 0.2; (exec sleep 31) & sleep 0.2
+cmp: ref
 ref: pidof
 teach: pidof
 hint: pidof looks up pids by name in one step, like pgrep without the flags
 ---
-q: {@proc@ might have several pids -- get just the one|you need a single @proc@ pid, never a list of them|a script wants one @proc@ pid only, not several}, with `pidof`
-a: pidof -s @proc@
+q: {``sleep`` has several pids -- get just the one|you need a single ``sleep`` pid, never a list of them|a script wants one ``sleep`` pid only, not several}, with `pidof`
+a: pidof -s sleep
 eg: pidof -s mysqld
-why: live-hw
+pre: (exec sleep 30) & sleep 0.2; (exec sleep 31) & sleep 0.2
+cmp: ref
 ref: pidof
 teach: pidof -s
 hint: -s returns only one pid even if several match
 ---
 q: %show% the whole process tree, who started what
 a: pstree
-why: live-hw
+pre: (exec sleep 30) & sleep 0.2; (exec sleep 31) & sleep 0.2
+cmp: ref
 ref: pstree
 teach: pstree
 hint: pstree draws the parent-child relationships as a tree
@@ -264,14 +298,15 @@ hint: pstree draws the parent-child relationships as a tree
 q: %show% the process tree with each process's pid, with `pstree`
 a: pstree -p
 eg: pstree -p 1
-why: live-hw
+pre: (exec sleep 30) & sleep 0.2; (exec sleep 31) & sleep 0.2
+cmp: ref
 ref: pstree
 teach: pstree -p
 hint: -p adds each process's pid next to its name
 ---
-q: %list% every open file on the system
+q: %list% every open file on the system, with `lsof`
 a: lsof
-why: live-hw
+out: bwrap
 ref: lsof
 teach: lsof
 hint: on unix almost everything is a file, so this shows almost everything
@@ -279,23 +314,29 @@ hint: on unix almost everything is a file, so this shows almost everything
 setup: you need to rotate @log@ but something already has it open
 q: %find% which processes have @log@ open
 a: fuser @log@
-why: live-hw
+pre: (exec sleep 30 > @log@) & sleep 0.2
+cmp: ref
 ref: fuser
 teach: fuser
 hint: fuser reports the pids of anything with that file open
 ---
+setup: a process was started with @dir@ as its working directory
 q: you can't unmount @dir@ -- %find% what's using it, with `fuser`
 a: fuser -m @dir@
 eg: fuser -m /mnt
-why: live-hw
+pre: (cd @dir@; exec sleep 30) & sleep 0.2
+cmp: ref
 ref: fuser
 teach: fuser -m
 hint: -m targets a whole mounted filesystem instead of one file
 ---
-q: %find% and kill whatever has @log@ open, with `fuser`
-a: fuser -k @log@
+setup: a `sleep` runs in the background with @log@ open, and its pid is in `$!`
+q: {kill what has @log@ open, then ``wait $!``, ``echo $?``|end the holder of @log@, then ``wait $!``, ``echo $?``}, with `fuser`
+a: fuser -k @log@; wait $!; echo $?
 eg: fuser -k /tmp/app.log
-why: live-hw
+pre: (exec sleep 30 > @log@) & sleep 0.2
+out: ^137$
+status: 0
 ref: fuser
 teach: fuser -k
 hint: -k sends KILL, not the polite TERM, to every pid it finds -- no cleanup, so look first
@@ -303,7 +344,8 @@ hint: -k sends KILL, not the polite TERM, to every pid it finds -- no cleanup, s
 setup: a process is using more memory than expected and you want to see what's mapped into it
 q: %show% the memory map of process 1
 a: pmap 1
-why: live-hw
+out: ^1:[[:space:]]+[^[:space:]]
+status: 0
 ref: pmap
 teach: pmap
 hint: pmap lists the memory regions mapped into a process
@@ -312,7 +354,7 @@ setup: a process is using more memory than expected and you want to see what's m
 q: %show% process 1's memory map, full per-mapping detail, with `pmap`
 a: pmap -x 1
 eg: pmap -x $$
-why: live-hw
+out: Address[[:space:]]+Kbytes
 ref: pmap
 teach: pmap -x
 hint: -x adds size and usage detail per mapping
@@ -320,47 +362,70 @@ hint: -x adds size and usage detail per mapping
 setup: you have a pid but no idea which directory it's actually running from
 q: %show% the working directory of process 1
 a: pwdx 1
-why: live-hw
+cmp: ref
 ref: pwdx
 teach: pwdx
 hint: pwdx reports a process's current working directory by pid
 ---
-q: {kill @proc@ by its exact name, not pkill's substring match|kill every process literally named @proc@, no partial matches|end every @proc@ by its exact name}
-a: killall @proc@
-why: live-hw
+setup: a `sleep` runs in the background and you want it gone by name
+q: {kill ``sleep`` by exact name, then ``wait $!``, ``echo $?``|every ``sleep`` must go, no partial matches -- show its status|name ``sleep`` exactly and end it, then ``wait $!``, ``echo $?``}, with `killall`
+a: killall sleep; wait $!; echo $?
+pre: (exec sleep 30) & sleep 0.2
+out: ^143$
+status: 0
 ref: killall
 teach: killall
 hint: killall matches by exact process name, unlike pkill's substring matching
 ---
-setup: you want to poke around as root without any of it reaching the real filesystem or network
-q: {a root-mapped shell in new mount and net namespaces|a shell as root with its own mounts and network|root-mapped shell, own mount and net namespaces}, with `unshare`
-a: unshare -r -m -n sh
-eg: unshare -r -m -n sleep 5
-why: root
+setup: you want to poke around as root without being root on the real machine
+q: {become root in a new user namespace, print your uid with ``id -u``|show your uid as root in a user namespace of your own|run ``id -u`` as a root-mapped user, no real root needed}, with `unshare`
+a: unshare -r id -u
+eg: unshare -r ls /root
+out: ^0$
+cmp: ref
 ref: unshare
 teach: unshare -r
+hint: -r maps you to root inside a new user namespace; nothing outside it changes
+---
+setup: you want to mount something over a directory without anyone else seeing it
+q: {root-mapped, in your own `mount` namespace, put a ``tmpfs`` on ``/mnt``|a ``tmpfs`` on ``/mnt`` only a namespace of yours sees, root-mapped|get a private namespace, root-mapped, and give ``/mnt`` a ``tmpfs``}, with `unshare`
+a: unshare -r -m mount -t tmpfs none /mnt
+eg: unshare -r -m mount -t tmpfs none /srv
+status: 0
+ref: unshare
 teach: unshare -m
+hint: -m gives the command its own mount table, so the mount vanishes when it exits
+---
+setup: you want to test something with no network at all, and without touching the real one
+lab: net
+q: {run ``ip -o link`` root-mapped in a new network namespace, with `unshare`|`unshare` a root-mapped, empty network namespace and run ``ip -o link``|root-mapped with `unshare`, in a network namespace of your own: ``ip -o link``}
+a: unshare -r -n ip -o link
+eg: unshare -r -n ip addr
+out: lo:
+state: omits:eth0
+ref: unshare
 teach: unshare -n
-hint: -r maps you to root; -m -n give the new shell its own mounts and network (a new pid namespace needs -f too -- next card)
+hint: -n starts the command in a fresh network namespace: loopback only, nothing else
 ---
 setup: something behaves differently when it's the first process in a pid namespace and you need to reproduce that here
-q: {`unshare` a new pid namespace, forking so the shell is pid 1|fork into a new pid namespace with `unshare`, shell as pid 1|`unshare` a pid namespace and fork, so the shell lands as pid 1}
-a: unshare -f -p sh
-eg: unshare -f -p sleep 5
-why: root
+q: {`unshare` a root-mapped, forked pid namespace and print ``$$`` (pid 1)|fork into a new pid namespace with `unshare`, root-mapped, show shell's pid|`unshare` a pid namespace, root-mapped and forked -- print the shell's pid}
+a: unshare -r -f -p sh -c 'echo $$'
+eg: unshare -r -f -p sleep 5
+out: ^1$
+cmp: ref
 ref: unshare
 teach: unshare -f
 teach: unshare -p
-hint: -p is the new pid namespace; it only takes effect for children, so -f forks before exec
+hint: -p is the new pid namespace; it only takes effect for children, so -f forks before exec; -r maps you to root so no real root is needed
 ---
-setup: you need a shell inside another process's world to see what it sees, not a new one of your own
-q: {enter pid 1's mount, net and pid namespaces|join pid 1's mounts, network and pids|a shell that shares the mount, net and pid namespaces of pid 1}, with `nsenter`
-a: nsenter -t 1 -m -n -p sh
-eg: nsenter -t 500 -m -n -p sleep 5
-why: root
+setup: a background process mounted something private over `/mnt`, and you need to see what it sees
+lab: net
+q: {a process in ``$!`` has its own mount namespace -- read ``/mnt/f``|enter the mount namespace of ``$!`` and print ``/mnt/f``|read ``/mnt/f`` from the mount namespace of the process in ``$!``}, with `nsenter`
+a: nsenter -t $! -m cat /mnt/f
+eg: nsenter -t 500 -m ls /mnt
+pre: unshare -m sh -c 'mount -t tmpfs none /mnt; echo hidden > /mnt/f; sleep 30' & sleep 0.5
+out: ^hidden$
 ref: nsenter
 teach: nsenter -t
 teach: nsenter -m[FILE]
-teach: nsenter -n[FILE]
-teach: nsenter -p[FILE]
-hint: -t names the process to borrow namespaces from; -m -n -p pick which ones
+hint: -t names the process to borrow namespaces from; -m picks the mount one (-n network, -p pid work the same way)
