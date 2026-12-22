@@ -18,12 +18,12 @@ ROOT=$src
 
 # what it cannot run without: no sandbox library, no compiler, no editor (those
 # are optional, below) -- just a shell that can read one key with a timeout, and
-# the three tools install itself leans on. say what is missing, with the exact
+# the tools the engine leans on. say what is missing, with the exact
 # line that gets it, before touching anything.
 [ "$(uname -s 2>/dev/null)" = Darwin ] && {
 	echo "install: macos is not supported: its bash 3.2 and BSD tools break the engine (see README)" >&2; exit 1; }
 need=""; pk=""
-for c in awk sed tar; do
+for c in awk sed tar cmp; do
 	command -v "$c" >/dev/null 2>&1 && continue
 	# pkg_of reads its table with awk, so it cannot be asked about awk itself
 	p=$(pkg_of "$c" 2>/dev/null) || p=$c
