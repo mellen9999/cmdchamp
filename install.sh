@@ -54,7 +54,7 @@ mkdir -p "$share" "$bindir"
 # staged beside the live copy and swapped in by rename
 stage="$share.new.$$"
 rm -rf "$stage"; mkdir -p "$stage"
-( cd "$src" && tar cf - --exclude=.git --exclude=.worktrees --exclude=.github \
+( cd "$src" && tar cf - --exclude=.git --exclude=.worktrees --exclude=.github --exclude=CLAUDE.md \
 	--exclude=demo.gif --exclude=social-preview.png --exclude=PKGBUILD --exclude=.SRCINFO . ) \
 	| ( cd "$stage" && tar xf - )
 (cd "$src" && git rev-parse --short HEAD 2>/dev/null || echo unknown) > "$stage/VERSION"
