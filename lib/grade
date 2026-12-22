@@ -331,8 +331,26 @@ ran_show() {
 	RAN_HAVE=0
 	printf '%s\n' "$RAN_OUT" | scrub \
 		| awk -v w="$(( ${TERM_COLS:-80} - 5 ))" -v max=6 -v D="$D" -v N="$N" '
-			NF || n { if (++n <= max) print "    " D substr($0, 1, w) N }
-			END { if (n > max) printf "    %s... %d more line%s%s\n", D, n - max, (n - max == 1 ? "" : "s"), N }'
+			NF || n { l[++n] = $0; if (length($0) > wide) wide = length($0) }
+			END {
+				while (n && l[n] == "") n--
+				# a long list of short names -- ls -- packs into columns the
+				# way ls does on a terminal, down then across
+				c = 1
+				if (n > max && wide > 0) { c = int((w + 2) / (wide + 2)); if (c < 1) c = 1 }
+				rows = int((n + c - 1) / c); show = rows > max ? max : rows
+				for (r = 1; r <= show; r++) {
+					row = ""
+					for (k = 0; k < c; k++) {
+						i = r + k * rows; if (i > n) break
+						row = row (k ? "  " : "") (k < c - 1 && i + rows <= n ? sprintf("%-" wide "s", l[i]) : l[i])
+					}
+					print "    " D substr(row, 1, w) N
+				}
+				left = 0
+				for (r = show + 1; r <= rows; r++) for (k = 0; k < c; k++) if (r + k * rows <= n) left++
+				if (left) printf "    %s... %d more%s\n", D, left, N
+			}'
 }
 
 # check_state SPEC [OUTPUT] -- did the answer leave the tree in the right
