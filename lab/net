@@ -11,6 +11,8 @@
 #   ssh  sshd on 22 2222; every pool user logs in with ~/.ssh/id_ed25519,
 #        and lands in ../remote, which the card's state: lines can read
 #   dns  a nameserver on 53 that knows the pool names (A, PTR, MX)
+#   syslog  /dev/log in your own namespace, appended to ../syslog (what logger
+#        sends, <PRI> prefix and all)
 # keys and the cert are made once a session (in TMP/.lab), so two runs of one
 # card see one world.
 set -u
@@ -18,9 +20,9 @@ T=$1; shift
 case $T in /*) ;; *) echo "lab: bad tree" >&2; exit 2 ;; esac
 [ -d "$T/.etc" ] || { echo "lab: no wall here" >&2; exit 2; }
 D=$(cd "${0%/*}" && pwd) P=$D/../pools L=$T/.lab R=$T/remote
-ifc=eth0 web='' tls='' ssh='' dns=''
+ifc=eth0 web='' tls='' ssh='' dns='' syslog=''
 for a; do case $a in
-	net) ;; if=?*) ifc=${a#if=} ;; web) web=1 ;; tls) tls=1 ;; ssh) ssh=1 ;; dns) dns=1 ;;
+	net) ;; if=?*) ifc=${a#if=} ;; web) web=1 ;; tls) tls=1 ;; ssh) ssh=1 ;; dns) dns=1 ;; syslog) syslog=1 ;;
 	*) echo "lab: what is $a" >&2; exit 2 ;;
 esac; done
 U=$(awk -F: '$1 == "sandbox" { print $3 }' /etc/passwd)
@@ -89,5 +91,8 @@ if [ -n "$web$tls$dns" ]; then
 	[ -n "$tls" ] && set -- "$@" --tls "$L"
 	[ -n "$dns" ] && set -- "$@" --dns "$P"
 	on python3 -I "$D/serve.py" "$@" || exit 2
+fi
+if [ -n "$syslog" ]; then
+	: > "$T/syslog" && python3 -I "$D/syslog.py" "$T/syslog" </dev/null >/dev/null 2>&1 || exit 2
 fi
 exit 0
