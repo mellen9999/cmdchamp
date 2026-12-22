@@ -561,7 +561,7 @@ _answer_walk() {
 # _st_lab_ok -- the practice network and every server the card asks for
 _st_lab_ok() {
 	netlab_ok || return 1
-	case " $Q_LAB " in *" web "*|*" dns "*|*" tls "*) has_cmd python3 || return 1 ;; esac
+	case " $Q_LAB " in *" web "*|*" dns "*|*" tls "*|*" syslog "*) has_cmd python3 || return 1 ;; esac
 	case " $Q_LAB " in *" tls "*) has_cmd openssl || return 1 ;; esac
 	case " $Q_LAB " in *" ssh "*) { has_cmd sshd && has_cmd ssh-keygen; } || return 1 ;; esac
 }
@@ -769,23 +769,34 @@ st_block() {
 	# the practice network and there is none) is run-checked where it can be;
 	# here it is counted, so a green run never hides how much it did not see.
 	if { [ -n "$Q_REF" ] && ! has_cmd "${Q_REF%% *}"; } \
-	   || { [ -n "${Q_LAB:-}" ] && ! _st_lab_ok; }; then
+	   || { [ -n "${Q_LAB:-}" ] && ! _st_lab_ok; } \
+	   || { [ -n "${Q_VIFILE:-}" ] && ! has_cmd vim; }; then
 		ST_UNRUN=$((ST_UNRUN + 1)); return 0
 	fi
+	# every listed answer, not just the first: an alternate is a promise that
+	# typing it counts, and one the grader turns down is a right answer marked
+	# wrong. the first is the card's own and must not be fenced; a fenced
+	# alternate is never run.
 	if [ -n "$Q_OUT" ] || [ -n "$Q_STATE" ] || [ -n "$Q_STATUS" ]; then
 		a=$(printf '%s\n' "$Q_ANSWERS" | head -1)
-		if ! printf '%s\n' "$a" | unsafe; then
-			got=$(run_answer "$a"); rc=$?; SANDBOX_DIRTY=1
-			[ -z "$Q_OUT" ] || printf '%s\n' "$got" | grep -qE -- "$Q_OUT" \
-			  || { echo "FAIL $lbl: out:/$Q_OUT/ does not match what '$a' prints" >&2; bad=$((bad+1)); }
-			[ -z "$Q_STATE" ] || state_ok "$Q_STATE" "$got" \
-			  || { echo "FAIL $lbl: state:$Q_STATE not true after '$a'" >&2; bad=$((bad+1)); }
-			[ -z "$Q_STATUS" ] || [ "$rc" = "$Q_STATUS" ] \
-			  || { echo "FAIL $lbl: status:$Q_STATUS but '$a' exited $rc" >&2; bad=$((bad+1)); }
-		else
+		if printf '%s\n' "$a" | unsafe; then
 			echo "FAIL $lbl: graded but its own first answer is fenced as unsafe" >&2
 			bad=$((bad+1))
 		fi
+		printf '%s\n' "$Q_ANSWERS" | while IFS= read -r a; do
+			[ -n "$a" ] || continue
+			! printf '%s\n' "$a" | unsafe || continue
+			{ got=$(run_answer "$a"); } 2>/dev/null; rc=$?
+			[ -z "$Q_OUT" ] || printf '%s\n' "$got" | grep -qE -- "$Q_OUT" \
+			  || echo "FAIL $lbl: out:/$Q_OUT/ does not match what '$a' prints"
+			[ -z "$Q_STATE" ] || state_ok "$Q_STATE" "$got" \
+			  || echo "FAIL $lbl: state:$Q_STATE not true after '$a'"
+			[ -z "$Q_STATUS" ] || [ "$rc" = "$Q_STATUS" ] \
+			  || echo "FAIL $lbl: status:$Q_STATUS but '$a' exited $rc"
+		done > "$TMP/ga.$$" 2>/dev/null
+		SANDBOX_DIRTY=1
+		if [ -s "$TMP/ga.$$" ]; then cat "$TMP/ga.$$" >&2; bad=$((bad + $(grep -c . "$TMP/ga.$$"))); fi
+		rm -f "$TMP/ga.$$"
 	fi
 
 	# cr_why RC1 RC2 OUT1 OUT2 -- one line saying HOW two reference runs
@@ -811,8 +822,10 @@ st_block() {
 	if [ "${Q_CMP:-}" = ref ]; then
 		# every answer runs in its graded (normalised) form, as correct() runs it
 		a=$(printf '%s\n' "$Q_ANSWERS" | head -1 | spaced)
-		got=$(run_answer "$a"); rc=$?; SANDBOX_DIRTY=1
-		got2=$(run_answer "$a"); rc2=$?
+		# $() drops a NUL (find -print0) exactly as correct() does; the
+		# shell's warning about it is not a failure, so it is kept quiet
+		{ got=$(run_answer "$a"); } 2>/dev/null; rc=$?; SANDBOX_DIRTY=1
+		{ got2=$(run_answer "$a"); } 2>/dev/null; rc2=$?
 		[ "$got2" = "$got" ] \
 		  || { echo "FAIL $lbl: cmp:ref but '$a' is not deterministic$(cr_why "$rc" "$rc2" "$got" "$got2")" >&2; bad=$((bad+1)); }
 		# a reference that prints nothing compares "" to "" -- so every silent
@@ -839,7 +852,7 @@ st_block() {
 		printf '%s\n' "$Q_ANSWERS" | while IFS= read -r a; do
 			[ -n "$a" ] || continue
 			a=$(printf '%s\n' "$a" | spaced)
-			got2=$(run_answer "$a"); rc2=$?
+			{ got2=$(run_answer "$a"); } 2>/dev/null; rc2=$?
 			[ "$got2" = "$got" ] \
 			  || echo "FAIL $lbl: cmp:ref but '$a' prints something else$(cr_why "$rc" "$rc2" "$got" "$got2")"
 		done > "$TMP/cr.$$" 2>&1
@@ -867,7 +880,7 @@ necessity() {
 	local id nq i lbl _cA _dg only=${1:-}
 	sandbox_build || die "cannot build sandbox at $SANDBOX"
 	for id in $(level_ids); do
-		[ -z "$only" ] || [ "$(level_no "$id")" = "${only#0}" ] || [ "$id" = "$only" ] || continue
+		[ -z "$only" ] || [ "$(level_no "$id")" = "$(only_no "$only")" ] || [ "$id" = "$only" ] || continue
 		nq=$(level_nq "$id"); i=1
 		while [ "$i" -le "$nq" ]; do
 			if q_load "$id" "$i" \

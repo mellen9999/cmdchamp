@@ -1,6 +1,31 @@
 name: sealed and remote
 boss: Handshake
 flavor: I know who you are before you say a word.
+fall: Your key is yours alone. The forged one is gone.
+fight: Handshake knows who you are before you say a word -- and tonight it is
+fight: wrong about you. Three things in your ssh setup are broken. ``id`` is your
+fight: private key and anyone on the machine can read it, so ssh will refuse it.
+fight: ``config`` must log in to ``box`` as ``deploy`` on port ``2222`` with the key
+fight: ``./id`` (it says ``root``, port 22 and a key that is not there).
+fight: ``known_hosts`` trusts a forged key for ``box``: that line goes, and the
+fight: ``relay`` and ``gate`` lines stay exactly as they are.
+break: printf -- '-----BEGIN KEY-----\nbm90IGEgcmVhbCBrZXk=\n-----END KEY-----\n' > id; chmod 644 id
+break: printf 'Host box\n  HostName 10.0.0.9\n  User root\n  Port 22\n  IdentityFile ./id_ed\n' > config
+break: printf 'relay ssh-ed25519 AAAArelaykey\nbox ssh-ed25519 AAAAforgedkey\ngate ssh-ed25519 AAAAgatekey\n' > known_hosts
+fixed: mode:id:600
+fixed: match:config:^Host box$
+fixed: match:config:^ *HostName 10\.0\.0\.9$
+fixed: match:config:^ *User deploy$
+fixed: match:config:^ *Port 2222$
+fixed: match:config:^ *IdentityFile \./id$
+fixed: lacks:config:root
+fixed: lacks:known_hosts:^box[ ]
+fixed: match:known_hosts:^relay ssh-ed25519 AAAArelaykey$
+fixed: match:known_hosts:^gate ssh-ed25519 AAAAgatekey$
+solve: chmod 600 id
+solve: sed -i -e 's/^  User .*/  User deploy/' -e 's/^  Port .*/  Port 2222/' -e 's#^  IdentityFile .*#  IdentityFile ./id#' config
+solve: sed -i '/^box /d' known_hosts
+clock: 240
 syntax: -, /dev/null
 brief: Everything `nc` carries is plaintext -- readable and editable by anyone on
 brief: the path. Sealing a connection takes two things: proof of who answered,
@@ -142,13 +167,9 @@ hint: -o names the file the body is written to
 setup: a script only needs the status, not the page: print the number and nothing else -- curl's format for it is %{http_code}
 q: {print only the http status of ``https://``@host@, with `curl`|`curl` ``https://``@host@ quietly, printing just its status code|%show% nothing but the status code of ``https://``@host@, with `curl`}
 a: curl -s -o /dev/null -w '%{http_code}' https://@host@
-a: curl -sS -o /dev/null -w '%{http_code}' https://@host@
 a: curl -s -o /dev/null -w "%{http_code}" https://@host@
-a: curl -sS -o /dev/null -w "%{http_code}" https://@host@
 a: curl -s -o /dev/null -w '%{http_code}\n' https://@host@
-a: curl -sS -o /dev/null -w '%{http_code}\n' https://@host@
 a: curl -s -o /dev/null -w "%{http_code}\n" https://@host@
-a: curl -sS -o /dev/null -w "%{http_code}\n" https://@host@
 eg: curl -s -o /dev/null -w '%{http_code}' https://example.org
 lab: net tls
 pre: export CURL_CA_BUNDLE=$PWD/../.lab/cert.pem

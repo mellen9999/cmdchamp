@@ -51,6 +51,20 @@ scn_announce() {
 	return 0
 }
 
+# the missions you have swept, one id a line. the climb runs a mission the
+# moment the level that opens it has fallen, so nobody has to go looking for
+# one -- and this is how it knows not to run it twice.
+MISSIONS_DONE="$STATE/missions"
+scn_done()    { grep -qxF -- "$1" "$MISSIONS_DONE" 2>/dev/null; }
+# scn_due -- unlocked missions not yet swept, in order
+scn_due() {
+	local _id _a _nq _rest ps
+	scn_index; ps=$(passed_set)
+	while IFS='	' read -r _id _a _nq _rest; do
+		gate_open "$_a" "$ps" && ! scn_done "$_id" && printf '%s\n' "$_id"
+	done < "$SCN_INDEX"
+}
+
 # a mission: every step in the order it was written, one card per screen.
 # no boss, no shuffle -- the sequence itself is the thing being taught.
 run_scenario() {
@@ -79,11 +93,13 @@ run_scenario() {
 	cls
 	rule
 	if [ "$right" -eq "$nq" ]; then
+		_ledger_add "$MISSIONS_DONE" "$sid"
 		ok "$name -- swept clean."
 	else
 		no "$name -- $right of $nq. run it again."
 	fi
-	pause_card
+	pause_card || return 2
+	[ "$right" -eq "$nq" ]
 }
 
 scenarios_menu() {

@@ -1,30 +1,44 @@
 # cmdchamp
 
-Learn the shell, C and the big command-line tools by typing real commands -- each answer is run and graded on what it actually does.
+learn the shell, c and the big command-line tools by typing real commands. every answer is run and graded on what it does, not on matching a string.
 
-- **shell**: 35 levels, ~900 cards, from `echo` to signals, hold space and root, each ending in a boss. Missions, programs to write, a gauntlet
-- **c**: 30 units -- read a short lesson, write the program in vi, it compiles and runs against hidden cases the moment you save
-- **tools**: scanners, crackers, debuggers and file carvers, aimed at a lab that lives on the sandbox's own loopback
-- spaced repetition, placement, a daily card, Tab for a reference page of every command the answer uses
-
-## Install
-
-```sh
-git clone https://github.com/mellen9999/cmdchamp.git
-cd cmdchamp
-./install.sh
-cmdchamp
+```
+  new  ls
+  List directory contents.
+  list what is in this directory
+$ ls
+  + correct  tier 1
+    access.log     config.ini     fmt.txt        nginx.log      settings.conf
+    app.conf       daemon.ini     hosts.csv      notes.txt      share
+    ... 42 more
+  BOSS: boot  fix it  2 lines  54s                        ██████████████░░ 55/60
+  boot went dark and hid. Somewhere under maze is a directory
+  called boot. Find it, and stand in it.
+  $ cd maze
+  $ ls *
+  ...
+  boot falls.  fixed in 4s, 3 lines.
 ```
 
-Update later with `git pull && ./install.sh` -- your progress is kept.
+## install
 
-Needs `bash` and the usual coreutils. Recommended, and `./install.sh` prints the exact line for your distro:
+```sh
+git clone --depth 1 https://github.com/mellen9999/cmdchamp.git && cmdchamp/install.sh
+```
 
-- `bubblewrap` -- answers run behind a wall: read-only system, your home hidden, no network but the lab, a made-up user and host so nothing on screen is yours. Without it shell answers run as you behind a text fence, and the tools track grades on text only
-- a C compiler (`gcc`, `clang` or `tcc`) for the c track, and `vi` (or set `EDITOR`)
-- any tool a card teaches but your machine lacks just waits: the card is skipped and the level names the package
+then run `cmdchamp`. the installer says if anything is missing and prints the exact line for your distro. tested on arch, debian 12 and fedora. linux only (see below).
 
-## Use
+update with `git pull && ./install.sh` from the clone. progress lives in `~/.local/state/learn` and is never touched.
+
+## what it covers
+
+- **one path**: `c` at the menu always goes on from where you are -- the 35 shell levels, the missions they open, then the tools school. the c track is the bonus past the last boss
+- **shell**: 35 levels, ~1000 cards, from `echo` to signals, hold space and root. every new command is shown before it is asked. each level ends in a boss that breaks something in the sandbox, and you fix it, for real, against the clock. plus missions, programs to write, a timed gauntlet
+- **c**: 30 units. read a lesson, write the program in vi, it compiles and runs against hidden cases when you save
+- **tools**: scanners, crackers, debuggers and file carvers, aimed at a lab on the sandbox's own loopback
+- spaced repetition, placement, a daily card, `Tab` for the reference page of every command the answer uses
+
+## use
 
 ```sh
 cmdchamp              # the menu
@@ -33,20 +47,17 @@ cmdchamp c            # the c track
 cmdchamp tools        # the tools track
 cmdchamp review       # what is due
 cmdchamp grep         # the reference page for a command
-cmdchamp explain 'find . -name "*.log" -mtime -1'
 cmdchamp autopsy      # your shell history held up to the curriculum (counts only, never a line)
 cmdchamp help         # everything else
 ```
 
-`cmdchamp fumbles on` plus `. ~/.local/share/cmdchamp/game/hook.sh` in your `~/.bashrc` brings a card back when the same command fails at your real prompt. Only the command name is kept.
+`cmdchamp fumbles on` plus `. ~/.local/share/cmdchamp/game/hook.sh` in your `~/.bashrc` brings a card back when the same command fails at your real prompt. only the command name is kept.
 
-Coming from cmdchamp 1: your bosses place you on the matching levels and your daily streak carries over, once, on first start. The old profile is only read.
+## notes
 
-## Develop
-
-```sh
-./test quick   # corpus checks, seconds
-./test         # every card run under bash, busybox and dash, the c track under gcc and clang
-```
+- needs `bash` 4+ (or busybox), `awk`, `sed`, `tar`, `cmp`. a stock arch, debian or fedora desktop has them
+- recommended: `bubblewrap` (answers run behind a wall: read-only system, your home hidden, no network but the lab, a made-up user so nothing on screen is yours; without it shell answers run as you behind a text fence and the tools track grades on text only), a c compiler for the c track, and `vi` (or set `EDITOR`). a card whose tool is not installed is skipped and the level names the package
+- macos is not supported: its bash 3.2 breaks the keyboard layer and it has no `timeout`, which every graded answer runs under. a linux container works
+- develop: `./test quick` is the corpus checks in seconds, `./test` runs every card under bash+GNU and busybox and the c track under gcc and clang
 
 MIT

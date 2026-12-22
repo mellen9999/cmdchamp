@@ -76,12 +76,15 @@ _cards_unlock() { flock -u 8 2>/dev/null; { command exec 8>&-; } 2>/dev/null; :;
 # come back on fd 3 (no pipefail: /bin/sh may be dash). every ledger rewrite
 # in both schools comes through here, and the selftest holds that.
 # a write that did not land names its file in LEDGER_FAIL, for ledger_say
-# and the menus.
+# and the menus. a CMD that exits 3 means there was nothing to change: the
+# file is left as it was, quietly.
 ledger_put() {
 	local f="$1" r; shift
 	r=$( { { "$@" 2>/dev/null; echo "$?" >&3; } | cat 2>/dev/null > "$f.tmp.$$" || echo w >&3; } 3>&1 )
 	[ "$r" = 0 ] && mv "$f.tmp.$$" "$f" 2>/dev/null && return 0
 	rm -f "$f.tmp.$$" 2>/dev/null
+	# 3 is CMD saying "nothing to write": no rewrite, and nothing was lost
+	[ "$r" = 3 ] && return 3
 	LEDGER_FAIL=$f
 	return 1
 }
@@ -137,6 +140,9 @@ card_tier() {
 	[ -f "$CARDS" ] || { echo 0; return; }
 	awk -F'\t' -v k="$1" '$1 == k { print $2; found = 1; exit } END { if (!found) print 0 }' "$CARDS"
 }
+
+# card_seen KEY -- the card has been answered at least once, right or wrong
+card_seen() { [ -f "$CARDS" ] && awk -F'\t' -v k="$1" '$1 == k { f = 1; exit } END { exit !f }' "$CARDS"; }
 
 now() { date +%s 2>/dev/null || echo 0; }
 
@@ -378,7 +384,7 @@ cards_rehome() {
 				}
 				print row[i]
 			}
-			exit (moved ? 0 : 1)
+			exit (moved ? 0 : 3)
 		}' "$CARDS"
 	_cards_unlock
 	return 0

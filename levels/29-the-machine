@@ -1,6 +1,7 @@
 name: the machine
 boss: Spectrum
 flavor: It is all in the air, and someone is always listening.
+fall: You heard all of it. None of it heard you.
 brief: Every machine has a name tag, a clock and a list of parts; these commands
 brief: read them. Ask it about itself: `uname` names the kernel, `hostname` the
 brief: machine, `dmesg` replays what the kernel said while booting, `journalctl`
@@ -19,6 +20,19 @@ brief: `vlock -a` locks every screen behind a passphrase. `script -q FILE` recor
 brief: session (no banner); `script -tTIMING FILE` also writes its pace to ``TIMING``
 brief: (no space after ``-t``) for `scriptreplay TIMING FILE`. `microcom -s 9600 DEV`
 brief: talks to a serial port at that speed: the way in when the net is gone.
+fight: Spectrum overwrote ``status.sh`` with stale numbers. It must print five
+fight: lines: ``host:`` this machine's name, ``kernel:`` its kernel release,
+fight: ``cpus:`` how many ``processor`` lines /proc/cpuinfo has, ``year:`` this
+fight: year as four digits, and ``tty:`` whatever the `tty` command says here.
+fight: Fix the script, then run it so its output lands in ``status.txt``.
+break: printf '#!/bin/sh\necho "host: localhost"\necho "kernel: 2.6"\necho "cpus: 1"\n' > status.sh
+break: { echo "host: $(hostname)"; echo "kernel: $(uname -r)"; echo "cpus: $(grep -c '^processor' /proc/cpuinfo)"; echo "year: $(date +%Y)"; echo "tty: $(tty 2>&1)"; } > ../.fw-want
+fixed: same:status.txt:../.fw-want
+fixed: match:status.sh:uname
+fixed: match:status.sh:hostname
+solve: printf '#!/bin/sh\necho "host: $(hostname)"\necho "kernel: $(uname -r)"\necho "cpus: $(grep -c ^processor /proc/cpuinfo)"\necho "year: $(date +%%Y)"\necho "tty: $(tty 2>&1)"\n' > status.sh
+solve: sh status.sh > status.txt
+clock: 150
 ---
 q: {unfamiliar machine -- get everything `uname` knows, in one line|dump every field `uname` knows about, on one line|report the full `uname` summary in a single line}
 a: uname -a
@@ -48,7 +62,7 @@ hint: -m reports the cpu architecture uname was built for
 ---
 q: {this machine's `hostname`|what is this machine's `hostname`|report the current `hostname`}
 a: hostname
-why: live-hw
+cmp: ref
 ref: hostname
 teach: hostname
 hint: hostname alone prints the current hostname
@@ -56,7 +70,10 @@ hint: hostname alone prints the current hostname
 q: {the short `hostname`, without any domain part|just the `hostname`, with the domain part stripped off|report the `hostname` without its domain suffix}
 a: hostname -s
 eg: hostname -s > hostname.short
-why: live-hw
+lab: net
+pre: hostname box.lab.example
+out: ^box$
+status: 0
 ref: hostname
 teach: hostname -s
 hint: -s trims off everything after the first dot
@@ -64,7 +81,9 @@ hint: -s trims off everything after the first dot
 q: {the fully qualified name including the domain, with `hostname`|the `hostname` together with its domain, in full|this machine's name with its domain attached, via `hostname`}
 a: hostname -f
 eg: hostname -f >> report.txt
-why: live-hw
+lab: net
+pre: printf '10.0.0.77 box.lab.example box\n' > hosts.fx && mount --bind hosts.fx /etc/hosts && hostname box
+out: ^box\.lab\.example$
 ref: hostname
 teach: hostname -f
 hint: -f prints the fully qualified name, domain included
@@ -72,7 +91,9 @@ hint: -f prints the fully qualified name, domain included
 q: {the ip addresses this host resolves to, with `hostname`|which ip addresses does this `hostname` resolve to|report the ip addresses this host's name maps to, with `hostname`}
 a: hostname -i
 eg: hostname -i | tee host.ip
-why: live-hw
+lab: net
+pre: printf '10.0.0.77 box.lab.example box\n' > hosts.fx && mount --bind hosts.fx /etc/hosts && hostname box
+out: ^10\.0\.0\.77
 ref: hostname
 teach: hostname -i
 hint: -i resolves the hostname to its ip addresses
@@ -103,7 +124,7 @@ hint: pipe dmesg into grep -i -- dmesg itself has no text filter
 ---
 q: {what time is it|report the current `date` and time|what is the time right now}
 a: date
-why: live-hw
+out: ^[A-Z][a-z]{2} [A-Z][a-z]{2} +[0-9]{1,2} [0-9:]{8}( [AP]M)? .*[0-9]{4}$
 ref: date
 teach: date
 hint: date with no arguments prints the current date and time
@@ -111,7 +132,7 @@ hint: date with no arguments prints the current date and time
 q: {the time in utc rather than local time|report the current time in utc, not the local zone|what time is it in utc}, with `date`
 a: date -u
 eg: date -u +%H:%M
-out: UTC|[0-9]
+out: (UTC|GMT)
 ref: date
 teach: date -u
 hint: -u reports the time in utc instead of the local zone
@@ -134,7 +155,7 @@ setup: another program expects a strict date format, and a hand-rolled one is on
 q: {the `date` in iso 8601 form using the flag rather than a format string|today's `date` in iso 8601 form, via the dedicated flag|report the `date` in iso 8601 form without writing a format string}
 a: date -I
 eg: date -Iminutes
-why: primitive-cost
+out: ^[0-9]{4}-[0-9]{2}-[0-9]{2}$
 ref: date
 teach: date -I[SPEC]
 hint: -I is a shortcut for iso 8601 output, no format string needed
@@ -142,7 +163,8 @@ hint: -I is a shortcut for iso 8601 output, no format string needed
 q: {the modification time of @txt@ rather than the time now, with `date`|report @txt@'s modification time, not the current time, with `date`|when was @txt@ last modified, not what time is it now, with `date`}
 a: date -r @txt@
 eg: date -r /etc/passwd
-why: live-hw
+pre: touch -d '2020-05-06 07:08:09' @txt@
+out: May +6 07:08:09
 ref: date
 teach: date -r
 hint: -r reports a file's modification time instead of the clock
@@ -150,7 +172,7 @@ hint: -r reports a file's modification time instead of the clock
 q: {a log gave you ``2024-03-01`` -- parse that string with `date`, not the clock|parse the `date` string ``2024-03-01`` instead of reading the clock|turn the string ``2024-03-01`` into a `date` without touching the clock}
 a: date -d 2024-03-01
 eg: date -d 2020-12-25
-out: 2024|Mar
+out: Fri Mar +1 .*2024
 ref: date
 teach: date -d
 hint: -d parses the string you give instead of reading the clock
@@ -192,14 +214,18 @@ hint: tty with no arguments prints the path of your controlling terminal
 ---
 q: {`clear` the screen|wipe the terminal screen|blank the screen}
 a: clear
-why: live-hw
+pre: TERM=xterm; export TERM
+out: \[H
+status: 0
 ref: clear
 teach: clear
 hint: clear just writes the terminal escape sequence to wipe the screen
 ---
 q: {put a terminal back to a sane state after a binary scrambled it|recover a terminal that some binary left in a broken state|reinitialize a terminal a misbehaving program has scrambled}
 a: reset
-why: live-hw
+pre: exec 0</dev/ptmx; TERM=xterm; export TERM
+out: ^.c
+status: 0
 ref: reset
 teach: reset
 hint: reset reinitializes the terminal, further than clear goes
@@ -214,7 +240,8 @@ hint: vlock asks for a passphrase twice, then locks; -a covers every console, no
 ---
 q: your terminal is acting wrong -- %show% every setting to see why, with `stty`
 a: stty -a
-why: live-hw
+pre: exec 0</dev/ptmx
+out: intr = 
 ref: stty
 teach: stty -a
 hint: -a dumps every setting, not just the summary
@@ -222,23 +249,25 @@ hint: -a dumps every setting, not just the summary
 q: {dump terminal settings in the form you can restore later|save the terminal's settings in a form you can feed back in later|report terminal settings in the compact, restorable format}, with `stty`
 a: stty -g
 eg: stty -g > tty.settings
-why: live-hw
+pre: exec 0</dev/ptmx
+out: ^[0-9a-f]+(:[0-9a-f]+)+$
 ref: stty
 teach: stty -g
 hint: -g prints settings in a compact form meant to be fed back to stty
 ---
 setup: you're logged in on one terminal but something's wrong on another
-q: {query ``/dev/tty1``'s settings, a terminal other than your own|report every setting of ``/dev/tty1``, not your own terminal|check ``/dev/tty1``'s settings, not the terminal you are on}, with `stty`
-a: stty -F /dev/tty1 -a
+q: {query ``/dev/ptmx``'s settings, a terminal other than your own|report every setting of ``/dev/ptmx``, not your own terminal|check ``/dev/ptmx``'s settings, not the terminal you are on}, with `stty`
+a: stty -F /dev/ptmx -a
 eg: stty -F /dev/ttyS0 -a
-why: live-hw
+out: intr = 
 ref: stty
 teach: stty -F
 hint: -F points stty at a device other than your own controlling terminal
 ---
 q: {a big copy is running -- `watch` `df` change every 2 seconds|keep rerunning `df` every 2 seconds so you can `watch` it change|`watch` `df`'s output update every 2 seconds}
 a: watch df
-why: live-hw
+pre: watch() { timeout 1 watch "$@"; }
+out: Every 2(\.0)?s: df
 ref: watch
 teach: watch
 hint: watch reruns a command every 2 seconds by default
@@ -246,7 +275,8 @@ hint: watch reruns a command every 2 seconds by default
 q: {rerun `df` every 5 seconds instead, with `watch`|`watch` `df`, but on a 5 second interval instead|refresh `df` on a 5 second cycle, using `watch`}
 a: watch -n 5 df
 eg: watch -n 10 free
-why: live-hw
+pre: watch() { timeout 1 watch "$@"; }
+out: Every 5(\.0)?s: df
 ref: watch
 teach: watch -n
 hint: -n sets the interval in seconds
@@ -260,7 +290,7 @@ hint: sleep takes a number of seconds and blocks until they pass
 ---
 q: you don't know what hardware is in this box -- %list% every pci device
 a: lspci
-why: live-hw
+cmp: ref
 ref: lspci
 teach: lspci
 hint: this is how you find out what network and storage hardware a strange box has
@@ -268,35 +298,35 @@ hint: this is how you find out what network and storage hardware a strange box h
 q: something's wrong -- %list% pci devices and their driver, with `lspci`
 a: lspci -k
 eg: lspci -k | grep -i ethernet
-why: live-hw
+cmp: ref
 ref: lspci
 teach: lspci -k
 hint: -k adds which kernel module claims each device
 ---
 q: something's plugged in and you don't know what -- %list% every usb device
 a: lsusb
-why: live-hw
+cmp: ref
 ref: lsusb
 teach: lsusb
 hint: lsusb walks the usb bus the way lspci walks pci
 ---
 q: {who manufactured this machine -- read sys_vendor|which vendor built this machine, per sys_vendor|name this machine's maker, from sys_vendor}, with `cat`
 a: cat /sys/class/dmi/id/sys_vendor
-why: live-hw
+cmp: ref
 ref: cat
 teach: cat
 hint: the firmware's own identity plate lives under /sys/class/dmi/id
 ---
 q: {what product name does the firmware give this machine|which model does the firmware say this is|report the machine's product name as the firmware states it}, with `cat`
 a: cat /sys/class/dmi/id/product_name
-why: live-hw
+cmp: ref
 ref: cat
 teach: cat
 hint: product_name sits beside sys_vendor in /sys/class/dmi/id
 ---
 q: {which bios version is flashed here -- read bios_version|what firmware version is this, per dmi id's bios_version|report this machine's ``bios_version``, from ``/sys/class/dmi/id``}, with `cat`
 a: cat /sys/class/dmi/id/bios_version
-why: live-hw
+cmp: ref
 ref: cat
 teach: cat
 hint: a changed bios_version since your last visit is worth noticing
@@ -305,7 +335,8 @@ q: {write the line ``hello`` ``world`` into the system log|log the line ``hello`
 a: logger hello world
 a: logger "hello world"
 a: logger 'hello world'
-why: live-hw
+lab: net syslog
+state: match:../syslog:hello world
 ref: logger
 teach: logger
 hint: logger writes its arguments as one line to the system log
@@ -315,7 +346,8 @@ q: {log the line ``investigating`` under the tag ``drill``|log ``investigating``
 a: logger -t drill investigating
 a: logger -t drill "investigating"
 eg: logger -t backup nightly run finished
-why: live-hw
+lab: net syslog
+state: match:../syslog:drill: investigating
 ref: logger
 teach: logger -t
 hint: -t sets the tag that shows up in the log for this line
@@ -324,7 +356,9 @@ setup: you want this on screen as well, not buried in the log alone
 q: {log the line ``checking`` and print it to your terminal too|log ``checking``, echoing it to your terminal as well|send ``checking`` to the log and to your own terminal}, with `logger`
 a: logger -s checking
 eg: logger -s disk usage high
-why: live-hw
+lab: net syslog
+out: checking
+state: match:../syslog:checking
 ref: logger
 teach: logger -s
 hint: -s echoes the message to stderr as well as logging it
@@ -333,7 +367,8 @@ setup: a plain log line is easy to miss -- this one needs to stand out as a warn
 q: {log the line ``suspicious`` at priority ``user.warn``|flag ``suspicious`` in the system log as a ``user.warn`` warning|``suspicious`` goes to syslog at ``user.warn``, not the default level}, with `logger`
 a: logger -p user.warn suspicious
 eg: logger -p daemon.err service crashed
-why: live-hw
+lab: net syslog
+state: match:../syslog:^<12>.*suspicious
 ref: logger
 teach: logger -p
 hint: -p takes facility.level to set the message's priority
@@ -379,7 +414,7 @@ hint: -w is the reverse of -s: it stores the current system time into the rtc
 ---
 q: %list% the scsi and usb-storage devices the kernel sees, with `lsscsi`
 a: lsscsi
-why: live-hw
+cmp: ref
 ref: lsscsi
 teach: lsscsi
 hint: lsscsi names each scsi/usb disk and its host, the layer under lsblk
@@ -388,7 +423,9 @@ setup: you need proof of exactly what happened here, in case it's ever questione
 q: {record this whole session to ``session.log``, quietly|log this entire session into ``session.log``, no banner|capture the whole session in ``session.log``, silently}, with `script`
 a: script -q session.log
 eg: script -q incident.log
-why: interactive
+pre: printf 'exit\n' > in; exec < in
+state: exists:session.log
+state: omits:^Script (started|done)
 ref: script
 teach: script -q
 hint: script logs everything printed to the terminal into a typescript file; -q hides its start/done banner
@@ -397,7 +434,7 @@ setup: you need proof of exactly what one command printed, nothing else
 q: {capture just the output of `uname` into ``session.log``|record only `uname` into ``session.log``, not a whole shell|run `uname` and log just that to ``session.log``}, with `script`
 a: script -c uname session.log
 eg: script -c df diskcheck.log
-why: interactive
+state: match:session.log:^Linux
 ref: script
 teach: script -c
 hint: -c runs one PROG and records only it, instead of a whole interactive shell
@@ -406,7 +443,9 @@ setup: you need proof of exactly what happened here, and yesterday's record must
 q: {append this session to ``session.log``|add this session to the end of ``session.log``|log this session onto what ``session.log`` already holds}, with `script`
 a: script -a session.log
 eg: script -a incident.log
-why: interactive
+pre: echo old > session.log; printf 'exit\n' > in; exec < in
+state: match:session.log:^old
+state: match:session.log:Script started
 ref: script
 teach: script -a
 hint: -a appends to the typescript; without it script starts the file fresh
@@ -415,7 +454,9 @@ setup: you want to watch it again at the speed it happened, not just read it
 q: {record this session to ``session.log``, its pace to ``timing``|log this session to ``session.log``, its timing to ``timing``|capture the session in ``session.log``, the pace in ``timing``}, with `script`
 a: script -ttiming session.log
 eg: script -tpace incident.log
-why: interactive
+pre: printf 'exit\n' > in; exec < in
+state: exists:timing
+state: match:timing:^[0-9.]+ [0-9]+$
 ref: script
 teach: script -t
 teach: script -t[FILE]
@@ -424,7 +465,8 @@ hint: -t takes its file glued on, no space: -tFILE; the typescript name comes af
 setup: you need proof of exactly what happened here, in case it's ever questioned; the session was recorded with its timing in a file called timing
 q: {replay the recorded ``session.log`` at its original speed|play ``session.log`` back at the pace it was recorded|watch ``session.log`` again, timed as it happened}, with `scriptreplay`
 a: scriptreplay timing session.log
-why: fixture-cost
+pre: script -q -ttiming -c 'echo replayed' session.log >/dev/null
+out: replayed
 ref: scriptreplay
 teach: scriptreplay
 hint: scriptreplay takes the timing file first, then the typescript; it reads the timing file script -t wrote and plays the typescript back
