@@ -12,32 +12,51 @@ setup: Start with the loudest artifact. A bind shell, or any service an intruder
 setup: leaves running, opens a LISTENING socket. You know which services you put
 setup: there; anything listening on 0.0.0.0 or a public port that you cannot
 setup: account for is not yours.
-q: list every listening tcp socket and its program, with `netstat`
-a: netstat -tlnp
+pre: python3 -c 'import socket,time;t=socket.socket();t.bind(("0.0.0.0",8080));t.listen(5);u=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);u.bind(("0.0.0.0",5353));open("ready","w").close();time.sleep(30)' >/dev/null 2>&1 & until [ -e ready ]; do sleep 0.1; done
+q: list every listening tcp socket and its program, with `ss`
 a: ss -tlnp
-why: live-net
+a: netstat -tlnp
+out: :8080[[:space:]].*python
+state: omits:5353
+eg: ss -ulnp
+ref: ss
+teach: ss -t
+teach: ss -l
+teach: ss -n
+teach: ss -p
+hint: t tcp, l listening, n numeric ports, p the owning program
+---
+setup: Older machines have no ss; netstat takes the same letters and prints the same sockets.
+pre: python3 -c 'import socket,time;t=socket.socket();t.bind(("0.0.0.0",8080));t.listen(5);u=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);u.bind(("0.0.0.0",5353));open("ready","w").close();time.sleep(30)' >/dev/null 2>&1 & until [ -e ready ]; do sleep 0.1; done
+q: list every listening tcp socket and its program, with the older `netstat`
+a: netstat -tlnp
+out: :8080[[:space:]].*python
+state: omits:5353
 eg: netstat -ln
+eg: netstat -tp
 ref: netstat
 teach: netstat -t
 teach: netstat -l
 teach: netstat -n
 teach: netstat -p
-hint: t tcp, l listening, n numeric ports, p the owning program
+hint: the same letters as ss: t tcp, l listening, n numeric ports, p the owning program
 ---
 setup: Now the mirror image. A reverse shell does not listen -- it dials OUT to
 setup: the attacker and hands them a prompt. A quiet machine talks to a short,
 setup: known list of peers; every OTHER established connection is a question you
 setup: have to answer.
-q: show every established tcp connection with `netstat`, and its process
+lab: net web
+pre: python3 -c 'import socket,time;c=socket.create_connection(("10.0.0.1",80));open("ready","w").close();time.sleep(30)' >/dev/null 2>&1 & until [ -e ready ]; do sleep 0.1; done
+q: show every established tcp connection with `ss`, and its process
+a: ss -tnp
 a: netstat -tnp
 a: netstat -tnp | grep ESTABLISHED
-a: ss -tnp
-eg: netstat -tp
-why: live-net
-ref: netstat
-teach: netstat -t
-teach: netstat -n
-teach: netstat -p
+out: (ESTAB.*10\.0\.0\.1:80.*python|10\.0\.0\.1:80.*ESTAB.*python)
+eg: ss -tn
+ref: ss
+teach: ss -t
+teach: ss -n
+teach: ss -p
 hint: drop -l: not what is waiting, but what is already talking
 ---
 setup: The shortest reverse shells skip the tools entirely and let bash open the
@@ -58,22 +77,26 @@ setup: Denied the shell's socket and denied a listener, a quieter route is a NAM
 setup: PIPE: mkfifo makes a fifo, and a shell reads from it while a client writes
 setup: to it. The fifo is the fingerprint -- a pipe sitting in the filesystem,
 setup: wired to a running process. So enumerate them and account for every one.
-q: `find` every named pipe (fifo) on the system
-a: find / -type p 2>/dev/null
-a: find / -type p
-why: live-hw
+pre: rm -rf ./*; mkfifo ctl.fifo; mkdir sub; touch sub/plain
+q: `find` every named pipe (fifo) under the current directory
+a: find . -type p
+a: find . -type p 2>/dev/null
+out: ^\./ctl\.fifo$
+state: omits:plain
 ref: find
 teach: find -type
 hint: find -type takes a letter for the kind of file: p is a pipe (fifo), f a plain file, s a unix socket
 ---
 setup: A tcp scan misses the quieter channels. A local backdoor can wait on a
 setup: unix-domain SOCKET instead of a port -- same idea as the fifo, a file in
-setup: the tree a process is listening on, invisible to netstat -t. Sweep those
+setup: the tree a process is listening on, invisible to ss -t. Sweep those
 setup: too.
-q: `find` every unix-domain socket file on the system
-a: find / -type s 2>/dev/null
-a: find / -type s
-why: live-hw
+pre: rm -rf ./*; touch plain; python3 -c 'import socket,time;s=socket.socket(socket.AF_UNIX);s.bind("ctl.sock");time.sleep(30)' >/dev/null 2>&1 & until [ -S ctl.sock ]; do sleep 0.1; done
+q: `find` every unix-domain socket file under the current directory
+a: find . -type s
+a: find . -type s 2>/dev/null
+out: ^\./ctl\.sock$
+state: omits:plain
 ref: find
 teach: find -type
 hint: -type s is a unix socket, the sibling of -type p (a fifo); account for each one
@@ -137,15 +160,12 @@ hint: $$ is this shell's pid -- /proc/self would be ls itself; a "(deleted)" tar
 setup: Egress is not only tcp. Data can leave as dns lookups, icmp, anything the
 setup: routes allow. You cannot judge a connection without knowing where traffic
 setup: is even permitted to go, so read the map first.
-q: show the routing table and the default `route`
+q: print the routing table, default gateway included, with `ip`
 a: ip route
 a: ip route show
 a: ip route list
-a: route
-a: route -n
-a: netstat -r
-a: netstat -rn
-why: live-hw
+lab: net
+out: ^default via 10\.0\.0\.1
 ref: ip
 teach: ip
 hint: usually one default route, to the network you plugged into -- know it cold
@@ -187,14 +207,16 @@ setup: Last. You have swept for listeners, egress, fifos, keys, hidden roots,
 setup: startup hooks and implants, and checked how the root is mounted and how
 setup: far the kernel is closed. One line to state the verdict: the root is
 setup: mounted the way you expect, and nothing is listening for anyone else.
+pre: python3 -c 'import socket,time;t=socket.socket();t.bind(("0.0.0.0",8080));t.listen(5);u=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);u.bind(("0.0.0.0",5353));open("ready","w").close();time.sleep(30)' >/dev/null 2>&1 & until [ -e ready ]; do sleep 0.1; done
 q: ``/proc/mounts``' root device and options with `awk`, then listening ports
+a: awk '$2=="/" {print $1, $4}' /proc/mounts && ss -tln
+a: awk '$2=="/" {print $1, $4}' /proc/mounts; ss -tln
 a: awk '$2=="/" {print $1, $4}' /proc/mounts && netstat -tln
 a: awk '$2=="/" {print $1, $4}' /proc/mounts; netstat -tln
 a: awk '$2=="/" {print $1, $4}' /proc/mounts && netstat -tlnp
 a: awk '$2=="/" {print $1, $4}' /proc/mounts; netstat -tlnp
-a: awk '$2=="/" {print $1, $4}' /proc/mounts && ss -tln
-a: awk '$2=="/" {print $1, $4}' /proc/mounts; ss -tln
-why: live-net
+out: :8080[[:space:]]
+state: omits:5353
 ref: awk
 teach: awk
 hint: two facts in one breath -- the root is yours, the ports are quiet

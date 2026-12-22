@@ -29,17 +29,17 @@ brief: Every /dev name in this level is an example: look with `lsblk` first, and
 brief: never format a disk you have not named out loud. Your own system disk is
 brief: usually /dev/sda or /dev/nvme0n1. Cards that run use a practice file
 brief: (`disk.img`) or a scratch folder; the rest check what you type.
-brief: Looking: `lsblk` draws the devices as a tree (``lsblk -o NAME,SIZE`` picks
-brief: the columns), `blkid` names each filesystem and its uuid, `findmnt` shows
-brief: what is mounted where, `findfs` turns a ``UUID=`` back into a device,
-brief: `blockdev` asks a device its size, `df` how full a mount is (``df -h /home``),
-brief: `du` what a directory costs (``du -sh ~/Music``; `-s` totals it).
-brief: Making: `fdisk` edits the partition table, `partprobe` re-reads it, `mkdosfs`
-brief: and `mke2fs` write a fat or ext filesystem, `losetup` turns a file into a
-brief: device. Attaching: `mount`, `mountpoint` tests a path, `sync` forces writes
-brief: out, `umount` detaches. `chroot` runs a command inside a mounted tree,
-brief: `blkdiscard` makes a device forget everything, `flock FILE CMD` runs CMD
-brief: holding FILE's lock (``-n``: fail at once if it is taken).
+brief: Looking: `lsblk` draws the devices as a tree (``lsblk -o NAME,SIZE``
+brief: picks the columns, and gives a device's size), `blkid` names each
+brief: filesystem and its uuid, `findmnt` shows what is mounted where, `df` how
+brief: full a mount is (``df -h /home``), `du` what a directory costs
+brief: (``du -sh ~/Music``; `-s` totals it). Making: `fdisk` edits the partition
+brief: table, `partprobe` re-reads it, `mkfs.vfat` and `mkfs.ext4` write a fat
+brief: or ext filesystem, `losetup` turns a file into a device. Attaching:
+brief: `mount`, `mountpoint` tests a path, `sync` forces writes out, `umount`
+brief: detaches. `chroot` runs a command inside a mounted tree, `fstrim` tells
+brief: an ssd which blocks are free, `flock FILE CMD` runs CMD holding FILE's
+brief: lock (``-n``: fail at once if it is taken).
 brief: `mount -o` takes a comma list: ``ro`` read-only, ``nosuid``, ``nodev``,
 brief: ``noexec``; `-r` is ``-o ro``, `-t TYPE` names the filesystem, ``-o loop``
 brief: mounts a disk file.
@@ -154,13 +154,12 @@ ref: blkid
 teach: blkid
 hint: blkid reads filesystem superblocks for uuid, label and type -- no mount needed
 ---
-q: %find% which device holds the filesystem labelled ``backup``, with `findfs`
-a: findfs LABEL=backup
-eg: findfs LABEL=photos
+q: %find% which device holds the filesystem labelled ``backup``, with `blkid` and `grep`
+a: blkid | grep 'LABEL="backup"'
+a: blkid | grep backup
 why: live-hw
-ref: findfs
-teach: findfs
-hint: findfs takes a LABEL= or UUID= and prints the matching device node
+ref: blkid
+hint: blkid prints one line per device with its LABEL=; pick out the one you want
 ---
 setup: a scratch ram disk stands in for the device, so there is no disk to harm
 q: {`mount` a ``tmpfs`` at ``mnt`` read-only|`mount` a ``tmpfs`` at ``mnt``, allowing no writes|`mount` a ``tmpfs`` at ``mnt`` without write access}
@@ -290,29 +289,14 @@ ref: fdisk
 teach: fdisk -l
 hint: -l just lists the partition table, no interactive prompt
 ---
-q: {you need ``/dev/sdb``'s exact size before imaging -- `blockdev`, in bytes|with `blockdev`, what is the size of ``/dev/sdb``, in bytes|find the exact byte size of ``/dev/sdb``, with `blockdev`}
-a: blockdev --getsize64 /dev/sdb
-eg: blockdev --getsize64 /dev/sdc
+q: {you need ``/dev/sdb``'s exact size before imaging -- `lsblk`, name and size|with `lsblk`, what is the size of ``/dev/sdb``|find the size of ``/dev/sdb``, with `lsblk`}
+a: lsblk -o NAME,SIZE /dev/sdb
+a: lsblk -o name,size /dev/sdb
+eg: lsblk -o NAME,SIZE /dev/sdc
 why: live-hw
-ref: blockdev
-teach: blockdev --getsize64
-hint: --getsize64 reports the size in bytes, not sectors
----
-q: {mark ``/dev/sdb`` read-only at the block layer, with `blockdev`|with `blockdev`, flip ``/dev/sdb`` read-only below the filesystem|set the block-level read-only flag on ``/dev/sdb``, `blockdev`}
-a: blockdev --setro /dev/sdb
-eg: blockdev --setro /dev/sdc
-why: live-hw
-ref: blockdev
-teach: blockdev --setro
-hint: --setro flips the read-only flag at the block layer, below any filesystem
----
-q: {confirm the read-only flag on ``/dev/sdb`` stuck, with `blockdev`|with `blockdev`, check whether ``/dev/sdb``'s read-only flag is set|is ``/dev/sdb`` read-only at the block layer, with `blockdev`}
-a: blockdev --getro /dev/sdb
-eg: blockdev --getro /dev/sdc
-why: live-hw
-ref: blockdev
-teach: blockdev --getro
-hint: --getro reads that same read-only flag back
+ref: lsblk
+teach: lsblk -o
+hint: -o picks the columns; SIZE is the one you want
 ---
 q: {about to yank a usb drive -- flush everything buffered out to disk|force every dirty buffer out to disk right now|write all pending buffered data to disk}
 a: sync
@@ -498,65 +482,65 @@ ref: mount
 teach: mount -t
 hint: -o ro,loop (read-only + loop device) reads the iso straight off the file, no burn needed
 ---
-setup: disk.img is a plain file, not a disk, so older mke2fs wants -F before it will write to it
+setup: disk.img is a plain file, not a disk, so mkfs.ext4 wants -F before it will write to it
 q: keys need a home -- %make% an ext filesystem on the file ``disk.img``
 pre: truncate -s 8M disk.img
-a: mke2fs -F disk.img
-a: mke2fs disk.img
+a: mkfs.ext4 -F disk.img
+a: mkfs.ext4 disk.img
 post: blkid disk.img
 out: TYPE="ext
-ref: mke2fs
-teach: mke2fs
-hint: mke2fs builds an ext2 filesystem by default; on a file, -F says you mean it
+ref: mkfs.ext4
+teach: mkfs.ext4
+hint: mkfs.ext4 builds an ext2 filesystem by default; on a file, -F says you mean it
 ---
-setup: you are formatting a plain file, and mke2fs only writes onto real disks unless forced
-q: %make% an ext filesystem on the file ``disk.img``, with `mke2fs`
-a: mke2fs -F disk.img
-eg: mke2fs -F evidence.img
+setup: you are formatting a plain file, and mkfs.ext4 only writes onto real disks unless forced
+q: %make% an ext filesystem on the file ``disk.img``, with `mkfs.ext4`
+a: mkfs.ext4 -F disk.img
+eg: mkfs.ext4 -F evidence.img
 why: interactive
-ref: mke2fs
-teach: mke2fs -F
+ref: mkfs.ext4
+teach: mkfs.ext4 -F
 hint: -F forces it onto something that is not a block device, like a plain file; it never asks
 ---
-q: %make% an ext filesystem on ``disk.img`` labelled ``data``, with `mke2fs`
+q: %make% an ext filesystem on ``disk.img`` labelled ``data``, with `mkfs.ext4`
 pre: truncate -s 8M disk.img
-a: mke2fs -F -L data disk.img
-a: mke2fs -L data disk.img
-eg: mke2fs -L backup evidence.img
+a: mkfs.ext4 -F -L data disk.img
+a: mkfs.ext4 -L data disk.img
+eg: mkfs.ext4 -L backup evidence.img
 post: blkid disk.img
 out: LABEL="data"
-ref: mke2fs
-teach: mke2fs -L
+ref: mkfs.ext4
+teach: mkfs.ext4 -L
 hint: -L sets the filesystem's volume label
 ---
 setup: ext reserves a slice of every filesystem for root to log in when it's full -- nothing here ever needs that margin
-q: {make ``disk.img``'s filesystem with `mke2fs`, no admin space|with `mke2fs`, reserve zero blocks for admin on ``disk.img``|build ``disk.img``'s filesystem with `mke2fs`, none for root}
+q: {make ``disk.img``'s filesystem with `mkfs.ext4`, no admin space|with `mkfs.ext4`, reserve zero blocks for admin on ``disk.img``|build ``disk.img``'s filesystem with `mkfs.ext4`, none for root}
 pre: truncate -s 8M disk.img
-a: mke2fs -F -m 0 disk.img
-a: mke2fs -m 0 disk.img
-eg: mke2fs -m 1 evidence.img
+a: mkfs.ext4 -F -m 0 disk.img
+a: mkfs.ext4 -m 0 disk.img
+eg: mkfs.ext4 -m 1 evidence.img
 post: dumpe2fs -h disk.img 2>/dev/null | grep -i 'reserved block count'
 out: Reserved block count:[[:space:]]+0$
-ref: mke2fs
-teach: mke2fs -m
+ref: mkfs.ext4
+teach: mkfs.ext4 -m
 hint: -m sets the percent reserved for root; 0 reserves nothing
 ---
 q: {format the file ``disk.img`` as fat32|make a fat32 filesystem on the file ``disk.img``|turn the file ``disk.img`` into fat32}
 pre: truncate -s 8M disk.img
-a: mkdosfs disk.img
+a: mkfs.vfat disk.img
 post: blkid disk.img
 out: TYPE="vfat"
-ref: mkdosfs
-teach: mkdosfs
-hint: mkdosfs with no flags builds fat
+ref: mkfs.vfat
+teach: mkfs.vfat
+hint: mkfs.vfat with no flags builds fat
 ---
-q: {format ``disk.img`` as fat with `mkdosfs`, volume label ``BACKUP``|with `mkdosfs`, make a fat filesystem on ``disk.img``, labelled ``BACKUP``|format ``disk.img`` as fat with `mkdosfs`, labelling it ``BACKUP``}
+q: {format ``disk.img`` as fat with `mkfs.vfat`, volume label ``BACKUP``|with `mkfs.vfat`, make a fat filesystem on ``disk.img``, labelled ``BACKUP``|format ``disk.img`` as fat with `mkfs.vfat`, labelling it ``BACKUP``}
 pre: truncate -s 8M disk.img
-a: mkdosfs -n BACKUP disk.img
-eg: mkdosfs -n TRANSFER evidence.img
+a: mkfs.vfat -n BACKUP disk.img
+eg: mkfs.vfat -n TRANSFER evidence.img
 state: match:disk.img:BACKUP
-ref: mkdosfs
-teach: mkdosfs -n
+ref: mkfs.vfat
+teach: mkfs.vfat -n
 hint: -n sets the volume label
 ---
 q: %list% the block devices as a tree with `lsblk`
@@ -654,19 +638,19 @@ ref: partprobe
 teach: partprobe
 hint: partprobe asks the kernel to rescan the table without a reboot
 ---
-q: {securely discard every sector of the ssd ``/dev/sdb``|secure-discard the whole of the ssd ``/dev/sdb``|throw every sector on the ssd ``/dev/sdb`` away, securely}, with `blkdiscard`
-a: blkdiscard -s /dev/sdb
-eg: blkdiscard -s /dev/sdc
-why: live-hw
-ref: blkdiscard
-teach: blkdiscard -s
-hint: -s asks the drive for a secure discard, not just a plain trim
+q: {release the unused blocks on the ssd mounted at ``/home`` and report how much, with `fstrim`|tell the ssd at ``/home`` which blocks are free, verbosely, with `fstrim`|trim ``/home`` and print how many bytes were released, with `fstrim`}
+a: fstrim -v /home
+a: fstrim -v /home/
+eg: fstrim -v /
+why: root
+ref: fstrim
+teach: fstrim -v
+hint: -v prints how many bytes were trimmed
 ---
-setup: wiping the whole disk would take too long, and only the front needs to go
-q: {discard the first ``1G`` of ``/dev/sdb``|discard ``1G`` from the start of ``/dev/sdb``|only ``/dev/sdb``'s first ``1G`` needs discarding}, with `blkdiscard`
-a: blkdiscard -l 1G /dev/sdb
-eg: blkdiscard -l 512M /dev/sdc
-why: live-hw
-ref: blkdiscard
-teach: blkdiscard -l
-hint: -l bounds how many bytes to discard, from the start unless -o moves it
+q: {trim every mounted ssd filesystem at once, with `fstrim`|with `fstrim`, release the free blocks on all mounted filesystems|one `fstrim` command for every mounted filesystem that can be trimmed}
+a: fstrim -a
+eg: fstrim -av
+why: root
+ref: fstrim
+teach: fstrim -a
+hint: -a walks every mounted filesystem that supports it
