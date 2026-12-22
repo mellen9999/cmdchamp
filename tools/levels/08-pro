@@ -10,11 +10,11 @@ brief: invocation and never point it anywhere but home.
 brief:
 brief: `sqlmap` and `impacket` break in: one tricks a web app into leaking its
 brief: database, the other pulls password hashes out of a Windows network.
-brief: `chisel`, `socat` and `ligolo` are tunnels -- a pipe through a firewall's
-brief: wall, so traffic goes where it could not go directly.
+brief: `ssh` and `socat` are tunnels -- a pipe through a firewall's wall, so
+brief: traffic goes where it could not go directly.
 brief: `masscan` knocks on every door in a range, fast; `whois` looks up who
 brief: owns an address.
-tools: sqlmap impacket chisel socat ligolo-proxy ligolo-agent masscan whois
+tools: sqlmap impacket ssh socat masscan whois
 ---
 setup: a web form that pastes your text straight into a database question can be tricked into answering questions it should not
 q: {list the databases behind|find which databases sit behind|see what databases hide behind} the sql injection at ``http://127.0.0.1/item?id=1``, with `sqlmap`
@@ -38,17 +38,17 @@ why: live-net
 eg: secretsdump.py CORP/admin:hunter2@10.0.0.5
 hint: secretsdump.py (impacket-secretsdump on some systems), then domain/user:pass@host
 ---
-setup: a firewall only lets web traffic out; a tunnel hides your traffic inside a web connection, like a pipe through a wall
-q: {stand up a reverse-tunnel server on your own box, port 8080, with|get a reverse-tunnel listener running locally on port 8080, with|you need a way back in from outside a firewall -- open a reverse-tunnel server on port 8080, using} `chisel`
-a: chisel server -p 8080 --reverse
-a: chisel server --reverse -p 8080
-a: chisel server --port 8080 --reverse
-a: chisel server --reverse --port 8080
-ref: chisel
-teach: chisel
+setup: a firewall only lets ssh through; a reverse tunnel makes a port on the far machine come back to you, like a pipe through a wall
+q: {from the far machine, open port 9000 so it reaches your own ssh port, 22, on|make port 9000 on the far end lead back to port 22 on|publish your ssh port 22 as port 9000 on the other side of} ``127.0.0.1``, with `ssh` -- user ``user``, no shell, just the tunnel
+a: ssh -N -R 9000:127.0.0.1:22 user@127.0.0.1
+a: ssh -R 9000:127.0.0.1:22 -N user@127.0.0.1
+a: ssh -N -R 9000:localhost:22 user@127.0.0.1
+a: ssh -R 9000:127.0.0.1:22 user@127.0.0.1
+ref: ssh
+teach: ssh
 why: live-net
-eg: chisel server -p 9090 --reverse
-hint: server mode, -p the port it listens on, --reverse lets a client dial in from the far side
+eg: ssh -N -R 9090:127.0.0.1:80 user@10.0.0.5
+hint: -R far-port:host:port, -N holds the tunnel with no shell, then user@host
 ---
 setup: one machine must reach a port that only another machine can see -- socat sits in the middle and passes bytes both ways
 q: {forward a listener on port 9000 to port 445 on|take anything hitting port 9000 and relay it to port 445 on|bridge port 9000 through to port 445 on} ``127.0.0.1``, with `socat`
@@ -61,24 +61,28 @@ why: live-net
 eg: socat TCP-LISTEN:8000,fork TCP:10.0.0.5:80
 hint: TCP-LISTEN with fork accepts more than one connection, then the destination host:port
 ---
-setup: ligolo is a tunnel with two halves -- the proxy is the end you sit at, and the agent is the end planted inside the far network
-q: {start the operator side with a self-signed cert, using|bring up the operator console behind a self-signed cert, with|spin up the proxy's control console, self-signed cert and all, using} `ligolo-proxy`
-a: ligolo-proxy -selfcert
-ref: ligolo-proxy
-teach: ligolo-proxy
+setup: one machine must reach a port that only another machine can see -- a local forward brings that port to you
+q: {bring port 80 on|pull the web port, 80, on|reach port 80 on} ``127.0.0.1`` {to your own port 8080|over to local port 8080|through to port 8080 here}, with `ssh` -- user ``user``, no shell, just the tunnel
+a: ssh -N -L 8080:127.0.0.1:80 user@127.0.0.1
+a: ssh -L 8080:127.0.0.1:80 -N user@127.0.0.1
+a: ssh -N -L 8080:localhost:80 user@127.0.0.1
+a: ssh -L 8080:127.0.0.1:80 user@127.0.0.1
+ref: ssh
+teach: ssh
 why: live-net
-eg: ligolo-proxy -laddr 0.0.0.0:443 -selfcert
-hint: -selfcert skips needing a real certificate for the tunnel
+eg: ssh -N -L 8080:10.0.0.5:80 user@jump.example
+hint: -L local-port:host:port, -N holds the tunnel with no shell, then user@host
 ---
-setup: the planted end dials out to you, so no firewall has to let anything in
-q: {connect back to a proxy waiting on|have the agent phone home to the proxy sitting on|point the agent at the proxy that's listening on} ``127.0.0.1``, port 11601, with `ligolo-agent`
-a: ligolo-agent -connect 127.0.0.1:11601
-a: ligolo-agent -connect 127.0.0.1:11601 -ignore-cert
-ref: ligolo-agent
-teach: ligolo-agent
+setup: instead of one port, you want every connection from your browser or tool to leave from the far machine
+q: {open a socks proxy on|stand up a socks proxy at|run a socks proxy on} local port 1080 through ``127.0.0.1``, with `ssh` -- user ``user``, no shell, just the tunnel
+a: ssh -N -D 1080 user@127.0.0.1
+a: ssh -D 1080 -N user@127.0.0.1
+a: ssh -D 1080 user@127.0.0.1
+ref: ssh
+teach: ssh
 why: live-net
-eg: ligolo-agent -connect 10.0.0.5:443 -ignore-cert
-hint: -connect host:port of the proxy; -ignore-cert matches its -selfcert
+eg: ssh -N -D 1080 user@10.0.0.5
+hint: -D the local port, -N no shell; point the tool at socks5://127.0.0.1:1080
 ---
 setup: you want to know which of a machine's 65535 doors are open, and an ordinary scanner would take hours
 q: {scan every port on|sweep the full port range on|blow through all 65535 ports on} ``127.0.0.1`` fast, with `masscan`
