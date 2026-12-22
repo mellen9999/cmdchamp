@@ -184,10 +184,22 @@ _avail_build() {
 	local c
 	awk '/^---$/ { n[FILENAME]++; next }
 		/^ref:/ && n[FILENAME] { sub(/^ref: */, ""); print FILENAME "\t" n[FILENAME] "\t" $1; next }
+		# a lab card needs the practice network and what its servers run on
+		/^lab:/ && n[FILENAME] { k = FILENAME "\t" n[FILENAME] "\t"; print k "netlab"
+			for (i = 2; i <= NF; i++) {
+				if ($i == "web" || $i == "dns") print k "python3"
+				else if ($i == "tls") { print k "python3"; print k "openssl" }
+				else if ($i == "ssh") { print k "sshd"; print k "ssh-keygen" }
+			}
+			next }
 		END { for (f in n) print f "\t-" n[f] "\t" }' \
 		"$LEVELS"/* "${SCENARIOS:-$ROOT/scenarios}"/* 2>/dev/null > "$TMP/avail.refs"
 	cut -f3 "$TMP/avail.refs" | sort -u | while IFS= read -r c; do
-		[ -n "$c" ] && ! has_cmd "$c" && printf '%s\n' "$c"
+		case $c in
+			'') ;;
+			netlab) netlab_ok || echo netlab ;;
+			*) has_cmd "$c" || printf '%s\n' "$c" ;;
+		esac
 	done > "$TMP/avail.miss"
 	awk -F'\t' -v tmp="$TMP" '
 		function key(f,   d, b) { d = f; sub(/\/[^\/]*$/, "", d); sub(/.*\//, "", d); b = f; sub(/.*\//, "", b); return tmp "/avail." d "." b }
@@ -214,7 +226,10 @@ q_ok() { q_avail "$1" | grep -qxF -- "$2"; }
 # q_needs_note ID -- the one line under a level that lost cards here.
 q_needs_note() {
 	local m c; m=$(q_missing "$1"); [ -n "$m" ] || return 0
-	for c in $m; do note "not here: $c -- $(pkg_hint "$c")"; done
+	for c in $m; do case $c in
+		netlab) note "not here: the practice network -- $(netlab_hint)" ;;
+		*) note "not here: $c -- $(pkg_hint "$c")" ;;
+	esac; done
 }
 
 level_nq_all() { blocks_nq "$(level_path "$1")"; }
@@ -485,6 +500,8 @@ blk_load() {
 	Q_STATE=$(sed -n 's/^state: \{0,1\}//p' "$blk" | render "$seed")
 	Q_STATUS=$(sed -n 's/^status: \{0,1\}//p' "$blk" | head -1)
 	Q_PRE=$(sed -n 's/^pre: \{0,1\}//p' "$blk" | render "$seed" | head -1)
+	# lab: -- the card runs on the practice network (lib/wall, lab/net)
+	Q_LAB=$(sed -n 's/^lab: \{0,1\}//p' "$blk" | render "$seed" | head -1)
 	# Q_REF is the ONE command the grader demands (tier 2 checks the typed
 	# line names it) and stays the first. Q_REFS is every page the card
 	# wants open: a chain that answers `sort -u f | wc -l` used to show
@@ -1847,8 +1864,8 @@ case "${1:-}" in
 	list)     if [ -t 1 ]; then catalog; else surface; fi ;;
 	stats)    stats ;;
 	map|skills) skill_map ;;
-	selftest) selftest ;;
-	necessity) necessity ;;
+	selftest) selftest "${2:-}" ;;
+	necessity) necessity "${2:-}" ;;
 	daily)    daily; session_summary ;;
 	place)    place; session_summary ;;
 	lint)     shift; lint "${1:-}"; _lr=$?; lint_words || _lr=1; exit $_lr ;;

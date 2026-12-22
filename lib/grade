@@ -267,11 +267,20 @@ unsafe() {
 # lives, and under the drop the real home is not the answer's to touch anyway.
 run_answer() {
 	sandbox_reset || return 1
+	local _drop=$DROP _to=5
 	set -- "$(pre_wrap "$1")"
+	# a lab card: the network comes up first, in the same shell, and a lab
+	# that will not start says so rather than grading the answer
+	if [ -n "${Q_LAB:-}" ]; then
+		netlab_ok || { echo "lab: no practice network here -- $(netlab_hint)"; return 1; }
+		_drop=$DROP_NET _to=10
+		set -- "'$ROOT/lab/net' '$TMP' $Q_LAB || exit 125
+$1"
+	fi
 	( cd "$SANDBOX" 2>/dev/null || exit 1
 	  # a wrong answer that blocks on stdin would hang the lesson
 	  # shellcheck disable=SC2086
-	  HOME="$SANDBOX" TMPDIR="$SANDBOX" timeout 5 $DROP "$SHELLBIN" -c "$1" </dev/null 2>&1 )
+	  HOME="$SANDBOX" TMPDIR="$SANDBOX" timeout "$_to" $_drop "$SHELLBIN" -c "$1" </dev/null 2>&1 )
 }
 
 # ---- the verdict ----------------------------------------------------------
@@ -327,6 +336,9 @@ state_ok() {
 #   made:file|dir|none what the answer PRINTED is now a file, a directory,
 #                      or nothing -- the only way to judge a command whose
 #                      whole output is a name it invented (mktemp)
+#   omits:ERE          no line the answer printed matches -- what a quiet
+#                      flag takes away (ping -q drops the per-packet lines),
+#                      which out: alone, a presence test, cannot see
 check_state() {
 	case "$1" in
 		exists:*) [ -e "$SANDBOX/${1#exists:}" ] ;;
@@ -390,6 +402,7 @@ check_state() {
 		          	none) [ ! -e "$_p" ] ;;
 		          	*)    return 1 ;;
 		          esac ;;
+		omits:*)  ! printf '%s\n' "${2:-}" | grep -qE -- "${1#omits:}" ;;
 		*)        return 1 ;;
 	esac
 }

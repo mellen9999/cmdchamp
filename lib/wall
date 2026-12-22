@@ -26,7 +26,13 @@ DROP="" WALL_KIND=none WALL_I=""
 # /tmp is a fresh empty one, writable like on any machine; home is empty too.
 _wall_write() {
 	{ echo '#!/bin/sh'
-	  printf 'exec bwrap --ro-bind / / --tmpfs /tmp --tmpfs %s --ro-bind %s %s --bind %s %s --dev /dev --proc /proc' \
+	  # tools that find home from the passwd line, not $HOME (ssh), must land in
+	  # the same place: a home inside this run's tree is bound onto the passwd one.
+	  printf 'h=; case "$HOME" in %s/*) [ -d "$HOME" ] && h=$HOME ;; esac\n' "'$TMP'"
+	  # /run is where a machine keeps its live sockets -- your ssh-agent, the
+	  # display, the resolver, dbus. a socket on disk reaches straight through
+	  # an empty network, so the wall gets its own empty /run as well.
+	  printf 'exec bwrap --ro-bind / / --tmpfs /tmp --tmpfs /run --tmpfs %s --ro-bind %s %s --bind %s %s --dev /dev --proc /proc' \
 		"'$HOME'" "'$ROOT'" "'$ROOT'" "'$TMP'" "'$TMP'"
 	  # a tool dir that lives under /tmp (a test's busybox, an unpacked shell)
 	  # would vanish under the fresh /tmp: carry those across, read-only.
@@ -40,13 +46,16 @@ _wall_write() {
 	  # or streamed stays yours.
 	  printf ' --ro-bind %s /etc/passwd --ro-bind %s /etc/group --ro-bind %s /etc/hostname --ro-bind %s /proc/cmdline --hostname sandbox' \
 		"'$TMP/.etc/passwd'" "'$TMP/.etc/group'" "'$TMP/.etc/hostname'" "'$TMP/.etc/cmdline'"
+	  printf ' ${h:+--bind "$h" %s}' "'$TMP/.home'"
+	  # a host's own ssh drop-ins belong to a root that does not exist in here
+	  [ -d /etc/ssh/ssh_config.d ] && printf ' --tmpfs /etc/ssh/ssh_config.d'
 	  printf ' --unshare-all --die-with-parent %s -- "$@"\n' "$2"
 	} > "$1" && chmod 0700 "$1"
 }
 _wall_etc() {
 	local u g; u=$(id -u) g=$(id -g)
-	mkdir -p "$TMP/.etc" || return 1
-	printf 'root:x:0:0:root:/root:/bin/sh\nsandbox:x:%s:%s:sandbox:/home/sandbox:/bin/sh\nnobody:x:65534:65534:nobody:/:/bin/false\n' "$u" "$g" > "$TMP/.etc/passwd"
+	mkdir -p "$TMP/.etc" "$TMP/.home" || return 1
+	printf 'root:x:0:0:root:/root:/bin/sh\nsandbox:x:%s:%s:sandbox:%s:/bin/sh\nnobody:x:65534:65534:nobody:/:/bin/false\n' "$u" "$g" "$TMP/.home" > "$TMP/.etc/passwd"
 	printf 'root:x:0:\nsandbox:x:%s:\nnobody:x:65534:\n' "$g" > "$TMP/.etc/group"
 	echo sandbox > "$TMP/.etc/hostname"
 	echo 'BOOT_IMAGE=/boot/vmlinuz root=/dev/sda2 rw quiet' > "$TMP/.etc/cmdline"
@@ -75,6 +84,50 @@ if [ "$WALL_KIND" != bwrap ] && [ "${LEARN_WALL:-auto}" != none ] \
 	[ -n "$DROP" ] && WALL_I=$DROP WALL_KIND=nobody
 fi
 [ -n "$DROP" ] || WALL_KIND=none
+
+# ---- the practice network ------------------------------------------------
+# a card with lab: runs behind a second wall: root inside a namespace of its
+# own, so `ip addr add` and `ping` work, cabled to a made-up machine (lab/net)
+# that owns every pool address and name. nothing in there can reach a real
+# network: there is no cable out. asked for the first time a lab card needs
+# it, since most of the climb never does.
+DROP_NET=""
+netlab_ok() {
+	[ -f "$TMP/.netlab.ok" ] && { DROP_NET="$TMP/.wall-net"; return 0; }
+	[ -f "$TMP/.netlab.no" ] && return 1
+	_netlab_make && "$TMP/.wall-net" sh -c 'ip link add name x0 type veth peer name x1 \
+	  && unshare --user --map-user=1 --net true && command -v nsenter' >/dev/null 2>&1 \
+	  && { : > "$TMP/.netlab.ok"; DROP_NET="$TMP/.wall-net"; return 0; }
+	: > "$TMP/.netlab.no"; return 1
+}
+_netlab_make() {
+	[ "$WALL_KIND" = bwrap ] || return 1
+	local u g e=$TMP/.etc; u=$(id -u) g=$(id -g)
+	# every pool user is the far machine's one account, home in ../remote
+	{ printf 'root:x:0:0:root:%s:/bin/sh\nsandbox:x:%s:%s:sandbox:%s:/bin/sh\n' "$TMP/.home" "$u" "$g" "$TMP/remote"
+	  grep -vx 'root\|nobody\|sandbox' "$ROOT/pools/users" | while IFS= read -r n; do
+		printf '%s:x:%s:%s::%s:/bin/sh\n' "$n" "$u" "$g" "$TMP/remote"; done
+	  printf 'nobody:x:65534:65534:nobody:/:/bin/false\n'; } > "$e/passwd-net" || return 1
+	printf 'root:x:0:\nsandbox:x:%s:\nnobody:x:65534:\n' "$g" > "$e/group-net"
+	{ printf '127.0.0.1\tlocalhost\n10.0.0.42\tsandbox\n'
+	  paste "$ROOT/pools/ips" "$ROOT/pools/hosts"; } > "$e/hosts-net"
+	printf 'nameserver 10.0.0.1\nsearch lab\n' > "$e/resolv-net"
+	mkdir -p "$TMP/remote"
+	# resolv.conf is often a link into /run, which the wall empties: the
+	# made-up one goes where the link leads, in a dir made for it
+	local rc rb; rc=$(readlink -f /etc/resolv.conf 2>/dev/null) || rc=/etc/resolv.conf
+	case $rc in *"'"*|'') rc=/etc/resolv.conf ;; esac
+	rb="--ro-bind '$e/resolv-net' '$rc'"
+	case $rc in /run/*) rb="--dir '${rc%/*}' $rb" ;; esac
+	_wall_write "$TMP/.wall-net" "--new-session --uid 0 --gid 0 --cap-add ALL \
+--ro-bind '$e/passwd-net' /etc/passwd --ro-bind '$e/group-net' /etc/group \
+--ro-bind '$e/hosts-net' /etc/hosts $rb"
+}
+# netlab_hint -- what to do on a machine where it cannot run
+netlab_hint() {
+	[ "$WALL_KIND" = bwrap ] || { pkg_hint bwrap; return; }
+	echo "it needs user namespaces, iproute2 and util-linux"
+}
 
 # wall_note -- the one line a person sees when there is no wall, with the fix.
 wall_note() {

@@ -1,0 +1,93 @@
+#!/bin/sh
+# lab/net TMP [web] [tls] [ssh] [dns] [if=NAME] -- a tiny network for one answer.
+#
+# runs first, inside the net wall (root in a namespace of its own, nothing
+# reaches the real network), and dies with the answer. you are 10.0.0.42 on
+# NAME (eth0 unless the card says), cabled to one other machine that owns
+# every address and name in the pools: `gateway` is 10.0.0.1, `web01` the
+# next, and so on down both lists. that machine serves what the card asks for
+#   web  http on 80 8000 8080, the files in lab/www
+#   tls  https on 443 8443 (self-signed: -k, or --no-check-certificate)
+#   ssh  sshd on 22 2222; every pool user logs in with ~/.ssh/id_ed25519,
+#        and lands in ../remote, which the card's state: lines can read
+#   dns  a nameserver on 53 that knows the pool names (A, PTR, MX)
+# keys and the cert are made once a session (in TMP/.lab), so two runs of one
+# card see one world.
+set -u
+T=$1; shift
+case $T in /*) ;; *) echo "lab: bad tree" >&2; exit 2 ;; esac
+[ -d "$T/.etc" ] || { echo "lab: no wall here" >&2; exit 2; }
+D=$(cd "${0%/*}" && pwd) P=$D/../pools L=$T/.lab R=$T/remote
+ifc=eth0 web='' tls='' ssh='' dns=''
+for a; do case $a in
+	net) ;; if=?*) ifc=${a#if=} ;; web) web=1 ;; tls) tls=1 ;; ssh) ssh=1 ;; dns) dns=1 ;;
+	*) echo "lab: what is $a" >&2; exit 2 ;;
+esac; done
+U=$(awk -F: '$1 == "sandbox" { print $3 }' /etc/passwd)
+G=$(awk -F: '$1 == "sandbox" { print $4 }' /etc/passwd)
+
+# ---- once a session: keys, the cert, the names ----------------------------
+mkdir -p "$L" || exit 2
+if [ -n "$ssh" ] && [ ! -f "$L/known_hosts" ]; then
+	rm -f "$L/host" "$L/host.pub" "$L/id" "$L/id.pub"
+	ssh-keygen -q -t ed25519 -N '' -C lab -f "$L/host" </dev/null >/dev/null || exit 2
+	ssh-keygen -q -t ed25519 -N '' -C you -f "$L/id" </dev/null >/dev/null || exit 2
+	k=$(cat "$L/host.pub")
+	paste -d' ' "$P/hosts" "$P/ips" | while read -r h i; do
+		printf '%s,%s %s\n' "$h" "$i" "${k% *}"
+	done > "$L/known_hosts.new" && mv "$L/known_hosts.new" "$L/known_hosts"
+fi
+if [ -n "$tls" ] && [ ! -f "$L/cert.pem" ]; then
+	san=$(sed 's/^/DNS:/' "$P/hosts" | paste -sd,)
+	openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+		-subj /CN=gateway -days 3650 -addext "subjectAltName=$san" \
+		-keyout "$L/key.pem" -out "$L/cert.new" </dev/null >/dev/null 2>&1 \
+		&& mv "$L/cert.new" "$L/cert.pem" || exit 2
+fi
+
+# ---- the wire --------------------------------------------------------------
+ip link set lo up
+unshare --user --map-user="$U" --map-group="$G" --net sleep 2147483647 </dev/null >/dev/null 2>&1 &
+peer=$! me=$(readlink /proc/self/ns/net) n=0
+while [ "$(readlink "/proc/$peer/ns/net" 2>/dev/null)" = "$me" ]; do
+	n=$((n + 1)); [ $n -gt 100 ] && { echo "lab: the other machine never came up" >&2; exit 2; }
+	sleep 0.02
+done
+ip link add name "$ifc" type veth peer name lab0 && ip link set lab0 netns "$peer" || exit 2
+ip addr add 10.0.0.42/24 dev "$ifc" && ip link set "$ifc" up || exit 2
+# the far side owns every pool address; ip route got the /24, the rest is /32
+nsenter -t "$peer" -n sh -c '
+	ip link set lo up && ip link set lab0 up || exit 1
+	while read -r i; do
+		case $i in 10.0.0.*) ip addr add "$i/24" dev lab0 ;; *) ip addr add "$i/32" dev lab0 ;; esac
+	done < "$1"
+	echo 0 > /proc/sys/net/ipv4/ip_unprivileged_port_start
+	ip route add 10.0.0.42 dev lab0 2>/dev/null; :' _ "$P/ips" || exit 2
+ip route add default via 10.0.0.1 || exit 2
+on() { nsenter -t "$peer" -U -n --preserve-credentials "$@" </dev/null; }
+
+# ---- the far side's home, fresh every run ---------------------------------
+rm -rf "$R" && mkdir -p "$R/backup" || exit 2
+printf 'this file lives on the far machine\n' > "$R/remote.txt"
+
+# ---- what it serves (each one is listening before it returns) -------------
+if [ -n "$ssh" ]; then
+	mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
+	cp "$L/id" "$HOME/.ssh/id_ed25519" && cp "$L/id.pub" "$HOME/.ssh/id_ed25519.pub"
+	cp "$L/known_hosts" "$HOME/.ssh/known_hosts"
+	printf 'Host *\n\tUser sandbox\n' > "$HOME/.ssh/config"
+	chmod 600 "$HOME/.ssh/id_ed25519" "$HOME/.ssh/config"
+	printf '%s\n' 'Port 22' 'Port 2222' "HostKey $L/host" "AuthorizedKeysFile $L/id.pub" \
+		'UsePAM no' 'StrictModes no' 'PidFile none' 'PasswordAuthentication no' \
+		'KbdInteractiveAuthentication no' 'PrintMotd no' 'PrintLastLog no' \
+		'AllowTcpForwarding yes' 'Subsystem sftp internal-sftp' > "$L/sshd_config"
+	on "$(command -v sshd)" -f "$L/sshd_config" -E "$L/sshd.log" || exit 2
+fi
+if [ -n "$web$tls$dns" ]; then
+	set -- "$D/www"
+	[ -n "$web" ] && set -- "$@" --web
+	[ -n "$tls" ] && set -- "$@" --tls "$L"
+	[ -n "$dns" ] && set -- "$@" --dns "$P"
+	on python3 -I "$D/serve.py" "$@" || exit 2
+fi
+exit 0
