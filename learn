@@ -187,11 +187,13 @@ _avail_build() {
 		# a vi card replays its keystrokes in a real vim (lib/grade vi_line)
 		/^vifile:/ && n[FILENAME] { print FILENAME "\t" n[FILENAME] "\t" "vim"; next }
 		# a lab card needs the practice network and what its servers run on
-		/^lab:/ && n[FILENAME] { k = FILENAME "\t" n[FILENAME] "\t"; print k "netlab"
+		# a lab card needs the practice network and what its servers run on.
+		# those are soft: without them the card is graded on text, not hidden
+		/^lab:/ && n[FILENAME] { k = FILENAME "\t" n[FILENAME] "\t"; print k "lab:netlab"
 			for (i = 2; i <= NF; i++) {
-				if ($i == "web" || $i == "dns" || $i == "syslog") print k "python3"
-				else if ($i == "tls") { print k "python3"; print k "openssl" }
-				else if ($i == "ssh") { print k "sshd"; print k "ssh-keygen" }
+				if ($i == "web" || $i == "dns" || $i == "syslog") print k "lab:python3"
+				else if ($i == "tls") { print k "lab:python3"; print k "lab:openssl" }
+				else if ($i == "ssh") { print k "lab:sshd"; print k "lab:ssh-keygen" }
 			}
 			next }
 		END { for (f in n) print f "\t-" n[f] "\t" }' \
@@ -199,7 +201,8 @@ _avail_build() {
 	cut -f3 "$TMP/avail.refs" | sort -u | while IFS= read -r c; do
 		case $c in
 			'') ;;
-			netlab) netlab_ok || echo netlab ;;
+			lab:netlab) netlab_ok || echo lab:netlab ;;
+			lab:*) has_cmd "${c#lab:}" || printf '%s\n' "$c" ;;
 			*) has_cmd "$c" || printf '%s\n' "$c" ;;
 		esac
 	done > "$TMP/avail.miss"
@@ -207,7 +210,7 @@ _avail_build() {
 		function key(f,   d, b) { d = f; sub(/\/[^\/]*$/, "", d); sub(/.*\//, "", d); b = f; sub(/.*\//, "", b); return tmp "/avail." d "." b }
 		FILENAME == ARGV[1] { miss[$1] = 1; next }
 		$2 ~ /^-/ { total[$1] = substr($2, 2) + 0; next }
-		($3 in miss) { gone[$1 SUBSEP $2] = 1; lost[$1] = lost[$1] $3 "\n" }
+		($3 in miss) { if ($3 !~ /^lab:/) gone[$1 SUBSEP $2] = 1; lost[$1] = lost[$1] $3 "\n" }
 		END {
 			for (f in total) {
 				k = key(f); printf "" > k
@@ -228,8 +231,10 @@ q_ok() { q_avail "$1" | grep -qxF -- "$2"; }
 # q_needs_note ID -- the one line under a level that lost cards here.
 q_needs_note() {
 	local m c; m=$(q_missing "$1"); [ -n "$m" ] || return 0
+	case " $m " in *" lab:netlab "*) m=$(printf '%s\n' $m | grep -v '^lab:[^n]' | tr '\n' ' ') ;; esac
 	for c in $m; do case $c in
-		netlab) note "not here: the practice network -- $(netlab_hint)" ;;
+		lab:netlab) note "graded on text here: no practice network -- $(netlab_hint)" ;;
+		lab:*) note "graded on text here: the practice network needs ${c#lab:} -- $(pkg_hint "${c#lab:}")" ;;
 		*) note "not here: $c -- $(pkg_hint "$c")" ;;
 	esac; done
 }
