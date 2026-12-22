@@ -63,7 +63,10 @@ fight_run() {
 		_ "$cwd" "$1" "$TMP/fight.cwd" "$SANDBOX" </dev/null 2>&1 )
 }
 
-fight_won() { state_ok "$F_FIXED" ""; }
+# F_LAST is what the last line printed, for said: -- a fight that is won by
+# finding something out, not only by changing the tree
+F_LAST=""
+fight_won() { state_ok "$F_FIXED" "$F_LAST"; }
 
 # fight_round ID -- 0 the boss fell, 1 it held, 2 you left
 fight_round() {
@@ -71,6 +74,7 @@ fight_round() {
 	bname=$(level_field "$id" boss)
 	fight_load "$id"
 	fight_break || { note "the tree would not build"; return 1; }
+	F_LAST=""
 	BOSS_LIMIT=$F_CLOCK
 
 	cls
@@ -115,9 +119,9 @@ fight_round() {
   ${R}that reaches outside the tree -- not run.${N}"
 			continue
 		fi
-		out=$(fight_run "$line" | head -n $(( ${LINES:-24} > 24 ? LINES - 14 : 8 )))
+		F_LAST=$(fight_run "$line")
 		out="  ${W}\$ $line${N}
-$(printf '%s\n' "$out" | sed 's/^/  /')"
+$(printf '%s\n' "$F_LAST" | head -n $(( ${LINES:-24} > 24 ? LINES - 14 : 8 )) | sed 's/^/  /')"
 		fight_won && { MODE=learn; ED_DEADLINE=
 			cls; statusbar "BOSS: $bname" "defeated" "$(( dl - $(date +%s) ))" "$F_CLOCK" ""
 			printf '\n  %s%s falls.%s  fixed in %ss, %s line%s.\n' "$G$B" "$bname" "$N" \
@@ -142,10 +146,14 @@ fight_check() {
 	[ -n "$F_BREAK" ] || echo "FAIL $id: fight has no break:"
 	[ -n "$F_SOLVE" ] || echo "FAIL $id: fight has no solve:"
 	fight_break || { echo "FAIL $id: fight tree would not build"; return; }
+	F_LAST=""
 	fight_won && echo "FAIL $id: fight already fixed before anyone types -- the break breaks nothing"
-	printf '%s\n' "$F_SOLVE" | while IFS= read -r l; do
-		[ -n "$l" ] && fight_run "$l" >/dev/null
-	done
+	F_LAST=""
+	while IFS= read -r l; do
+		[ -n "$l" ] && F_LAST=$(fight_run "$l")
+	done <<-EOF
+	$F_SOLVE
+	EOF
 	fight_won || echo "FAIL $id: fight's own solve: does not fix it ($(printf '%s\n' "$F_FIXED" | awk 'NF { printf "%s%s", s, $0; s = " " }'))"
 	SANDBOX_DIRTY=1
 }
