@@ -66,6 +66,18 @@ fight_run() {
 # F_LAST is what the last line printed, for said: -- a fight that is won by
 # finding something out, not only by changing the tree
 F_LAST=""
+# fight_edit LINE -- an editor on the terminal, in the tree, behind the wall
+fight_edit() {
+	local cwd tty_
+	cwd=$(cat "$TMP/fight.cwd" 2>/dev/null)
+	case "$cwd" in "$SANDBOX"|"$SANDBOX"/*) ;; *) cwd=$SANDBOX ;; esac
+	tty_=$(stty -g 2>/dev/null)
+	# shellcheck disable=SC2086
+	( cd "$cwd" || exit 1
+	  HOME="$SANDBOX" TMPDIR="$SANDBOX" $WALL_I "$SHELLBIN" -c "$1" )
+	[ -n "$tty_" ] && stty "$tty_" 2>/dev/null
+	return 0
+}
 fight_won() { state_ok "$F_FIXED" "$F_LAST"; }
 
 # fight_round ID -- 0 the boss fell, 1 it held, 2 you left
@@ -119,6 +131,19 @@ fight_round() {
   ${R}that reaches outside the tree -- not run.${N}"
 			continue
 		fi
+		# an editor gets the terminal: fixing a file in vi is a fix. the clock
+		# keeps running -- the deadline is a time, not a counter
+		case "$line" in vi|vi\ *|vim\ *|nvi\ *|nano\ *|"${EDIT_CMD%% *} "*)
+			clock_stop
+			fight_edit "$line"
+			F_LAST=""
+			fight_won && { MODE=learn; ED_DEADLINE=
+				cls; statusbar "BOSS: $bname" "defeated" "$(( dl - $(date +%s) ))" "$F_CLOCK" ""
+				printf '\n  %s%s falls.%s  fixed in %ss.\n' "$G$B" "$bname" "$N" "$(( F_CLOCK - (dl - $(date +%s)) ))"
+				return 0; }
+			out="  ${W}\$ $line${N}"
+			continue ;;
+		esac
 		F_LAST=$(fight_run "$line")
 		out="  ${W}\$ $line${N}
 $(printf '%s\n' "$F_LAST" | head -n $(( ${LINES:-24} > 24 ? LINES - 14 : 8 )) | sed 's/^/  /')"
