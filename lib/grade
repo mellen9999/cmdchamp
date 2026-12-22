@@ -314,6 +314,28 @@ state_ok() {
 	done
 }
 
+# ran_show LINE -- what a right line printed, under the verdict. the first
+# brief promises "the computer does it and shows you the answer", and a line
+# matched against the listed answers was never run, so ls was correct and
+# showed nothing. only a card graded by running is run here (the rest may be
+# an editor, a pager, a sleep); tier 2 already ran it and kept the output.
+# escapes and control bytes are stripped -- `clear` must not clear the
+# verdict -- and a long print is cut to a few rows with a count of the rest.
+ran_show() {
+	[ -n "${Q_OUT:-}${Q_STATE:-}${Q_STATUS:-}" ] || [ "${Q_CMP:-}" = ref ] || return 0
+	if [ "${RAN_HAVE:-0}" != 1 ]; then
+		printf '%s\n' "$1" | unsafe && return 0
+		sandbox_reset || return 0
+		RAN_OUT=$(run_answer "$(printf '%s\n' "$1" | spaced)" 2>/dev/null); SANDBOX_DIRTY=1
+	fi
+	RAN_HAVE=0
+	printf '%s\n' "$RAN_OUT" | LC_ALL=C sed "s/$ESC\\[[0-9;?]*[A-Za-z]//g; s/$ESC[()][0-9A-Za-z]//g" \
+		| LC_ALL=C tr -d '\000-\010\013-\037\177' | expand \
+		| awk -v w="$(( ${TERM_COLS:-80} - 5 ))" -v max=6 -v D="$D" -v N="$N" '
+			NF || n { if (++n <= max) print "    " D substr($0, 1, w) N }
+			END { if (n > max) printf "    %s... %d more line%s%s\n", D, n - max, (n - max == 1 ? "" : "s"), N }'
+}
+
 # check_state SPEC [OUTPUT] -- did the answer leave the tree in the right
 # shape? OUTPUT is what it printed, which only made: needs -- passed in rather
 # than read out of a caller's variable, because two callers grade state (the
@@ -429,6 +451,7 @@ check_state() {
 # check_state spec a line, all of them true).
 # $Q_STATUS, when set, is the exit code the answer must leave behind.
 correct() {
+	RAN_HAVE=0
 	_given=$(printf '%s\n' "$1" | spaced)
 	[ -n "$_given" ] || return 1
 	# the spelling-insensitive key. only tier 1 compares it -- what tier 2
@@ -477,6 +500,7 @@ correct() {
 	esac
 
 	_got=$(run_answer "$_given"); _rc=$?; SANDBOX_DIRTY=1
+	RAN_HAVE=1 RAN_OUT=$_got
 	[ -z "${Q_OUT:-}" ]    || printf '%s\n' "$_got" | grep -qE -- "$Q_OUT" || return 1
 	[ -z "${Q_STATE:-}" ]  || state_ok "$Q_STATE" "$_got" || return 1
 	# status: judges the exit code -- the only observable a bare [ ... ] or
