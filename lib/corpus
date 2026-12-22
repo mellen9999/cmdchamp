@@ -151,10 +151,26 @@ order() {
 		sort -u "$TMP/seen" -o "$TMP/seen" 2>/dev/null || {
 			sort -u "$TMP/seen" > "$TMP/seen2"; mv "$TMP/seen2" "$TMP/seen"; }
 		# a vi card's answer is keystrokes typed inside the editor, not a
-		# command line: its dd deletes a line, it does not run dd
-		awk 'function flush(  i) { if (!vi) for (i = 1; i <= na; i++) print a[i]; na = 0; vi = 0 }
+		# command line: its dd deletes a line, it does not run dd. and a whole
+		# command line the q: hands over as a ``literal`` is given, not
+		# known -- `setsid` run on ``ps -o pid,sid,comm`` teaches setsid, and
+		# asks nothing of ps
+		awk 'function flush(  i, j, x, k) {
+				if (!vi) for (i = 1; i <= na; i++) {
+					x = a[i]
+					for (j = 1; j <= nl; j++)
+						while ((k = index(x, lit[j])) > 0) x = substr(x, 1, k - 1) "_" substr(x, k + length(lit[j]))
+					print x
+				}
+				na = 0; vi = 0; nl = 0
+			}
 			/^---$/ { flush(); next }
 			/^ref: *vi *$/ { vi = 1 }
+			/^q:/ { x = $0
+				while (match(x, /``[^`]+``/)) {
+					l = substr(x, RSTART + 2, RLENGTH - 4); x = substr(x, RSTART + RLENGTH)
+					if (l ~ / /) lit[++nl] = l
+				} }
 			/^a:/ { x = $0; sub(/^a: ?/, "", x); a[++na] = x }
 			END { flush() }' "$(level_path "$id")" | answer_cmds | sort -u | while read -r c; do
 			[ -n "$c" ] || continue
