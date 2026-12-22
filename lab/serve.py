@@ -93,6 +93,14 @@ if opt.get("--tls"):
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     lab = opt["--tls"]
     ctx.load_cert_chain(os.path.join(lab, "cert.pem"), os.path.join(lab, "key.pem"))
+
+    # the name a client asked for lands in sni.log: what -servername sends
+    def sni(sock, name, _ctx):
+        if name:
+            with open(os.path.join(lab, "sni.log"), "a") as f:
+                f.write(name + "\n")
+
+    ctx.sni_callback = sni
     for port in (443, 8443):
         s = ThreadingHTTPServer(("", port), Web)
         s.socket = ctx.wrap_socket(s.socket, server_side=True)

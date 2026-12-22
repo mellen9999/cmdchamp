@@ -57,7 +57,7 @@ setup: a test server needs a certificate it signed itself, and a key with no pas
 q: {self-sign an ``ed25519`` cert for ``/CN=``@host@, with `openssl`|`openssl` a self-signed ``ed25519`` cert for ``/CN=``@host@|make ``/CN=``@host@ a self-signed ``ed25519`` cert, with `openssl`}
 a: openssl req -x509 -newkey ed25519 -nodes -keyout key.pem -out cert.pem -subj /CN=@host@ -days 30
 a: openssl req -x509 -newkey ed25519 -nodes -keyout key.pem -out cert.pem -subj '/CN=@host@' -days 30
-state: exists:cert.pem
+state: match:cert.pem:^-----BEGIN CERTIFICATE-----
 state: exists:key.pem
 eg: openssl req -x509 -newkey ed25519 -nodes -keyout k.pem -out c.pem
 eg: openssl req -x509 -newkey ed25519 -subj /CN=a -days 9 -keyout k -out c
@@ -86,46 +86,58 @@ hint: x509 reads a certificate; -noout stops it printing the whole file, -subjec
 setup: trusting a server means checking its certificate -- start by dialling it with tls and nothing else
 q: {open a tls session to @host@:``443``, by hand, with `openssl`|`openssl` a raw tls connection to @host@ on port ``443``|speak tls to @host@ on ``443`` yourself, with `openssl`}
 a: openssl s_client -connect @host@:443
-why: live-net
+lab: net tls
+out: CONNECTED
 ref: openssl
 teach: openssl -connect
 hint: s_client is the client; -connect takes host:port
+
 ---
 setup: one machine behind the address holds many sites, and picks the certificate by the name you ask for
 q: {open tls to @host@:``443`` asking for @host@ by name, with `openssl`|`openssl` @host@ on ``443``, naming @host@ so it picks its certificate|dial @host@:``443`` with `openssl`, sending the name @host@ first}
 a: openssl s_client -connect @host@:443 -servername @host@
-why: live-net
 eg: openssl s_client -connect example.com:443 -servername example.com
+lab: net tls
+state: match:../.lab/sni.log:^@host@$
 ref: openssl
 teach: openssl -servername
 hint: -servername sends the name in the handshake, before the server picks a certificate
+
 ---
 setup: s_client waits for you to type; closing stdin ends it, and everything it says on stderr can go
 q: {when does @host@'s cert run out? `openssl` `s_client` then `x509`|read the validity dates of @host@:``443``'s certificate, `openssl`|`openssl` the start and end dates of @host@'s cert on ``443``}
 a: openssl s_client -connect @host@:443 </dev/null 2>/dev/null | openssl x509 -noout -dates
 a: openssl s_client -connect @host@:443 -servername @host@ </dev/null 2>/dev/null | openssl x509 -noout -dates
-why: live-net
 eg: openssl x509 -in site.pem -noout -dates
+lab: net tls
+out: ^notAfter=
 ref: openssl
 teach: openssl -dates
 hint: s_client prints the certificate, x509 -noout -dates reads it from the pipe
+
 ---
-setup: curl checks the certificate against the system's trusted authorities for you
+setup: curl checks the certificate against the authorities this machine trusts -- and it trusts the practice server's
 q: {fetch only the response headers of ``https://``@host@, with `curl`|`curl` just the headers from ``https://``@host@|%get% the headers of ``https://``@host@ and no body, with `curl`}
 a: curl -I https://@host@
-why: live-net
 eg: curl -I https://example.com
+lab: net tls
+pre: export CURL_CA_BUNDLE=$PWD/../.lab/cert.pem
+out: ^HTTP/[0-9.]+ 200
 ref: curl
 teach: curl -I
 hint: -I sends a HEAD request, so only the headers come back
+
 ---
 setup: the page is wanted on disk as page.html, not on the screen
 q: {save ``https://``@host@ as ``page.html``, with `curl`|download ``https://``@host@ into ``page.html`` using `curl`|`curl` ``https://``@host@ into the file ``page.html``}
 a: curl -o page.html https://@host@
-why: live-net
+lab: net tls
+pre: export CURL_CA_BUNDLE=$PWD/../.lab/cert.pem
+state: match:page.html:it works
 ref: curl
 teach: curl -o
 hint: -o names the file the body is written to
+
 ---
 setup: a script only needs the status, not the page: print the number and nothing else -- curl's format for it is %{http_code}
 q: {print only the http status of ``https://``@host@, with `curl`|`curl` ``https://``@host@ quietly, printing just its status code|%show% nothing but the status code of ``https://``@host@, with `curl`}
@@ -138,27 +150,34 @@ a: curl -sS -o /dev/null -w '%{http_code}\n' https://@host@
 a: curl -s -o /dev/null -w "%{http_code}\n" https://@host@
 a: curl -sS -o /dev/null -w "%{http_code}\n" https://@host@
 eg: curl -s -o /dev/null -w '%{http_code}' https://example.org
-why: live-net
+lab: net tls
+pre: export CURL_CA_BUNDLE=$PWD/../.lab/cert.pem
+cmp: ref
 ref: curl
 teach: curl -s
 teach: curl -w
 hint: -s hushes the progress meter, -o /dev/null throws the body away, -w '%{http_code}' prints the status after
+
 ---
 setup: the address you were given answers with a redirect
-q: {fetch ``https://``@host@, following any redirect, with `curl`|`curl` ``https://``@host@ and follow where it redirects|get ``https://``@host@ with `curl`, going wherever it redirects to}
-a: curl -L https://@host@
-why: live-net
+q: {fetch ``https://``@host@/``redirect``, following the redirect, with `curl`|`curl` ``https://``@host@/``redirect`` and follow where it leads|get ``https://``@host@/``redirect`` with `curl`, going wherever it redirects to}
+a: curl -L https://@host@/redirect
 eg: curl -L https://example.com
+lab: net tls
+pre: export CURL_CA_BUNDLE=$PWD/../.lab/cert.pem
+out: ^hello from the lab
 ref: curl
 teach: curl -L
 hint: -L follows the Location header instead of stopping at the redirect
+
 ---
 setup: a key pair is how ssh knows you -- the private half stays here, the public half goes to the server. this key has no passphrase because a script will use it
-q: {make an ``ed25519`` ssh key pair called ``mykey``, no passphrase, with `ssh-keygen`|`ssh-keygen` a passphrase-less ``ed25519`` key, file ``mykey``|generate an ``ed25519`` key pair named ``mykey``, empty passphrase, with `ssh-keygen`}
-a: ssh-keygen -t ed25519 -f mykey -N ''
-a: ssh-keygen -t ed25519 -f mykey -N ""
+q: {make an ``ecdsa`` ssh key pair called ``mykey``, no passphrase, with `ssh-keygen`|`ssh-keygen` a passphrase-less ``ecdsa`` key, file ``mykey``|generate an ``ecdsa`` key pair named ``mykey``, empty passphrase, with `ssh-keygen`}
+a: ssh-keygen -t ecdsa -f mykey -N ''
+a: ssh-keygen -t ecdsa -f mykey -N ""
 state: exists:mykey
-state: exists:mykey.pub
+state: omits:[Pp]assphrase
+state: match:mykey.pub:^ecdsa-sha2
 eg: ssh-keygen -t ed25519 -f work -N ''
 ref: ssh-keygen
 teach: ssh-keygen -t
@@ -201,89 +220,112 @@ setup: your key is id_ed25519 and the account is deploy
 q: {log in to @host@ as ``deploy`` with the key ``id_ed25519``, with `ssh`|`ssh` to @host@ as ``deploy``, authenticating with ``id_ed25519``|use `ssh` to reach @host@ as ``deploy`` with the private key ``id_ed25519``}
 a: ssh -i id_ed25519 deploy@@host@
 eg: ssh -i ~/.ssh/work_key bastion
-why: live-net
+lab: net ssh
+pre: mv .ssh/id_ed25519 id_ed25519
+state: match:../.lab/sshd.log:Accepted publickey for deploy 
 ref: ssh
 teach: ssh -i
 hint: -i names the private key; user@host says who and where
+
 ---
 setup: you log in as deploy
 q: {run ``uptime`` on @host@ without opening a shell, with `ssh`|`ssh` to @host@ and run ``uptime`` there, then come straight back|get @host@'s ``uptime`` through `ssh`, no interactive shell}
 a: ssh deploy@@host@ 'uptime'
 a: ssh deploy@@host@ "uptime"
 a: ssh deploy@@host@ uptime
-why: live-net
+lab: net ssh
+out: load average
 ref: ssh
 teach: ssh
 hint: the word after user@host runs there instead of a shell
+
 ---
 setup: you log in as deploy, and the server's ssh listens on 2222
 q: {`ssh` to @host@ as ``deploy`` on port ``2222`` instead of 22|reach @host@ as ``deploy`` with `ssh`, on port ``2222``|`ssh` @host@ as ``deploy``, connecting to port ``2222``}
 a: ssh -p 2222 deploy@@host@
 eg: ssh -p 2200 bastion
-why: live-net
+lab: net ssh
+out: odd port
 ref: ssh
 teach: ssh -p
 hint: -p picks the port ssh connects to
+
 ---
 setup: a web page on port 80 of @host@ can only be reached from @host@ itself; you log in as deploy
 q: {forward local port 8080 to port 80 on @host@ over `ssh`, as ``deploy``|tunnel local port ``8080`` to ``localhost:80`` on @host@ with `ssh`, as ``deploy``|use `ssh` to forward ``8080`` to ``localhost:80`` on @host@ as ``deploy``}
 a: ssh -L 8080:localhost:80 deploy@@host@
 eg: ssh -L 5432:localhost:5432 bastion
-why: live-net
+lab: net ssh web
+pre: mkfifo in; (sleep 4 >in &); (for i in 1 2 3 4 5 6; do curl -s -m 1 -o got.txt http://localhost:8080/file.txt && break; sleep 0.5; done >/dev/null 2>&1 &); exec <in
+state: match:got.txt:^hello from the lab$
 ref: ssh
 teach: ssh -L
 hint: -L takes LPORT:HOST:PORT -- here 8080:localhost:80
+
 ---
-setup: you log in as deploy
-q: {copy @txt@ to ``/tmp`` on @host@ with `scp`|`scp` @txt@ over to @host@, into ``/tmp``|send @txt@ to @host@:``/tmp/`` using `scp`}
-a: scp @txt@ deploy@@host@:/tmp/
-a: scp @txt@ deploy@@host@:/tmp
-why: live-net
+setup: you log in as deploy; the far machine keeps a backup folder in your home
+q: {copy @txt@ into ``backup`` on @host@ with `scp`|`scp` @txt@ over to @host@, into ``backup``|send @txt@ to @host@:``backup/`` using `scp`}
+a: scp @txt@ deploy@@host@:backup/
+a: scp @txt@ deploy@@host@:backup
+lab: net ssh
+state: same:@txt@:../remote/backup/@txt@
 ref: scp
 teach: scp
 hint: the remote side is user@host:path
+
 ---
-setup: you log in as deploy
-q: {copy the whole directory @dir@ to ``/tmp`` on @host@ with `scp`|`scp` @dir@ and everything in it to @host@, into ``/tmp``|send @dir@ and its contents to @host@:``/tmp/`` using `scp`}
-a: scp -r @dir@ deploy@@host@:/tmp/
-a: scp -r @dir@ deploy@@host@:/tmp
-why: live-net
-eg: scp -r project backup:/tmp/
+setup: you log in as deploy; the far machine keeps a backup folder in your home
+q: {copy the whole directory @dir@ into ``backup`` on @host@ with `scp`|`scp` @dir@ and everything in it to @host@, into ``backup``|send @dir@ and its contents to @host@:``backup/`` using `scp`}
+a: scp -r @dir@ deploy@@host@:backup/
+a: scp -r @dir@ deploy@@host@:backup
+eg: scp -r project box:backup/
+lab: net ssh
+state: exists:../remote/backup/@dir@/notes.txt
 ref: scp
 teach: scp -r
 hint: -r copies a directory and everything under it
+
 ---
-setup: you log in as deploy, and the server's ssh listens on 2222 -- scp is the one that spells the port with a capital letter
-q: {copy @txt@ to ``/tmp`` on @host@, port ``2222``, with `scp`|`scp` @txt@ to @host@:``/tmp/`` over port ``2222``|send @txt@ to @host@ with `scp`, to ``/tmp``, connecting to port ``2222``}
-a: scp -P 2222 @txt@ deploy@@host@:/tmp/
-a: scp -P 2222 @txt@ deploy@@host@:/tmp
-why: live-net
-eg: scp -P 2200 notes.txt backup:/tmp/
+setup: you log in as deploy, and the server's ssh listens on 2222 -- scp is the one that spells the port with a capital letter; the far machine keeps a backup folder in your home
+q: {copy @txt@ into ``backup`` on @host@, port ``2222``, with `scp`|`scp` @txt@ to @host@:``backup/`` over port ``2222``|send @txt@ to @host@ with `scp`, to ``backup``, connecting to port ``2222``}
+a: scp -P 2222 @txt@ deploy@@host@:backup/
+a: scp -P 2222 @txt@ deploy@@host@:backup
+eg: scp -P 2200 notes.txt box:backup/
+lab: net ssh
+out: odd port
+state: same:@txt@:../remote/backup/@txt@
 ref: scp
 teach: scp -P
 hint: scp's -P is a capital, because its lowercase -p already means keep timestamps
+
 ---
 setup: you want a fingerprint of a page without leaving a copy on disk -- sha256sum reads standard input when you name it as -
 q: {hash ``https://``@host@ without saving it, `curl` into `sha256sum`|pipe ``https://``@host@ into `sha256sum`, naming stdin|fingerprint ``https://``@host@ with `curl` and `sha256sum`, no file}
 a: curl -s https://@host@ | sha256sum -
 a: curl -sS https://@host@ | sha256sum -
-why: live-net
+lab: net tls
+pre: export CURL_CA_BUNDLE=$PWD/../.lab/cert.pem
+out: ^[0-9a-f]{64}[[:space:]]+-$
+cmp: ref
 ref: sha256sum
 teach: sha256sum
 hint: curl -s keeps the progress meter out of the way; a lone - tells sha256sum to read the pipe
+
 ---
-setup: a private link to a machine elsewhere is up before anything speaks over it -- none of these pieces can run in this sandbox, so they are graded on what you type
+setup: a private link to a machine elsewhere is up before anything speaks over it, and it starts with a key
 q: {generate a new wireguard private key and save it to ``private.key``|make a new wireguard private key and save it as ``private.key``|create a wireguard private key, writing it to ``private.key``}, with `wg`
 a: wg genkey > private.key
-why: live-net
+state: match:private.key:^[A-Za-z0-9+/]{43}=$
 ref: wg
 teach: wg
 hint: genkey writes a fresh private key to stdout
+
 ---
 setup: same wireguard link, one continuous build -- wg0, addressed 10.9.0.2/24, brought up piece by piece
+pre: echo 'MIafaw+sc7fEZo1ISQKTP7FesO8dh5YwMaQERF3be3Y=' > private.key
 q: {derive the public key from ``private.key``|what public key goes with ``private.key``?|compute the public key that pairs with ``private.key``}, with `wg`
 a: wg pubkey < private.key
-why: live-net
+out: ^uVERmVRshAY4neP233oyvps\+hnCjAmGaHCPF3d/XoBw=$
 ref: wg
 teach: wg
 hint: pubkey reads a private key on stdin and writes the matching public key
@@ -299,18 +341,24 @@ hint: ip link add NAME type KIND -- here KIND is wireguard -- creates the interf
 setup: same wireguard link, one continuous build -- wg0, addressed 10.9.0.2/24, brought up piece by piece
 q: {give ``wg0`` the address ``10.9.0.2`` in a ``/24``|assign ``wg0`` the address ``10.9.0.2`` with a ``/24`` netmask|`add` the address ``10.9.0.2/24`` to ``wg0``}, with `ip`
 a: ip addr add 10.9.0.2/24 dev wg0
-why: root
+lab: net if=wg0
+pre: trap 'ip -o -4 addr show dev wg0' EXIT
+out: inet 10\.9\.0\.2/24
 ref: ip
 teach: ip
 hint: the ip addr add ADDR/PREFIX dev IFACE you know, now on a wireguard iface
+
 ---
 setup: same wireguard link, one continuous build -- wg0, addressed 10.9.0.2/24, brought up piece by piece
 q: {bring ``wg0`` `up`|bring the ``wg0`` interface `up`|`set` ``wg0`` `up`}, with `ip`
 a: ip link set wg0 up
-why: root
+lab: net if=wg0
+pre: ip link set wg0 down; trap 'ip -o link show wg0' EXIT
+out: state UP
 ref: ip
 teach: ip
 hint: the ip link set IFACE up you already know, on a wireguard interface
+
 ---
 setup: same wireguard link, one continuous build -- wg0, addressed 10.9.0.2/24, brought up piece by piece
 q: {`set` ``wg0``'s private key from ``private.key``|point ``wg0`` at the key sitting in ``private.key``|configure ``wg0`` to use the key in ``private.key``}, with `wg`
