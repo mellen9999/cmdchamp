@@ -235,10 +235,10 @@ selftest() {
 	while IFS= read -r a; do
 		want=${a%%	*}; a=${a#*	}
 		if [ "$want" = y ]; then
-			printf '%s\n' "$a" | unsafe \
+			printf '%s\n' "$a" | ( WALL_KIND=none; unsafe ) \
 				|| { echo "FAIL unsafe: would run: $a" >&2; bad=$((bad+1)); }
 		else
-			printf '%s\n' "$a" | unsafe \
+			printf '%s\n' "$a" | ( WALL_KIND=none; unsafe ) \
 				&& { echo "FAIL unsafe: refuses to run: $a" >&2; bad=$((bad+1)); }
 		fi
 	done <<-EOF
@@ -278,6 +278,16 @@ selftest() {
 	n	cat /proc/cmdline
 	n	echo hi > out.txt
 	EOF
+
+	# inside a pid namespace the signal senders can only reach the answer's
+	# own processes, so the fence lets them run -- and still refuses anything
+	# that leaves the tree, however it is wrapped
+	for a in 'kill -9 $!' 'pkill sleep' 'unshare -r id -u'; do
+		printf '%s\n' "$a" | ( WALL_KIND=bwrap; unsafe ) \
+			&& { echo "FAIL unsafe: refuses to run in a pid namespace: $a" >&2; bad=$((bad+1)); }
+	done
+	printf '%s\n' 'unshare -r rm /etc/hosts' | ( WALL_KIND=bwrap; unsafe ) \
+		|| { echo "FAIL unsafe: a wrapped rm outside the tree would run" >&2; bad=$((bad+1)); }
 
 	# the grader must build its own sandbox: it used to test a flag only this
 	# selftest ever set, so in play tier 2 never ran. a fresh process with no

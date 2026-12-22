@@ -87,7 +87,9 @@ hint: O sends the extracted file's bytes to stdout instead of writing it to disk
 q: %make% ``bundle.tar`` from @dir@, skipping .log files, with `tar`
 a: tar -cf bundle.tar --exclude '*.log' @dir@
 eg: tar -cf snapshot.tar --exclude '*.tmp' /etc
+pre: mkdir -p @dir@; touch @dir@/old.log
 state: exists:bundle.tar
+state: lacks:bundle.tar:old\.log
 ref: tar
 teach: tar --exclude
 hint: --exclude takes a pattern and skips anything that matches it
@@ -112,7 +114,9 @@ setup: you need the directory entry itself preserved -- its permissions -- witho
 q: {bundle @dir@ into ``bundle.tar`` with `tar`, not descending into it|use `tar` `--no-recursion` so @dir@ lands flat inside ``bundle.tar``|archive @dir@ into ``bundle.tar`` flat, with `tar`, skipping inside it}
 a: tar -cf bundle.tar --no-recursion @dir@
 eg: tar -cf snapshot.tar --no-recursion /etc
+pre: mkdir -p @dir@; echo x > @dir@/inner.txt
 state: exists:bundle.tar
+state: lacks:bundle.tar:inner\.txt
 ref: tar
 teach: tar --no-recursion
 hint: --no-recursion archives a directory entry itself without descending into it
@@ -121,7 +125,7 @@ setup: the archive's uid and gid don't correspond to any user or group on this m
 q: %unpack% ``archive/site-backup.tar.gz``, skipping owner lookups, with `tar`
 a: tar -xzf archive/site-backup.tar.gz --numeric-owner
 eg: tar -xzf release.tar.gz --numeric-owner
-why: fixture-cost
+why: root
 ref: tar
 teach: tar --numeric-owner
 hint: --numeric-owner keeps uid/gid numbers instead of resolving to names
@@ -190,13 +194,14 @@ ref: bzip2
 teach: bzip2
 hint: bzip2 works like gzip but usually compresses tighter, at more cpu cost
 ---
-q: {@txt@ needs to be as small as possible -- max `bzip2` strength|squeeze @txt@ down as far as `bzip2` can, cpu cost be damned|compress @txt@ with `bzip2`'s strongest, slowest setting}
-a: bzip2 -9 @txt@
-eg: bzip2 -1 /tmp/app.log
+q: {@txt@ must compress with little memory -- `bzip2`'s lightest level|compress @txt@ with `bzip2` at its lowest level|compress @txt@ with `bzip2`'s fastest, smallest-footprint setting}
+a: bzip2 -1 @txt@
+eg: bzip2 -9 /tmp/app.log
 state: exists:@txt@.bz2
+state: match:@txt@.bz2:^BZh1
 ref: bzip2
 teach: bzip2 -1..9
-hint: -9 is the tightest level and already bzip2's default; -1 is the fastest and smallest on memory
+hint: -1 is the fastest level and the smallest on memory; -9 is the default and the tightest -- the digit after BZh in the file says which was used
 ---
 q: {compress @txt@ with `bzip2` into ``out.bz2``, @txt@ untouched|send @txt@'s bytes, compressed with `bzip2`, to ``out.bz2``, unchanged|`bzip2` @txt@ down to ``out.bz2``, keeping the source file as is}
 a: bzip2 -c @txt@ > out.bz2
@@ -251,7 +256,7 @@ hint: -d names the directory to extract into instead of the current one
 q: {old files in the way -- re-extract ``archive.zip`` with `unzip`, overwrite|redo the `unzip` extraction of ``archive.zip``, replacing what's there|extract ``archive.zip`` again without it asking about existing files, with `unzip`}
 a: unzip -o archive.zip
 eg: unzip -o release.zip
-pre: unzip archive.zip > /dev/null && echo old > hello.txt
+pre: unzip -o archive.zip > /dev/null; echo old > hello.txt
 state: match:hello.txt:hello from the archive
 ref: unzip
 teach: unzip -o
@@ -274,13 +279,22 @@ ref: unzip
 teach: unzip -t
 hint: -t tests the archive's integrity without extracting anything
 ---
+q: {%make% ``firmware.tar.xz`` containing @dir@, with `tar`|%make% an xz-compressed ``firmware.tar.xz`` containing @dir@, with `tar`|pack @dir@ into ``firmware.tar.xz``, xz-compressed, with `tar`}
+a: tar -cJf firmware.tar.xz @dir@
+a: tar cJf firmware.tar.xz @dir@
+eg: tar -cJf backup.tar.xz /opt/app
+why: conceptual
+ref: tar
+teach: tar -J
+hint: -J routes the archive through xz, the way -z does for gzip and -j for bzip2
+---
 q: %unpack% ``firmware.tar.xz`` into @dir@ with `tar`
 a: tar -xJf firmware.tar.xz -C @dir@
 eg: tar -xJf backup.tar.xz -C /opt/app
 pre: printf %s /Td6WFoAAATm1rRGBMCEAYBQIQEcAAAAAAAAAGXfNn/gJ/8AfF0AMxpKq4531+tyfMDso9W9R1XLEzgyuLwm6ixFFBpkN9H1g81SD4LJ11zqzFVL7vBALzACzH4wyYsXw1gghDaCHbJbJbnY/PyxZH6xsckBcv9Bhtr9aDk5t1cFEFabIhsPffQGwXDU1nnBtc+i/NF70gw7PaYUJ2Ym77PaAAAjvhyC2Kq/XwABoAGAUAAACHTMZrHEZ/sCAAAAAARZWg== | base64 -d > firmware.tar.xz
 state: exists:@dir@/firmware.txt
 ref: tar
-teach: tar -J
+teach: tar
 hint: -J routes the archive through xz, the way -z does for gzip and -j for bzip2 -- this tar also spots the kind by itself when extracting, but saying it is never wrong
 ---
 q: {decompress @word@.xz, keeping the .xz file as well|unpack @word@.xz but leave the .xz in place|decompress @word@.xz without removing the .xz}, with `xz`
@@ -296,7 +310,9 @@ hint: -d decompresses; -k keeps the .xz instead of replacing it with the output
 q: {decompress @word@.xz to stdout, writing nothing to disk|unpack @word@.xz onto stdout, leaving no file behind|decompress @word@.xz to stdout only, no output file}, with `xz`
 a: xz -dc @word@.xz
 eg: xz -dc release.tar.xz | head
-why: fixture-cost
+pre: printf %s /Td6WFoAAATm1rRGBMAKBiEBFgAAAAAAAAAAAKowjqYBAAVoZWxsbwoAAAClYJfxlPb94AABJgY6kzsKH7bzfQEAAAAABFla | base64 -d > @word@.xz
+out: ^hello$
+state: exists:@word@.xz
 ref: xz
 teach: xz -c
 hint: -c sends the result to stdout; pair it with -d to decompress there
@@ -304,21 +320,26 @@ hint: -c sends the result to stdout; pair it with -d to decompress there
 q: {check @word@.xz is intact, without unpacking it|test @word@.xz for corruption without extracting it|is @word@.xz sound? don't unpack it to find out}, with `xz`
 a: xz -t @word@.xz
 eg: xz -t release.tar.xz
-why: fixture-cost
+pre: printf %s /Td6WFoAAATm1rRGBMAKBiEBFgAAAAAAAAAAAKowjqYBAAVoZWxsbwoAAAClYJfxlPb94AABJgY6kzsKH7bzfQEAAAAABFla | base64 -d > @word@.xz
+status: 0
+state: exists:@word@.xz
 ref: xz
 teach: xz -t
 hint: -t tests the compressed stream and stays silent unless it is corrupt
 ---
 q: {decompress @word@.xz with `unxz`, the plain decompressor|use `unxz` on @word@.xz -- the decompress-only name|@word@.xz through `unxz`, which only ever decompresses}
 a: unxz @word@.xz
-why: fixture-cost
+pre: printf %s /Td6WFoAAATm1rRGBMAKBiEBFgAAAAAAAAAAAKowjqYBAAVoZWxsbwoAAAClYJfxlPb94AABJgY6kzsKH7bzfQEAAAAABFla | base64 -d > @word@.xz
+state: match:@word@:^hello$
+state: gone:@word@.xz
 ref: unxz
 teach: unxz
 hint: unxz is xz -d under another name -- it only ever decompresses
 ---
 q: {stream @word@.xz to the screen with `xzcat`|%show% @word@.xz's contents with `xzcat`, without unpacking it to disk}
 a: xzcat @word@.xz
-why: fixture-cost
+pre: printf %s /Td6WFoAAATm1rRGBMAKBiEBFgAAAAAAAAAAAKowjqYBAAVoZWxsbwoAAAClYJfxlPb94AABJgY6kzsKH7bzfQEAAAAABFla | base64 -d > @word@.xz
+out: ^hello$
 ref: xzcat
 teach: xzcat
 hint: xzcat is xz -dc -- decompress straight to stdout, as zcat does for gzip
