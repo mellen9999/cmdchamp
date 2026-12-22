@@ -72,7 +72,7 @@ trap 'cleanup; trap - EXIT; exit 143' TERM
 # serial line pulled. it ended learn past its EXIT trap and left the tree.
 trap 'cleanup; trap - EXIT; exit 129' HUP
 
-for _l in host wall ui ctx grade fixtures cards skillmap coach chal edit scenarios projects ctrack autopsy fumble panel explain lint corpus selftest; do
+for _l in host wall ui ctx grade fixtures cards skillmap coach chal edit scenarios projects ctrack autopsy fumble panel explain lint corpus fight selftest; do
 	[ -f "$ROOT/lib/$_l" ] || die "missing lib/$_l"
 	. "$ROOT/lib/$_l"
 done
@@ -902,7 +902,8 @@ run_level() {
 		hdr "$lname" "level $(level_no "$id")  ${nq} questions"
 		level_field "$id" brief | say
 		echo
-		note "next: $nq cards, then a boss -- 4 of 5 under a $(boss_limit "$id")s clock"
+		if fight_has "$id"; then note "next: $nq cards, then a boss -- it breaks something, you fix it against the clock"
+		else note "next: $nq cards, then a boss -- 4 of 5 under a $(boss_limit "$id")s clock"; fi
 		q_needs_note "$id"
 		level_briefed "$id"
 		pause_card || return 2
@@ -964,10 +965,11 @@ run_level() {
 	cls
 	statusbar "$lname" "$lsub" "$total" "$total" "$right"
 	printf '\n  %s%s/%s%s\n' "$B" "$right" "$total" "$N"
-	note "next: the boss -- 4 of 5, no hints"
+	if fight_has "$id"; then note "next: the boss -- it breaks the tree, you fix it, no hints"
+	else note "next: the boss -- 4 of 5, no hints"; fi
 	pause_card || return 2
 	while :; do
-		boss_round "$id"; rc=$?
+		if fight_has "$id"; then fight_round "$id"; else boss_round "$id"; fi; rc=$?
 		# a fall that was already a fall announces nothing -- asked before the
 		# write, because after it every level looks long since passed. the pause
 		# only lands when something opened, so every other boss keeps its rhythm.
@@ -1536,6 +1538,7 @@ usage() {
 	$ME	the main menu (or resumes, when piped)
 	$ME N	practice level N
 	$ME brief N	reprint level N's teaching brief
+	$ME boss N	fight level N's boss again, for practice
 	$ME ref CMD	the reference entry for a command
 	$ME CMD	same, shorthand
 	$ME -k WORD	search the corpus
@@ -1871,6 +1874,11 @@ case "${1:-}" in
 	          [ -n "$_id" ] || die "no level $1"
 	          hdr "$(level_field "$_id" name)" "level $(level_no "$_id")"
 	          level_field "$_id" brief | say ;;
+	boss)     shift; [ -n "${1:-}" ] || die "usage: $ME boss N"
+	          _id=$(level_ids | grep "^0*$1-" | head -1)
+	          [ -n "$_id" ] || die "no level $1"
+	          # a rematch: the fight or the quiz, recorded nowhere
+	          if fight_has "$_id"; then fight_round "$_id"; else boss_round "$_id"; fi; pause_card ;;
 	-k)       shift; search "$@" ;;
 	list)     if [ -t 1 ]; then catalog; else surface; fi ;;
 	stats)    stats ;;

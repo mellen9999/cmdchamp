@@ -1,0 +1,151 @@
+# fight -- a boss that breaks something, and a clock to fix it in.
+#
+# a quiz boss asks five cards faster. a fight is the thing the level was for:
+# the boss does damage to the tree the cards use, says what it did in its own
+# voice, and the clock starts. every line you type runs for real, in that same
+# tree, one after another -- cd carries, files you make stay -- and the boss
+# falls the moment the tree is right again. no hints, no reference, no list of
+# answers: anything that fixes it, fixes it.
+#
+# a level has a fight when its header carries these (rendered like a card, so
+# @log@ and friends are this fight's own names):
+#   fight: LINE    what the boss did and what fixed looks like (several lines)
+#   break: LINE    sh run in the tree before the clock, in order (several)
+#   fixed: SPEC    a state: line (lib/grade); all of them true = the boss falls
+#   solve: LINE    one honest fix, line by line; selftest proves it works and
+#                  that the break really breaks
+#   clock: SECS    the time you get, 120 when it says nothing
+# a level without one keeps the quiz boss (boss_round).
+#
+# it all happens inside the wall like every answer: the damage is to the
+# sandbox and nothing else, and the fix can reach nothing else either.
+
+fight_has() { [ -n "$(level_field "$1" fixed)" ]; }
+
+# fight_load ID -- F_TEXT F_BREAK F_FIXED F_SOLVE F_CLOCK, rendered on one roll
+fight_load() {
+	local f seed
+	f=$(level_path "$1")
+	roll
+	seed=$RANDOM
+	sed -n '/^---$/q; p' "$f" > "$TMP/fight.hdr"
+	F_TEXT=$(sed -n 's/^fight: \{0,1\}//p' "$TMP/fight.hdr" | render_named "$seed")
+	F_BREAK=$(sed -n 's/^break: \{0,1\}//p' "$TMP/fight.hdr" | render_tokens "$seed")
+	F_FIXED=$(sed -n 's/^fixed: \{0,1\}//p' "$TMP/fight.hdr" | render_tokens "$seed")
+	F_SOLVE=$(sed -n 's/^solve: \{0,1\}//p' "$TMP/fight.hdr" | render_tokens "$seed")
+	F_CLOCK=$(sed -n 's/^clock: \{0,1\}//p' "$TMP/fight.hdr" | head -1)
+	case "$F_CLOCK" in ''|*[!0-9]*) F_CLOCK=120 ;; esac
+}
+
+# fight_break -- a fresh tree, then the damage. the boss's own lines run in
+# the wall too: a corpus line is trusted, but it is run where a typo in one
+# could only ever hurt the sandbox.
+fight_break() {
+	sandbox_build || return 1
+	SANDBOX_DIRTY=1
+	printf '%s\n' "$SANDBOX" > "$TMP/fight.cwd"
+	# shellcheck disable=SC2086
+	( cd "$SANDBOX" || exit 1
+	  HOME="$SANDBOX" TMPDIR="$SANDBOX" timeout 10 $DROP "$SHELLBIN" -c "$F_BREAK" </dev/null >/dev/null 2>&1 )
+	return 0
+}
+
+# fight_run LINE -- one line, run in the tree where the last one left off.
+# where it ends up is written back, and only kept while it is inside the tree.
+fight_run() {
+	local cwd
+	cwd=$(cat "$TMP/fight.cwd" 2>/dev/null)
+	case "$cwd" in "$SANDBOX"|"$SANDBOX"/*) ;; *) cwd=$SANDBOX ;; esac
+	# shellcheck disable=SC2016,SC2086
+	( cd "$SANDBOX" || exit 1
+	  HOME="$SANDBOX" TMPDIR="$SANDBOX" timeout 10 $DROP "$SHELLBIN" -c \
+		'cd "$1" 2>/dev/null || cd "$4"; eval "$2"; _r=$?; pwd > "$3"; exit $_r' \
+		_ "$cwd" "$1" "$TMP/fight.cwd" "$SANDBOX" </dev/null 2>&1 )
+}
+
+fight_won() { state_ok "$F_FIXED" ""; }
+
+# fight_round ID -- 0 the boss fell, 1 it held, 2 you left
+fight_round() {
+	local id=$1 bname line out rc dl left k=0 _said
+	bname=$(level_field "$id" boss)
+	fight_load "$id"
+	fight_break || { note "the tree would not build"; return 1; }
+	BOSS_LIMIT=$F_CLOCK
+
+	cls
+	echo
+	printf '%s%s%s\n' "$R$B" "$BANNER" "$N"
+	printf '  %sBOSS%s  %s%s%s%s\n' "$R$B" "$N" "$B" "$bname" "$N" \
+		"$(printf '%*s' $(( COLS > 40 ? COLS - 30 - ${#bname} : 1 )) '')${D}${F_CLOCK}s to fix it${N}"
+	level_field "$id" flavor | say
+	printf '%s%s%s\n' "$R" "$BANNER" "$N"
+	printf '%s\n' "$F_TEXT" | say | hi_expand | lit_expand
+	echo
+	note "every line you type runs for real, in this tree. fix it before the clock does."
+	note "no hints. no reference. quit leaves."
+	pause_card || return 2
+
+	MODE=boss
+	dl=$(( $(date +%s) + F_CLOCK ))
+	out=""
+	while :; do
+		left=$(( dl - $(date +%s) ))
+		[ "$left" -gt 0 ] || break
+		cls
+		# the bar is the time that is left, emptying as it goes
+		statusbar "BOSS: $bname" "fix it  ${k} line$([ "$k" = 1 ] || echo s)" "$left" "$F_CLOCK" ""
+		_said=$(printf '%s\n' "$F_TEXT" | say | hi_expand | lit_expand)
+		printf '%s\n' "$_said"
+		rule
+		[ -n "$out" ] && printf '%s\n' "$out"
+		ED_DEADLINE=$dl
+		clock_read "$left"; rc=$?
+		[ "$rc" = 3 ] && { MODE=learn; ED_DEADLINE=; return 2; }
+		[ "$rc" = 0 ] || break
+		line=$(printf '%s' "$CLOCK_LINE" | tr -d '\t')
+		case "$line" in
+			quit) MODE=learn; ED_DEADLINE=; return 2 ;;
+			'') continue ;;
+			'?'|hint|help) out="  ${D}no hints in a fight.${N}"; continue ;;
+		esac
+		k=$((k + 1))
+		if printf '%s\n' "$line" | unsafe; then
+			out="  ${W}\$ $line${N}
+  ${R}that reaches outside the tree -- not run.${N}"
+			continue
+		fi
+		out=$(fight_run "$line" | head -n $(( ${LINES:-24} > 24 ? LINES - 14 : 8 )))
+		out="  ${W}\$ $line${N}
+$(printf '%s\n' "$out" | sed 's/^/  /')"
+		fight_won && { MODE=learn; ED_DEADLINE=
+			cls; statusbar "BOSS: $bname" "defeated" "$(( dl - $(date +%s) ))" "$F_CLOCK" ""
+			printf '\n  %s%s falls.%s  fixed in %ss, %s line%s.\n' "$G$B" "$bname" "$N" \
+				"$(( F_CLOCK - (dl - $(date +%s)) ))" "$k" "$([ "$k" = 1 ] || echo s)"
+			return 0; }
+	done
+	MODE=learn; ED_DEADLINE=
+	cls
+	statusbar "BOSS: $bname" "held" 0 "$F_CLOCK" ""
+	printf '\n'
+	no "$bname holds. the clock ran out with the tree still broken."
+	note "one way through: $(printf '%s\n' "$F_SOLVE" | awk 'NF { printf "%s%s", s, $0; s = "; " }')"
+	return 1
+}
+
+# fight_check ID -- selftest's half: the fields are there, the break really
+# breaks, and the shipped fix really fixes. echoes a FAIL line per problem.
+fight_check() {
+	local id=$1 l
+	fight_load "$id"
+	[ -n "$F_TEXT" ]  || echo "FAIL $id: fight has no fight: text"
+	[ -n "$F_BREAK" ] || echo "FAIL $id: fight has no break:"
+	[ -n "$F_SOLVE" ] || echo "FAIL $id: fight has no solve:"
+	fight_break || { echo "FAIL $id: fight tree would not build"; return; }
+	fight_won && echo "FAIL $id: fight already fixed before anyone types -- the break breaks nothing"
+	printf '%s\n' "$F_SOLVE" | while IFS= read -r l; do
+		[ -n "$l" ] && fight_run "$l" >/dev/null
+	done
+	fight_won || echo "FAIL $id: fight's own solve: does not fix it ($(printf '%s\n' "$F_FIXED" | awk 'NF { printf "%s%s", s, $0; s = " " }'))"
+	SANDBOX_DIRTY=1
+}
