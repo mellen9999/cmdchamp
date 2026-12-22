@@ -24,7 +24,11 @@ ROOT=$src
 	echo "install: macos is not supported: its bash 3.2 and BSD tools break the engine (see README)" >&2; exit 1; }
 need=""; pk=""
 for c in awk sed tar; do
-	command -v "$c" >/dev/null 2>&1 || { need="$need $c"; pk="$pk $(pkg_of "$c")"; }
+	command -v "$c" >/dev/null 2>&1 && continue
+	# pkg_of reads its table with awk, so it cannot be asked about awk itself
+	p=$(pkg_of "$c" 2>/dev/null) || p=$c
+	[ "$c" = awk ] && p=gawk
+	need="$need $c"; pk="$pk $p"
 done
 if command -v bash >/dev/null 2>&1; then
 	# bash older than 4 has no fractional read -t, which the keyboard needs
