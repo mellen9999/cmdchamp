@@ -5,11 +5,14 @@
 # A12 runs it on the booted machine, offline. split out of the driver on
 # 2026-10-03 -- same text, its own file.
 
+# selftest [N] -- N alone checks that one level's cards and stops: the fast
+# loop while a level is being written.
 selftest() {
-	local id nq i bad=0 nq_lvl=0 nq_chain=0 nq_scn=0 sid a
+	local id nq i bad=0 nq_lvl=0 nq_chain=0 nq_scn=0 sid a only=${1:-}
 	sandbox_build || die "cannot build sandbox at $SANDBOX"
 
 	for id in $(level_ids); do
+		[ -z "$only" ] || [ "$(level_no "$id")" = "$(only_no "$only")" ] || [ "$id" = "$only" ] || continue
 		nq=$(level_nq "$id")
 		i=1
 		while [ "$i" -le "$nq" ]; do
@@ -31,6 +34,16 @@ selftest() {
 			|| { echo "FAIL $id: no boss: line -- run_level would die here" >&2; bad=$((bad+1)); }
 		[ "$nq" -ge 5 ] \
 			|| { echo "FAIL $id: $nq questions -- a boss draws 5" >&2; bad=$((bad+1)); }
+		# a fight: the break breaks and the shipped fix fixes
+		if fight_has "$id"; then
+			fight_check "$id" > "$TMP/fc.$$" 2>"$TMP/fc.err.$$"
+			if grep -q '^FAIL' "$TMP/fc.$$"; then
+				cat "$TMP/fc.$$" "$TMP/fc.err.$$" >&2; bad=$((bad + $(grep -c '^FAIL' "$TMP/fc.$$")))
+			fi
+			[ -n "${LEARN_FIGHT_DEBUG:-}" ] && cat "$TMP/fc.err.$$" >&2
+			rm -f "$TMP/fc.err.$$"
+			rm -f "$TMP/fc.$$"
+		fi
 		if [ -n "$(level_field "$id" boss)" ] && [ "$nq" -ge 5 ]; then
 			( CARDS="$TMP/bosscards"; SESSION_SEEN="$TMP/bosssession"
 			  : > "$CARDS"; : > "$SESSION_SEEN"
@@ -41,6 +54,20 @@ selftest() {
 			rm -f "$TMP/boss.$$"
 		fi
 	done
+	if [ -n "$only" ]; then
+		# a mission by its id: selftest 23-wildcard-backup
+		for sid in $(scenario_ids); do
+			[ "$sid" = "$only" ] || continue
+			i=1; nq=$(scn_nq "$sid")
+			while [ "$i" -le "$nq" ]; do
+				blk_load "$(scn_path "$sid")" "$i" || { echo "FAIL $sid/$i: no prompt" >&2; bad=$((bad+1)); i=$((i+1)); continue; }
+				nq_lvl=$((nq_lvl + 1)); st_block "$sid/$i"; i=$((i + 1))
+			done
+		done
+		printf 'learn: %d questions in %s, %d bad\n' "$nq_lvl" "$only" "$bad"
+		[ "$ST_UNRUN" -eq 0 ] || printf 'learn: %d card(s) not run here: their command or the practice network is missing\n' "$ST_UNRUN"
+		[ "$bad" -eq 0 ]; return
+	fi
 
 	# the challenge chains get the same per-block treatment. they are always
 	# reference-graded, so the determinism and agreement checks apply to
@@ -470,6 +497,11 @@ selftest() {
 	  printf '%s\n' "$_say" | grep -q 'progress not saved' || exit 1
 	  card_grade "zz-f/2#card 2" 0
 	  [ "$(wc -l < "$CARDS")" = 2999 ] || exit 1
+	  # a start-up pass with nothing to move is not a failed write: it said
+	  # "progress is not being saved" on every menu of a healthy save
+	  _say=$( LEDGER_FAIL=; KEYS="$TMP/lfull.keys"; : > "$KEYS"; held_keys() { :; }
+		  cards_rehome; echo "fail=$LEDGER_FAIL" ) 2>/dev/null
+	  printf '%s\n' "$_say" | grep -qx 'fail=' || exit 1
 	  ! grep -n '> *"\$tmp"\|> *"[^"]*\.\(tmp\|t\|new\)[."]' "$ROOT/learn" "$ROOT"/lib/* \
 		| grep -v '/lib/selftest:\|| cat 2>/dev/null > "$f.tmp.$$"' >&2
 	) || { echo "FAIL ledger: a full disk cut the card file short, a rewrite skips ledger_put, a lost grade went unsaid, or an unwritable state dir ended learn" >&2; bad=$((bad+1)); }
@@ -739,19 +771,27 @@ c	1	0	0	1	1	3
 		fi
 	done
 
-	# and the ledger itself has to name levels that exist. a new id of - is
-	# the merged-away case: there is deliberately no level to point at, and
-	# the old-id loop below still insists the old one is really gone.
+	# and the ledger itself has to name levels that exist. rows apply in order,
+	# so a row's new id is judged where the later rows carry it: 17 -> 18 in
+	# schema 1 and 18 -> 17 in schema 3 is one level that came home, not two
+	# lies. a new id of - is the merged-away case: there is deliberately no
+	# level to point at, and the old one has to be really gone -- unless a
+	# later row hands that name to another level.
 	if [ -f "$ROOT/migrations" ]; then
-		awk '$1 ~ /^[0-9]+$/ { print $3 }' "$ROOT/migrations" | while read -r _n; do
-			[ -z "$_n" ] || [ "$_n" = - ] || [ -f "$LEVELS/$_n" ] \
-				|| echo "FAIL migrations: new id $_n is not a level"
-		done > "$TMP/mg" 2>&1
-		if [ -s "$TMP/mg" ]; then cat "$TMP/mg" >&2; bad=$((bad + $(grep -c . "$TMP/mg"))); fi
-		awk '$1 ~ /^[0-9]+$/ { print $2 }' "$ROOT/migrations" | while read -r _o; do
-			[ -z "$_o" ] || [ ! -f "$LEVELS/$_o" ] \
-				|| echo "FAIL migrations: old id $_o still exists as a level"
-		done > "$TMP/mg" 2>&1
+		awk '$1 ~ /^[0-9]+$/ { n++; o[n] = $2; w[n] = $3 }
+			END { for (i = 1; i <= n; i++) {
+				x = w[i]; for (j = i + 1; j <= n; j++) if (o[j] == x) x = w[j]
+				print "N " x
+				back = 0; for (j = i + 1; j <= n; j++) if (w[j] == o[i]) back = 1
+				if (!back) print "O " o[i]
+			} }' "$ROOT/migrations" | while read -r _k _i; do
+			case $_k in
+				N) [ -z "$_i" ] || [ "$_i" = - ] || [ -f "$LEVELS/$_i" ] \
+					|| echo "FAIL migrations: new id $_i is not a level" ;;
+				O) [ -z "$_i" ] || [ ! -f "$LEVELS/$_i" ] \
+					|| echo "FAIL migrations: old id $_i still exists as a level" ;;
+			esac
+		done | sort -u > "$TMP/mg" 2>&1
 		if [ -s "$TMP/mg" ]; then cat "$TMP/mg" >&2; bad=$((bad + $(grep -c . "$TMP/mg"))); fi
 	fi
 
@@ -950,8 +990,11 @@ c' 20)" = 3 ] || exit 1
 	  case "$U" in *'34m')  ;; *) exit 1 ;; esac
 	  case "$M" in *'[35m') ;; *) exit 1 ;; esac
 	  case "$C" in *'[36m') ;; *) exit 1 ;; esac
-	  case "$W" in *'[37m') ;; *) exit 1 ;; esac
-	  case "$D" in *'[90m') ;; *) exit 1 ;; esac
+	  case "$W" in *'[39m') ;; *) exit 1 ;; esac
+	  case "$D" in *'[0;2m') ;; *) exit 1 ;; esac
+	  # no slot may name a bright (90-97) or a fixed white/black foreground:
+	  # either one lands on the background in some reader's scheme
+	  case "$R$G$Y$U$M$C$W$D" in *'[9'[0-7]'m'*|*'[37m'*|*'[30m'*|*';37m'*|*';30m'*) exit 1 ;; esac
 	  case "$V" in *'[7m')  ;; *) exit 1 ;; esac
 	  # and no two of them are the same thing, which is what "one meaning per
 	  # colour" comes to from the reader's side
@@ -1951,5 +1994,6 @@ awk NR==1 f | wc -l"
 	printf 'learn: %d questions in %d levels, %d chain stages, %d scenario steps, %d program(s), %d bad\n' \
 		"$nq_lvl" "$(level_ids | grep -c .)" "$nq_chain" "$nq_scn" \
 		"$(for _p in $(project_ids); do prj_nq "$_p"; done | awk '{ n += $1 } END { print n + 0 }')" "$bad"
+	[ "$ST_UNRUN" -eq 0 ] || printf 'learn: %d card(s) not run here: their command or the practice network is missing\n' "$ST_UNRUN"
 	[ "$bad" -eq 0 ]
 }

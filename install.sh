@@ -13,8 +13,7 @@ set -eu
 src=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 [ -f "$src/learn" ] && [ -d "$src/levels" ] || { echo "install: run this from the cmdchamp clone" >&2; exit 1; }
 
-# the corpus has a folder of its own: the one above it is where cmdchamp 1
-# kept its profile, and that is read once (lib/import), never written
+# the corpus has a folder of its own, beside anything cmdchamp 1 left there
 share="${XDG_DATA_HOME:-$HOME/.local/share}/cmdchamp/game"
 if [ -n "${PREFIX:-}" ] && [ -d "$PREFIX/bin" ] && [ -z "${BINDIR:-}" ]; then bindir=$PREFIX/bin   # termux
 else bindir="${BINDIR:-$HOME/.local/bin}"; fi

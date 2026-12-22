@@ -270,7 +270,7 @@ ask_program() {
 		fi
 		[ "$missed" = 1 ] && _pk d diff
 		_pk q "$([ "$PRJ_LANG" = c ] && echo quit || echo leave)"; echo
-		printf '  %schoose%s ' "$D" "$N"
+		printf '  %schoose%s ' "$W" "$N"
 		key_read || return 2; k=$KEY
 		echo
 		case "$PRJ_LANG$k" in
@@ -409,6 +409,36 @@ prj_lesson() {
 	return 0
 }
 
+# prj_boss PID -- the unit's boss, one line under the header: BOSS name, then
+# what it says. nothing for a project with no boss: field.
+prj_boss() {
+	local b; b=$(prj_field "$1" boss)
+	[ -n "$b" ] || return 0
+	printf '  %sBOSS%s  %s%s%s  %s\n' "$R$B" "$N" "$B" "$b" "$N" "$(prj_field "$1" flavor)"
+}
+
+# prj_fall PID -- the boss falls: its name, then its last words. only when the
+# unit has a boss: field.
+prj_fall() {
+	local b; b=$(prj_field "$1" boss)
+	[ -n "$b" ] || return 0
+	printf '\n  %s%s falls.%s\n' "$G$B" "$b" "$N"
+	prj_field "$1" fall | say
+}
+
+# prj_act PID -- the part of the climb a unit opens, once, on its own screen
+# (the act: field of the first unit). the same ledger the shell's acts use.
+prj_act() {
+	local t; t=$(prj_field "$1" act)
+	[ -n "$t" ] || return 0
+	act_seen "c" && return 0
+	cls
+	hdr "$(prj_field "$1" actname)" "a new part of the climb"
+	printf '%s\n' "$t" | say
+	act_marked "c"
+	pause_card
+}
+
 # a project file: every program in it, in the order it was written.
 run_project() {
 	local pid=$1 nq i rc done_ all
@@ -428,8 +458,10 @@ run_project() {
 	# straight to the program you were on, whose own lesson page says what it
 	# needs -- the whole unit again was a wall in front of one line of work.
 	if [ "$i" = 1 ]; then
+		prj_act "$pid" || return 2
 		cls
 		hdr "$(prj_field "$pid" name)" "$([ "$PRJ_LANG" = c ] && echo lesson || echo project)  ${nq} program(s)"
+		prj_boss "$pid"
 		prj_field "$pid" intro | prj_flow | say | c_page
 		case $? in
 			2) return 2 ;;
@@ -452,7 +484,7 @@ run_project() {
 	cls
 	rule
 	done_=$(prj_ndone "$pid")
-	if [ "$done_" -ge "$nq" ]; then ok "$(prj_field "$pid" name) -- written."
+	if [ "$done_" -ge "$nq" ]; then ok "$(prj_field "$pid" name) -- written."; prj_fall "$pid"
 	else no "$(prj_field "$pid" name) -- $done_ of $nq. come back to it."; fi
 	# on the ladder (c_continue) the next unit opens after this key
 	[ -n "${C_CHAIN:-}" ] && note "enter: the next unit.  q: stop here."

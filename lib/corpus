@@ -558,6 +558,14 @@ _answer_walk() {
 		}'
 }
 
+# _st_lab_ok -- the practice network and every server the card asks for
+_st_lab_ok() {
+	netlab_ok || return 1
+	case " $Q_LAB " in *" web "*|*" dns "*|*" tls "*|*" syslog "*) has_cmd python3 || return 1 ;; esac
+	case " $Q_LAB " in *" tls "*) has_cmd openssl || return 1 ;; esac
+	case " $Q_LAB " in *" ssh "*) { has_cmd sshd && has_cmd ssh-keygen; } || return 1 ;; esac
+}
+ST_UNRUN=0
 # st_block LABEL -- every check one loaded question block must pass. called
 # with Q_* filled and the raw block in $TMP/blk; increments the caller's bad
 # count (ash locals scope dynamically, so selftest's is visible here).
@@ -757,6 +765,13 @@ st_block() {
 	rm -f "$TMP/eg.$$"
 
 	# and out:/state:/status: must describe reality, not the author's hope
+	# a card this machine cannot run (its command is not installed, or it needs
+	# the practice network and there is none) is run-checked where it can be;
+	# here it is counted, so a green run never hides how much it did not see.
+	if { [ -n "$Q_REF" ] && ! has_cmd "${Q_REF%% *}"; } \
+	   || { [ -n "${Q_LAB:-}" ] && ! _st_lab_ok; }; then
+		ST_UNRUN=$((ST_UNRUN + 1)); return 0
+	fi
 	if [ -n "$Q_OUT" ] || [ -n "$Q_STATE" ] || [ -n "$Q_STATUS" ]; then
 		a=$(printf '%s\n' "$Q_ANSWERS" | head -1)
 		if ! printf '%s\n' "$a" | unsafe; then
@@ -796,8 +811,10 @@ st_block() {
 	if [ "${Q_CMP:-}" = ref ]; then
 		# every answer runs in its graded (normalised) form, as correct() runs it
 		a=$(printf '%s\n' "$Q_ANSWERS" | head -1 | spaced)
-		got=$(run_answer "$a"); rc=$?; SANDBOX_DIRTY=1
-		got2=$(run_answer "$a"); rc2=$?
+		# $() drops a NUL (find -print0) exactly as correct() does; the
+		# shell's warning about it is not a failure, so it is kept quiet
+		{ got=$(run_answer "$a"); } 2>/dev/null; rc=$?; SANDBOX_DIRTY=1
+		{ got2=$(run_answer "$a"); } 2>/dev/null; rc2=$?
 		[ "$got2" = "$got" ] \
 		  || { echo "FAIL $lbl: cmp:ref but '$a' is not deterministic$(cr_why "$rc" "$rc2" "$got" "$got2")" >&2; bad=$((bad+1)); }
 		# a reference that prints nothing compares "" to "" -- so every silent
@@ -824,7 +841,7 @@ st_block() {
 		printf '%s\n' "$Q_ANSWERS" | while IFS= read -r a; do
 			[ -n "$a" ] || continue
 			a=$(printf '%s\n' "$a" | spaced)
-			got2=$(run_answer "$a"); rc2=$?
+			{ got2=$(run_answer "$a"); } 2>/dev/null; rc2=$?
 			[ "$got2" = "$got" ] \
 			  || echo "FAIL $lbl: cmp:ref but '$a' prints something else$(cr_why "$rc" "$rc2" "$got" "$got2")"
 		done > "$TMP/cr.$$" 2>&1
@@ -849,9 +866,10 @@ st_block() {
 # accept only the spellings listed). run it under a busybox PATH + LEARN_SH so a
 # host run mirrors the system the answers really execute on.
 necessity() {
-	local id nq i lbl _cA _dg
+	local id nq i lbl _cA _dg only=${1:-}
 	sandbox_build || die "cannot build sandbox at $SANDBOX"
 	for id in $(level_ids); do
+		[ -z "$only" ] || [ "$(level_no "$id")" = "$(only_no "$only")" ] || [ "$id" = "$only" ] || continue
 		nq=$(level_nq "$id"); i=1
 		while [ "$i" -le "$nq" ]; do
 			if q_load "$id" "$i" \
