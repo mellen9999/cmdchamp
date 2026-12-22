@@ -20,7 +20,8 @@ brief: its 16 addresses, and ``IFS=. read a b c d`` splits an address into 4 num
 ---
 q: new machine -- %show% every interface's addresses, with `ip`
 a: ip addr
-out: inet [0-9]
+lab: net
+out: inet 10\.0\.0\.42/24
 ref: ip
 teach: ip
 hint: ip addr with no filter lists every interface and its addresses
@@ -42,88 +43,124 @@ hint: -o (oneline) puts each address on its own line for easy parsing
 ---
 q: too many ipv6 lines -- %show% every interface's ipv4 addresses, with `ip`
 a: ip -4 addr
-why: live-hw
+lab: net
+out: inet 10\.0\.0\.42/24
+state: omits:inet6
 ref: ip
 teach: ip
 hint: -4 filters ip's output down to ipv4 only
+
 ---
 q: just plugged in the cable -- %show% every interface and its state, with `ip`
 a: ip link
-why: live-hw
+lab: net
+out: ^[0-9]+: eth0
 ref: ip
 teach: ip
 hint: ip link shows interfaces themselves, not the addresses on them
+
 ---
 q: {bring the interface @iface@ `up` with `ip`|bring @iface@ `up` with `ip`|`set` @iface@ `up` with `ip`}
 a: ip link set @iface@ up
-why: live-hw
+lab: net if=@iface@
+pre: ip link set @iface@ down; trap 'ip -o link show @iface@' EXIT
+out: state UP
 ref: ip
 teach: ip
 hint: ip link set IFACE up/down toggles an interface's state
+
 ---
 q: {bring @iface@ back `down` with `ip`|bring @iface@ `down` with `ip`|`set` @iface@ `down` with `ip`}
 a: ip link set @iface@ down
-why: live-hw
+lab: net if=@iface@
+pre: trap 'ip -o link show @iface@' EXIT
+out: state DOWN
 ref: ip
 teach: ip
 hint: ip link set IFACE down is the mirror of ip link set IFACE up
+
 ---
 q: {no dhcp -- give @iface@ the address @ip@ with a 24 bit netmask|assign @iface@ the address @ip@ with a ``/24`` netmask|`add` the address @ip@/24 to @iface@}
 a: ip addr add @ip@/24 dev @iface@
-why: live-hw
+lab: net if=@iface@
+pre: trap 'ip -o -4 addr show dev @iface@' EXIT
+out: inet @ip@/24
 ref: ip
 teach: ip
 hint: addr add takes address/prefixlen, and dev to say where
+
 ---
 q: {take @ip@/24 off @iface@ again|remove @ip@/24 from @iface@|delete @ip@/24, which you just added to @iface@}
 a: ip addr del @ip@/24 dev @iface@
-why: live-hw
+lab: net if=@iface@
+pre: ip addr add @ip@/24 dev @iface@; trap 'ip -o -4 addr show dev @iface@' EXIT
+out: inet 10\.0\.0\.42/24
+state: omits:inet @ip@/24
 ref: ip
 teach: ip
 hint: ip addr del ADDR/PREFIX dev IFACE mirrors addr add
+
 ---
 q: %show% the routing table, with `ip`
 a: ip route
-why: live-hw
+lab: net
+out: ^default via 10\.0\.0\.1
 ref: ip
 teach: ip
 hint: ip route with no filter lists the whole table
+
 ---
 q: is a gateway even configured -- %show% only the ``default`` `route`
 a: ip route show default
-why: live-hw
+lab: net
+out: ^default via 10\.0\.0\.1
+state: omits:10\.0\.0\.0/24
 ref: ip
 teach: ip
 hint: show default filters the route table to just the default route
+
 ---
 q: {`add` a ``default`` `route` ``via`` @ip@|set @ip@ as the ``default`` `route`|make @ip@ the gateway for the ``default`` `route`}
 a: ip route add default via @ip@
-why: live-hw
+lab: net
+pre: ip route del default; ip route add @ip@ dev eth0 2>/dev/null; trap 'ip route show default' EXIT
+out: ^default via @ip@
 ref: ip
 teach: ip
 hint: route add default via sets where traffic with no other match goes
+
 ---
 q: {delete the ``default`` `route` with `ip`|remove the ``default`` `route` with `ip`|take the ``default`` `route` out with `ip`}
 a: ip route del default
-why: live-hw
+lab: net
+pre: trap 'echo after; ip route' EXIT
+out: ^after$
+state: omits:^default
 ref: ip
 teach: ip
 hint: route del default is the mirror of add
+
 ---
 q: who's been talking here -- %show% the arp neighbour table with `ip`
 a: ip neigh
-why: live-hw
+lab: net
+pre: ping -c 1 -W 1 10.0.0.1 >/dev/null 2>&1
+out: ^10\.0\.0\.1 dev eth0 lladdr
 ref: ip
 teach: ip
 hint: ip neigh is ip's own view of the arp table
+
 ---
 q: %show% only the neighbours seen through @iface@, with `ip`
 a: ip neigh show dev @iface@
 eg: ip neigh show dev vlan10
-why: live-hw
+lab: net if=@iface@
+pre: ping -c 1 -W 1 10.0.0.1 >/dev/null 2>&1
+out: ^10\.0\.0\.1 (dev @iface@ )?lladdr
 ref: ip
 teach: ip
 hint: show dev NAME filters the neighbour table to one interface
+
 ---
 q: scripting -- %show% just the interface names, one per line, with `ip`
 a: ip -o link | cut -d: -f2
@@ -134,78 +171,110 @@ hint: -o lines them up so cut can grab just the name field
 ---
 q: %show% interfaces the old way
 a: ifconfig
-why: live-hw
+lab: net
+out: inet (addr:)?10\.0\.0\.42
 ref: ifconfig
 teach: ifconfig
 hint: ifconfig with no arguments lists every interface, the pre-ip tool
+
 ---
 q: %show% @iface@ specifically, the old way
 a: ifconfig @iface@
-why: live-hw
+lab: net if=@iface@
+out: ^@iface@
+state: omits:^lo
 ref: ifconfig
 teach: ifconfig
 hint: name one interface and ifconfig shows only it
+
 ---
 q: {set @iface@ `up` with @ip@, the old way|bring @iface@ `up` with @ip@, the old way|old-way command to give @iface@ the address @ip@ and bring it `up`}
 a: ifconfig @iface@ @ip@ up
-why: live-hw
+lab: net if=@iface@
+pre: ip link set @iface@ down; trap 'ip -o -4 addr show dev @iface@; ip -o link show @iface@' EXIT
+out: inet @ip@/
+state: omits:state DOWN
 ref: ifconfig
 teach: ifconfig
 hint: ifconfig combines address and up into one command, unlike ip's two steps
+
 ---
 q: %show% the routing table the old way
 a: route
-why: live-hw
+lab: net
+out: ^default[[:space:]]+(gateway|10\.0\.0\.1)
 ref: route
 teach: route
 hint: route with no arguments is ifconfig's routing counterpart
+
 ---
 q: dns might not even work yet -- %show% routes without names, using `route`
 a: route -n
 eg: route -n | grep '^0.0.0.0'
-why: live-hw
+lab: net
+out: ^0\.0\.0\.0[[:space:]]+10\.0\.0\.1
+state: omits:gateway
 ref: route
 teach: route -n
 hint: -n skips dns lookups on every address in the table
+
 ---
 q: see which macs this machine already knows about -- %show% the `arp` cache
 a: arp
-why: live-hw
+lab: net
+pre: ping -c 1 -W 1 10.0.0.1 >/dev/null 2>&1
+out: ^gateway[[:space:]]
 ref: arp
 teach: arp
 hint: arp with no arguments lists the whole cache
+
 ---
 q: %show% the `arp` cache numerically, without resolving names
 a: arp -n
 eg: arp -n | grep 192.168.50.1
-why: live-net
+lab: net
+pre: ping -c 1 -W 1 10.0.0.1 >/dev/null 2>&1
+out: 10\.0\.0\.1
+state: omits:gateway
 ref: arp
 teach: arp -n
 hint: -n skips resolving hostnames for each entry
+
 ---
 q: {mac changed, cache is stale -- delete the `arp` entry for @ip@|remove the `arp` entry for @ip@|drop @ip@ from the `arp` cache}
 a: arp -d @ip@
 eg: arp -d 192.168.50.1
-why: live-hw
+lab: net
+pre: ip route add @ip@ dev eth0 2>/dev/null; ip neigh replace @ip@ lladdr 02:00:00:00:00:01 dev eth0 nud permanent; trap 'echo after; ip neigh show @ip@' EXIT
+out: ^after$
+state: omits:lladdr
 ref: arp
 teach: arp -d
 hint: -d removes one entry from the cache
+
 ---
 q: {pin @ip@ to the mac ``00:11:22:33:44:55`` permanently, with `arp`|permanently map @ip@ to ``00:11:22:33:44:55`` with `arp`|add a static `arp` entry for @ip@ at ``00:11:22:33:44:55``}
 a: arp -s @ip@ 00:11:22:33:44:55
 eg: arp -s 192.168.50.1 aa:bb:cc:dd:ee:ff
-why: live-hw
+lab: net
+pre: ip route add @ip@ dev eth0 2>/dev/null; trap 'ip neigh show @ip@' EXIT
+out: lladdr 00:11:22:33:44:55
 ref: arp
 teach: arp -s
 hint: -s pins an ip to a mac address by hand
+
 ---
 q: %show% `arp` entries for @iface@ only
 a: arp -i @iface@
 eg: arp -i vlan10
-why: live-hw
+lab: net if=@iface@
+pre: ping -c 1 -W 1 10.0.0.1 >/dev/null 2>&1; ip link add dum0 type veth peer name dum1; ip link set dum0 up; ip neigh add 192.0.2.9 lladdr 02:00:00:00:00:09 dev dum0 nud permanent
+out: ^gateway[[:space:]].*@iface@
+state: omits:dum0|192\.0\.2\.9
 ref: arp
 teach: arp -i
 hint: -i filters the cache down to one interface
+
 ---
 q: %show% the network manager's interfaces and their state, with `nmcli`
 a: nmcli device status
@@ -217,46 +286,58 @@ hint: nmcli device status lists every interface with its type and connection, th
 setup: three probes, then stop
 q: {is anyone using @ip@ -- ask at the link layer, with `arping`|check at the link layer whether @ip@ is in use, with `arping`|find out, below ip, whether @ip@ has an owner, with `arping`}
 a: arping -c 3 @ip@
-why: live-hw
+lab: net
+out: Received 3 response
 ref: arping
 teach: arping -c
 hint: -c 3 stops after three probes; arp works below ip, so this finds hosts that will not answer a ping
+
 ---
 setup: every arping here sends one probe, then stops
 q: {send the arp probe for @ip@ out of @iface@|send the arp probe for @ip@ through @iface@|pick @iface@ as the interface the arp probe for @ip@ goes out of}
 a: arping -I @iface@ -c 1 @ip@
 eg: arping -I vlan10 -c 1 192.168.50.1
-why: live-hw
+lab: net if=@iface@
+pre: ip link add dum0 type veth peer name dum1; ip link set dum0 up; ip link set dum1 up; ip route add @ip@ dev dum0 2>/dev/null
+out: Received 1 response
 ref: arping
 teach: arping -I
 hint: -I picks which interface the probe goes out of
+
 ---
 setup: every arping here sends one probe, then stops
 q: {send a duplicate-address-detection probe for @ip@|probe for whether @ip@ is already a duplicate|send a duplicate-address-detection check for @ip@}
 a: arping -D -c 1 @ip@
 eg: arping -D -c 1 192.168.50.1
-why: live-hw
+lab: net
+out: from 0\.0\.0\.0 
 ref: arping
 teach: arping -D
 hint: -D checks whether an address is already claimed before you use it
+
 ---
 setup: every arping here sends one probe, then stops
 q: {`arping` @ip@ using @ip2@ as the chosen source address|`arping` @ip@ with @ip2@ as the source address you choose|set @ip2@ as the source address when `arping` @ip@}
 a: arping -s @ip2@ -c 1 @ip@
 eg: arping -s 192.168.50.1 -c 1 192.168.50.254
-why: live-hw
+lab: net
+pre: ip addr add @ip2@/32 dev eth0
+out: from @ip2@ eth0
 ref: arping
 teach: arping -s
 hint: -s sets the source address the probe claims to be from
+
 ---
 setup: arping can run forever waiting for an answer that never comes, and a script needs it to give up
-q: {stop `arping` @ip@ after 5 seconds whatever happens|cap `arping` @ip@ at 5 seconds no matter what|make `arping` @ip@ give up after 5 seconds}
-a: arping -w 5 @ip@
+q: {stop `arping` @ip@ after 2 seconds whatever happens|cap `arping` @ip@ at 2 seconds no matter what|make `arping` @ip@ give up after 2 seconds}
+a: arping -w 2 @ip@
 eg: arping -w 10 192.168.50.1
-why: live-hw
+lab: net
+out: Received [1-9]
 ref: arping
 teach: arping -w
 hint: -w caps the total time arping will run
+
 ---
 q: {how many addresses does a ``/24`` cover -- work it out with `awk`|a ``/24`` leaves 8 bits for hosts -- how many addresses is that, with `awk`|count the addresses in a ``/24`` using `awk`}
 a: awk 'BEGIN { print 2^(32-24) }'
