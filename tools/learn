@@ -79,7 +79,7 @@ SYNTAX="$AROOT/syntax"
 # the track's own libs (jail grade lab) beside it; the engine's shared ones
 # (host wall ui ctx cards coach edit panel) from the shell track's lib/, one
 # copy for both -- or beside it, where an install keeps the two apart.
-for _l in host wall ui ctx cards coach jail grade lab edit panel; do
+for _l in host wall ui ctx cards coach jail grade lab edit panel fight fightx; do
 	if   [ -f "$AROOT/lib/$_l" ];    then . "$AROOT/lib/$_l"
 	elif [ -f "$AROOT/../lib/$_l" ]; then . "$AROOT/../lib/$_l"
 	else die "missing lib/$_l"; fi
@@ -869,7 +869,8 @@ run_level() {
 		level_field "$id" brief | say
 		echo
 		base_note "$id"
-		note "next: $nq cards, then a boss -- 4 of 5 under a $(boss_limit "$id")s clock"
+		if fight_has "$id"; then note "next: $nq cards, then a boss -- it breaks something, you fix it against the clock"
+		else note "next: $nq cards, then a boss -- 4 of 5 under a $(boss_limit "$id")s clock"; fi
 		level_briefed "$id"
 		pause_card || return 2
 	fi
@@ -921,11 +922,12 @@ run_level() {
 	cls
 	statusbar "$lname" "$lsub" "$total" "$nq" "$right"
 	printf '\n  %s%s/%s%s\n' "$B" "$right" "$total" "$N"
-	note "next: the boss -- 4 of 5, no hints"
+	if fight_has "$id"; then note "next: the boss -- it breaks something, you fix it, no hints"
+	else note "next: the boss -- 4 of 5, no hints"; fi
 	pause_card || return 2
 
 	while :; do
-		boss_round "$id"; rc=$?
+		if fight_has "$id"; then fight_round "$id"; else boss_round "$id"; fi; rc=$?
 		[ "$rc" = 0 ] && { level_passed "$id"; return 0; }
 		[ "$rc" = 2 ] && return 2
 		# a fallen learner gets straight back in, or back out -- the shell track's
@@ -1055,6 +1057,16 @@ selftest_graded() {
 			tool_install "$_m" | grep -q '^not packaged here' \
 				&& { echo "FAIL $id: tools: $_m has no install route (tools/pkgs, tools/installs)"; bad=$((bad + 1)); }
 		done
+		# a fight: the break breaks and the shipped fix fixes. the fix leans on the
+		# level's own tools, so a machine without them cannot prove it (LEARN_FIGHT_FORCE=1
+		# runs it anyway, for whoever knows the solve needs only what is installed)
+		if fight_has "$id"; then
+			if [ -z "$(level_missing "$id")" ] || [ -n "${LEARN_FIGHT_FORCE:-}" ]; then
+				fight_check "$id" > "$TMP/fc.$$" 2>&1
+				if [ -s "$TMP/fc.$$" ]; then cat "$TMP/fc.$$"; bad=$((bad + $(grep -c . "$TMP/fc.$$"))); fi
+				rm -f "$TMP/fc.$$"
+			else echo "note $id: skip fight proof -- missing$(level_missing "$id" | tr '\n' ' ')"; fi
+		fi
 		i=1
 		while [ "$i" -le "$nq" ]; do
 			if ! blk_load "$(level_path "$id")" "$i"; then

@@ -1,0 +1,41 @@
+# fightx -- the tools track's two halves of a fight. the rest (the screen, the
+# clock, the verdict, fight_check) is lib/fight, shared with the shell track.
+#
+# the shell track breaks a throwaway tree and runs every typed line in it. here
+# the tree is the wall's scratch: the lab's servers start inside the wall with
+# every line (lab_inside), so a line can reach them, and the files a line
+# leaves behind stay for the next. a fight runs only behind the bwrap wall --
+# anywhere else the boss stays the quiz.
+
+fight_has() {
+	[ -n "$(level_field "$1" fixed)" ] && [ "${JAIL_HOST:-0}" = 1 ] && [ "${WALL_KIND:-none}" = bwrap ]
+}
+
+# _fight_in CWD LINE -- one line, in the wall, in CWD, lab up; where it ends is
+# written back for the next. the tools track's version of lib/fight's fight_run.
+_fight_in() {
+	local lab
+	lab=$(lab_inside); [ -n "$lab" ] && lab="$lab
+"
+	# shellcheck disable=SC2016,SC2086
+	( cd "$JAIL_SCRATCH" || exit 1
+	  HOME="$JAIL_SCRATCH" TMPDIR="$JAIL_SCRATCH" timeout "${3:-15}" $DROP "${SHELLBIN:-/bin/sh}" -c \
+		"$lab"'cd "$1" 2>/dev/null || cd "$4"; eval "$2"; _r=$?; pwd > "$3"; exit $_r' \
+		_ "$1" "$2" "$TMP/fight.cwd" "$JAIL_SCRATCH" </dev/null 2>&1 )
+}
+
+# fight_break -- an empty scratch, then the damage, run by the boss's own lines
+fight_break() {
+	rm -rf "$JAIL_SCRATCH"; mkdir -p "$JAIL_SCRATCH" || return 1
+	SANDBOX=$JAIL_SCRATCH; SANDBOX_DIRTY=1
+	printf '%s\n' "$JAIL_SCRATCH" > "$TMP/fight.cwd"
+	_fight_in "$JAIL_SCRATCH" "$F_BREAK" 30 >/dev/null
+	return 0
+}
+
+fight_run() {
+	local cwd
+	cwd=$(cat "$TMP/fight.cwd" 2>/dev/null)
+	case "$cwd" in "$JAIL_SCRATCH"|"$JAIL_SCRATCH"/*) ;; *) cwd=$JAIL_SCRATCH ;; esac
+	_fight_in "$cwd" "$1"
+}
