@@ -57,7 +57,9 @@ rm -rf "$stage"; mkdir -p "$stage"
 ( cd "$src" && tar cf - --exclude=.git --exclude=.worktrees --exclude=.github --exclude=CLAUDE.md \
 	--exclude=demo.gif --exclude=social-preview.png --exclude=PKGBUILD --exclude=.SRCINFO . ) \
 	| ( cd "$stage" && tar xf - )
-(cd "$src" && git rev-parse --short HEAD 2>/dev/null || echo unknown) > "$stage/VERSION"
+# a clone knows its version from git; a copy sent by ./push carries it in VERSION
+v=$(cd "$src" && git describe --tags --always 2>/dev/null) || v=$(cat "$src/VERSION" 2>/dev/null) || v=unknown
+echo "${v:-unknown}" > "$stage/VERSION"
 rm -rf "$share.old"
 mv "$share" "$share.old" && mv "$stage" "$share" && rm -rf "$share.old"
 

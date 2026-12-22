@@ -6,9 +6,12 @@ set -eu
 [ $# -gt 0 ] || { echo "usage: ./push HOST..." >&2; exit 2; }
 src=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 rc=0
+# the far side has no git, so the version travels as a file
+ver=$(mktemp -d); trap 'rm -rf "$ver"' EXIT
+git -C "$src" describe --tags --always > "$ver/VERSION" 2>/dev/null || echo unknown > "$ver/VERSION"
 for host; do
 	printf 'push: %s ... ' "$host"
-	if tar cf - -C "$src" --exclude=.worktrees --exclude=demo.gif --exclude=social-preview.png . \
+	if tar cf - -C "$src" --exclude=.worktrees --exclude=demo.gif --exclude=social-preview.png --exclude=./VERSION . -C "$ver" VERSION \
 		| ssh -o BatchMode=yes -o ConnectTimeout=10 "$host" \
 			'd=$(mktemp -d) && tar xf - -C "$d" && sh "$d/install.sh"; r=$?; rm -rf "$d"; exit $r' | tail -1
 	then :; else rc=1; echo "push: $host NOT updated" >&2; fi
