@@ -72,7 +72,7 @@ trap 'cleanup; trap - EXIT; exit 143' TERM
 # serial line pulled. it ended learn past its EXIT trap and left the tree.
 trap 'cleanup; trap - EXIT; exit 129' HUP
 
-for _l in host wall ui ctx grade fixtures cards skillmap coach chal edit scenarios projects ctrack autopsy fumble panel explain lint corpus import selftest; do
+for _l in host wall ui ctx grade fixtures cards skillmap coach chal edit scenarios projects ctrack autopsy fumble panel explain lint corpus selftest; do
 	[ -f "$ROOT/lib/$_l" ] || die "missing lib/$_l"
 	. "$ROOT/lib/$_l"
 done
@@ -510,6 +510,9 @@ blk_load() {
 	Q_REFS=$(sed -n 's/^ref: \{0,1\}//p' "$blk")
 	Q_CMP=$(sed -n 's/^cmp: \{0,1\}//p' "$blk" | head -1)
 	Q_HINT=$(sed -n 's/^hint: \{0,1\}//p' "$blk" | render_named "$seed" | head -1)
+	# what the card teaches and one worked example, for the first time it is met
+	Q_TEACH=$(sed -n 's/^teach: \{0,1\}//p' "$blk" | head -1)
+	Q_EG=$(sed -n 's/^eg: \{0,1\}//p' "$blk" | head -1)
 	Q_SETUP=$(sed -n 's/^setup: \{0,1\}//p' "$blk" | render_named "$seed")
 	# predict: a line the learner READS instead of writes. the card asks what
 	# it prints, and the answer is that output -- the one card kind that
@@ -618,6 +621,14 @@ ask() {                      # ask LEVEL INDEX ; returns 0 right, 1 wrong, 2 qui
 		# whatever is under it, so it says the most when what is under it is plain.
 		# wrapped the way the setup is, still fenced, so a narrow terminal breaks
 		# it between words and not wherever the edge falls.
+		# a card never seen before is taught before it is asked: the command or
+		# flag, what the reference says it does, and an example that is not the
+		# answer. nobody is tested on a thing they were never shown.
+		if [ -n "${ASK_NEW:-}" ]; then
+			_said=$(card_intro)
+			[ -n "$_said" ] && { printf '%s\n\n' "$_said"
+				Q_ROWS=$(( Q_ROWS + 1 + $(printf '%s\n' "$_said" | _prows "${COLS:-80}") )); }
+		fi
 		_said=$(printf '%s\n' "$Q_PROMPT_HI" | wrap $(( COLS < 78 ? COLS - 2 : 76 )) | sed -e 's/ *$//' -e '/./s/^/  /')
 		printf '%s\n' "$_said" | hi_expand | lit_expand
 		Q_ROWS=$(( Q_ROWS + $(printf '%s\n' "$_said" | hi_strip | lit_strip | _prows "${COLS:-80}") ))
@@ -651,7 +662,8 @@ ask() {                      # ask LEVEL INDEX ; returns 0 right, 1 wrong, 2 qui
 		cls; statusbar_again; _ask_body
 		[ -z "$_c" ] || _clock_child $(( ED_DEADLINE - $(date +%s) ))
 	}
-	local ED_REPAINT=_ask_repaint
+	local ED_REPAINT=_ask_repaint ASK_NEW=
+	[ "$MODE" = learn ] && [ -n "$Q_TEACH" ] && ! card_seen "$key" && ASK_NEW=1
 	_ask_body
 
 	case "$MODE" in
@@ -1502,7 +1514,6 @@ S_RIGHT=0; S_WRONG=0; S_STREAK=0; S_BEST=0; S_START=$(date +%s 2>/dev/null || ec
 tmp_sweep
 cards_init
 migrate
-v1_import
 cards_rehome
 cards_decay
 # the prompt loop, drained before anything reads the schedule. cards_decay has
