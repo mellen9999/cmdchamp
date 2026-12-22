@@ -297,6 +297,33 @@ skip_set() {
 	sed 's/#.*//' "$ROOT/skip" | awk 'NF >= 2 { print $1, $2 }' | sort -u
 }
 
+# refcheck CMD... -- every flag each command's own --help lists is on its page
+# or retired in skip. for a system whose command surface is fixed when it is
+# built: a tool bumped to a version with a new flag stops that build until
+# someone decides to teach the flag or retire it. it RUNS `CMD --help`, so the
+# caller names the commands known to answer that and nothing else, in the
+# Usage: style the pages are written in.
+refcheck() {
+	local a n=0 bad=0 missing
+	[ $# -gt 0 ] || die "usage: $ME refcheck CMD..."
+	mkdir -p "$TMP/live"
+	skip_set > "$TMP/skipped"
+	for a in "$@"; do
+		[ -f "$REF/$(refname "$a")" ] && has_cmd "$a" || continue
+		{ "$a" --help 2>&1 || true; } | sed -n '/^Usage:/,$p' > "$TMP/live/$(refname "$a")"
+		[ -s "$TMP/live/$(refname "$a")" ] || continue
+		n=$((n + 1))
+		missing=$( (REF="$TMP/live"; flags_of "$a") | while IFS= read -r f; do
+			flags_of "$a" | grep -qxF -- "$f" && continue
+			grep -qxF -- "$a $f" "$TMP/skipped" && continue
+			grep -qxF -- "$a *" "$TMP/skipped" && continue
+			printf '%s ' "$f"; done)
+		[ -z "$missing" ] || { bad=$((bad + 1)); printf 'STALE %s: --help lists %s-- on neither its page nor in skip\n' "$a" "$missing"; }
+	done
+	printf '%s: refcheck: %d pages checked against the binary, %d stale\n' "$ME" "$n" "$bad"
+	[ "$bad" -eq 0 ]
+}
+
 coverage() {
 	local cmd f total=0 done_=0 skipped=0
 	taught_set  > "$TMP/taught"
