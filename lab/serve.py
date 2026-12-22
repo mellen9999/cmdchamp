@@ -1,14 +1,14 @@
-# serve.py WWW [--web] [--tls LABDIR] [--dns POOLS] -- the far machine's
+# serve.py WWW [--web] [--tls LABDIR] [--dns POOLS] [--chat POOLS] [--put DIR] -- the far machine's
 # servers, for lab/net. every socket is bound before the parent returns, so
 # the answer that runs next never races a server that is not up yet.
-import os, selectors, socket, ssl, struct, sys, threading
+import base64, os, re, selectors, socket, socketserver, ssl, struct, sys, threading, time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 www, args = sys.argv[1], sys.argv[2:]
 opt = {}
 while args:
     k = args.pop(0)
-    opt[k] = args.pop(0) if k in ("--tls", "--dns") else True
+    opt[k] = args.pop(0) if k in ("--tls", "--dns", "--chat", "--put") else True
 
 
 class Web(SimpleHTTPRequestHandler):
@@ -20,14 +20,60 @@ class Web(SimpleHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
+    def refuse(self, code, *hdr):
+        self.send_response(code)
+        for h in hdr:
+            self.send_header(*h)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+        return None
+
     def send_head(self):
         if self.path == "/redirect":
-            self.send_response(301)
-            self.send_header("Location", "/file.txt")
-            self.send_header("Content-Length", "0")
-            self.end_headers()
+            return self.refuse(301, ("Location", "/file.txt"))
+        if self.path == "/hang":
+            time.sleep(60)
             return None
-        return super().send_head()
+        # two files that want something in the request: a header, a login
+        if self.path == "/token.txt" and self.headers.get("X-Token") != "abc":
+            return self.refuse(403)
+        if self.path == "/private.txt":
+            try:
+                pw = base64.b64decode(self.headers.get("Authorization", "")[6:]).split(b":", 1)[1]
+            except Exception:
+                pw = b""
+            if pw != b"secret":
+                return self.refuse(401, ("WWW-Authenticate", 'Basic realm="lab"'))
+        # a stalled download picks up where it stopped
+        rng = re.match(r"bytes=(\d+)-$", self.headers.get("Range", ""))
+        f = None
+        if rng:
+            try:
+                f = open(self.translate_path(self.path), "rb")
+                size, at = os.fstat(f.fileno()).st_size, int(rng.group(1))
+            except OSError:
+                f = None
+        if f is None:
+            return super().send_head()
+        if at >= size:
+            f.close()
+            return self.refuse(416, ("Content-Range", "bytes */%d" % size))
+        f.seek(at)
+        self.send_response(206)
+        self.send_header("Content-Type", self.guess_type(self.path))
+        self.send_header("Content-Range", "bytes %d-%d/%d" % (at, size - 1, size))
+        self.send_header("Content-Length", str(size - at))
+        self.end_headers()
+        return f
+
+    def do_PUT(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(n)
+        name = os.path.basename(self.path)
+        if name and opt.get("--put"):
+            with open(os.path.join(opt["--put"], name), "wb") as f:
+                f.write(body)
+        self.refuse(201)
 
     def do_POST(self):
         n = int(self.headers.get("Content-Length") or 0)
@@ -50,6 +96,35 @@ if opt.get("--tls"):
     for port in (443, 8443):
         s = ThreadingHTTPServer(("", port), Web)
         s.socket = ctx.wrap_socket(s.socket, server_side=True)
+        servers.append(s)
+
+# ---- chat: a greeting on every pool port, then goodbye ---------------------
+# nc and telnet need something that answers on a port the card picked. on 23,
+# the telnet port, it asks the client who it is logging in as first.
+class Chat(socketserver.BaseRequestHandler):
+    def handle(self):
+        c = self.request
+        c.settimeout(0.5)
+        user = b""
+        if self.server.server_address[1] == 23:
+            try:
+                c.sendall(b"\xff\xfd\x27")
+                c.recv(512)
+                c.sendall(b"\xff\xfa\x27\x01\xff\xf0")
+                m = re.search(rb"USER\x01([^\xff]*)", c.recv(512))
+                user = m.group(1) if m else b""
+            except OSError:
+                pass
+        c.sendall(b"220 lab ready\r\n" + (b"login: " + user + b"\r\n" if user else b""))
+
+
+if opt.get("--chat"):
+    for port in ["23"] + open(os.path.join(opt["--chat"], "ports")).read().split():
+        try:
+            s = socketserver.ThreadingTCPServer(("", int(port)), Chat)
+        except OSError:
+            continue
+        s.daemon_threads = True
         servers.append(s)
 
 # ---- dns: A, PTR and MX for the pool names --------------------------------
