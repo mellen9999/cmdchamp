@@ -1,6 +1,7 @@
 name: files
 boss: CopyPasta
 flavor: Every copy is a ghost of the original.
+fall: Every copy is yours. The original is safe.
 fight: CopyPasta got into ``inbox``: every file there now has a twin ending in
 fight: ``.copy``. Delete every twin and keep every original. Then make a
 fight: directory ``archive`` and move ``inbox/report.txt`` into it.
@@ -214,46 +215,57 @@ ref: ln
 teach: ln -f
 hint: combine -s for symbolic with -f to replace what's already there
 ---
+setup: @cfg2@ holds work you cannot get back, and nothing here may overwrite it by accident
 q: {ask with `cp` before copying @cfg@ over an existing @cfg2@|`cp` @cfg@ as @cfg2@, asking first if it'd overwrite|`cp` @cfg@ over @cfg2@, confirming before any overwrite}
 a: cp -i @cfg@ @cfg2@
 eg: cp -i wg0.conf /mnt/archive/wg0.conf
-why: interactive
+pre: echo precious > @cfg2@
+out: overwrite.*\?
+state: match:@cfg2@:^precious$
 ref: cp
 teach: cp -i
-hint: i for interactive -- prompts before clobbering
+hint: i for interactive -- prompts before clobbering (no answer here, so nothing is overwritten)
 ---
-setup: a plain overwrite is being refused and you do not care what is in the way
+setup: a plain overwrite is being refused because @cfg2@ is read-only, and you do not care what is in the way
 q: {`cp` @cfg@ onto @cfg2@, deleting it first if the write fails|`cp` @cfg@ onto @cfg2@, removing it if it won't take a write|force `cp` of @cfg@ onto @cfg2@, deleting it if the write fails}
 a: cp -f @cfg@ @cfg2@
 eg: cp -f wg0.conf /mnt/live/wg0.conf
-why: primitive-cost
+pre: echo precious > @cfg2@; chmod 444 @cfg2@
+state: same:@cfg@:@cfg2@
 ref: cp
 teach: cp -f
-hint: f removes the destination first if a plain overwrite would fail -- this cp already retries that way, so -f matters in scripts bound for other systems
+hint: f removes a destination that refuses the write, then copies -- a plain cp stops with "permission denied"
 ---
+setup: @word@.txt already exists and must not be replaced without a yes
 q: {`mv` @txt@ to @word@.txt, asking first if it would overwrite|rename @txt@ to @word@.txt with `mv`, but prompt before overwrite|before renaming @txt@ to @word@.txt with `mv`, confirm any clobber}
 a: mv -i @txt@ @word@.txt
 eg: mv -i wg0.conf wg0.conf.2026
-why: interactive
+pre: echo precious > @word@.txt
+out: overwrite.*\?
+state: match:@word@.txt:^precious$
 ref: mv
 teach: mv -i
-hint: i for interactive, same idea as cp -i
+hint: i for interactive, same idea as cp -i (no answer here, so nothing is replaced)
 ---
+setup: your `mv` is set to ask before it overwrites (many systems do that), and @word@.txt already exists
 q: {`mv` @txt@ to @word@.txt, forcing it with no prompt|rename @txt@ to @word@.txt with `mv`, overwriting with no confirm|force the `mv` of @txt@ to @word@.txt, skip the prompt}
 a: mv -f @txt@ @word@.txt
 eg: mv -f wg0.conf wg0.conf.old
-why: interactive
+pre: mv() { command mv -i "$@"; }; echo old > @word@.txt
+state: gone:@txt@
+state: lacks:@word@.txt:^old$
 ref: mv
 teach: mv -f
-hint: f skips confirmation -- the opposite of -i
+hint: f skips the confirmation -- the opposite of -i, and the last one you type wins
 ---
 q: {delete @txt@ but ask for confirmation first|remove @txt@, prompting for confirmation first|delete @txt@ only after you confirm it}, with `rm`
 a: rm -i @txt@
 eg: rm -i report.csv
-why: interactive
+out: remove.*\?
+state: exists:@txt@
 ref: rm
 teach: rm -i
-hint: i for interactive -- prompts before removing
+hint: i for interactive -- prompts before removing (no answer here, so the file stays)
 ---
 q: {remove ``prune/mid/deep`` and any parents left empty, with `rmdir`|delete ``prune/mid/deep``, cleaning up now-empty parents, with `rmdir`|`rmdir` removes ``prune/mid/deep`` and the empty parents it leaves}
 a: rmdir -p prune/mid/deep

@@ -1,6 +1,7 @@
 name: variables
 boss: $VARIABLE
 flavor: I hold what you've forgotten.
+fall: Set, quoted, exported. I hold nothing you cannot name.
 fight: $VARIABLE broke ``backup.sh``. It should print ``saving to /backups/daily``
 fight: when you run ``sh backup.sh``, and right now it prints nothing useful.
 fight: Fix the script -- not the output.
@@ -45,20 +46,20 @@ ref: echo
 teach: echo
 hint: $NAME (or ${NAME}) is how you read a variable back
 ---
-q: {grab the current timestamp into @tvar@ to reuse later|save right-now's date and time in @tvar@|stash the current timestamp in @tvar@}, with `date`
-a: @tvar@=$(date)
-a: @tvar@="$(date)"
-why: primitive-cost
-ref: sh
-teach: sh
-hint: $( ) runs a command and becomes its output
+q: {grab the current timestamp into @tvar@ to reuse later, then `echo` it|save right-now's date and time in @tvar@, then `echo` it back|stash the current timestamp in @tvar@, then show it with `echo`}, with `date`
+a: @tvar@=$(date); echo $@tvar@
+a: @tvar@="$(date)"; echo "$@tvar@"
+out: [0-9][0-9]:[0-9][0-9]:[0-9][0-9]
+ref: date
+teach: date
+hint: $( ) runs a command and becomes its output -- then $NAME reads it back
 ---
-q: {stash @log@'s line count in @cvar@ to check again later|save how many lines @log@ has right now into @cvar@|record @log@'s current line count in @cvar@ for later}, with wc
-a: @cvar@=$(wc -l < @log@)
-why: primitive-cost
+q: {stash @log@'s line count in @cvar@ to check again later, then `echo` it|save how many lines @log@ has right now into @cvar@, then show it with `echo`|record @log@'s current line count in @cvar@ for later, then `echo` it}, with wc
+a: @cvar@=$(wc -l < @log@); echo $@cvar@
+cmp: ref
 ref: wc
 teach: wc -l
-hint: command substitution feeds wc's count straight into the assignment
+hint: command substitution feeds wc's count straight into the assignment -- then $NAME reads it back
 ---
 q: put the word @word@ in @var@, then %show% how many characters it holds
 a: @var@=@word@; echo ${#@var@}
@@ -81,12 +82,13 @@ ref: echo
 teach: echo
 hint: $( ) expands fine inside double quotes, right beside literal text
 ---
-q: {`export` @mvar@ with the value @word@ so child processes inherit it|set @mvar@ to @word@ and `export` it so children see it|make @mvar@=@word@ part of the environment, not just this shell}
-a: export @mvar@=@word@
-why: primitive-cost
+q: {`export` @mvar@ with the value @word@ so child processes inherit it, then prove it with ``sh -c 'echo $@mvar@'``|set @mvar@ to @word@ and `export` it, then ask a child shell: ``sh -c 'echo $@mvar@'``|make @mvar@=@word@ part of the environment, then check ``sh -c 'echo $@mvar@'`` sees it}
+a: export @mvar@=@word@; sh -c 'echo $@mvar@'
+a: @mvar@=@word@; export @mvar@; sh -c 'echo $@mvar@'
+out: ^@word@$
 ref: export
 teach: export
-hint: export is what makes a variable visible to child processes
+hint: export is what makes a variable visible to child processes -- without it the child prints an empty line
 ---
 q: %show% every exported variable in the environment, with `env`
 a: env
@@ -137,36 +139,44 @@ ref: env
 teach: env -0
 hint: `-0` separates entries with NUL instead of a newline
 ---
-q: {remove the variable @var@ from your shell entirely|delete @var@ so it is no longer set at all|make @var@ fully `unset`, not just empty}
-a: unset @var@
-why: primitive-cost
+setup: @var@ is set right now, and you want it gone, not just emptied
+q: {remove the variable @var@ from your shell entirely, then turn on `set` ``-u`` and `echo` it -- an error, not a blank line|delete @var@ so it is no longer set at all, then with `set` ``-u`` on, `echo` it to check|make @var@ fully `unset`, not just empty, then `set` ``-u`` and `echo` it}
+a: unset @var@; set -u; echo $@var@
+a: unset @var@; set -u; echo "$@var@"
+pre: @var@=@word@
+out: unbound variable|not set
 ref: unset
 teach: unset
-hint: unset removes the variable entirely, unlike setting it to an empty string
+hint: unset removes the variable entirely, unlike setting it to an empty string -- with set -u, using an unset variable is an error but an empty one is not
 ---
-q: {`read` a line from standard input into a variable called @var@|take one line of input and store it in @var@|capture the next line typed into a variable named @var@}
-a: read @var@
-why: interactive
+q: {`read` the first line of @txt@ into a variable called @var@, then `echo` it|take one line from @txt@ with `read`, store it in @var@, and `echo` it|capture the first line of @txt@ into @var@ with `read`, then show it}
+a: read @var@ < @txt@; echo $@var@
+a: read @var@ < @txt@; echo "$@var@"
+cmp: ref
 ref: read
 teach: read
-hint: read takes one line from stdin and stores it in the named variable
+hint: read takes one line from stdin -- here the redirect feeds it a file -- and stores it in the named variable
 ---
 setup: the line you are reading is a windows path, and a shell that eats backslashes would mangle it
-q: {`read` a raw path into @var@ so backslashes survive intact|`read` user input into @var@ without losing any backslashes|take a line into @var@ exactly as typed, backslashes and all}, with `read`
-a: read -r @var@
+q: {`read` the path in ``path.txt`` into @var@ so backslashes survive intact, then show it with `printf` ``'%s\n'``|`read` the line of ``path.txt`` into @var@ without losing any backslashes, then print it with `printf` ``'%s\n'``|take the line in ``path.txt`` into @var@ exactly as typed, backslashes and all, then `printf` ``'%s\n'`` it}, with `read`
+a: read -r @var@ < path.txt; printf '%s\n' "$@var@"
 eg: read -r reply < /etc/hostname
-why: interactive
+pre: printf '%s\n' 'C:\temp\new' > path.txt
+out: ^C:.temp.new$
+cmp: ref
 ref: read
 teach: read -r
 hint: `-r` is what you want essentially always; without it a backslash vanishes
 ---
-q: {prompt with "``name:`` " and `read` the reply into @var@|show "``name:`` " then `read` what comes back into @var@|ask "``name:`` " and store the answer in @var@}, with `read`
-a: read -p "name: " @var@
-eg: read -p "user: " reply
-why: interactive
+setup: dash and some shells have no `read -p`, so the portable way to ask is to print the question first
+q: {print "``name:`` " with `printf` (no newline), `read` the first line of @txt@ into @var@, then `echo` it|ask "``name:`` " with `printf`, `read` the reply from @txt@ into @var@, then show it with `echo`|`printf` "``name:`` " as the prompt, `read` a line of @txt@ into @var@, then `echo` @var@'s value}, with `read`
+a: printf 'name: '; read @var@ < @txt@; echo $@var@
+a: printf 'name: '; read @var@ < @txt@; echo "$@var@"
+eg: printf 'user: '; read reply < /etc/hostname
+cmp: ref
 ref: read
-teach: read -p
-hint: `-p` prints its argument as a prompt before reading
+teach: read
+hint: printf with no \n leaves the cursor after the question, then read takes the answer
 ---
 setup: the delimiter you need is sitting in a variable, not written as a literal
 q: set d to a comma, then %show% @csv@'s first column with `cut`
@@ -184,13 +194,16 @@ ref: sh
 teach: sh -c
 hint: `-c` takes the command to run as its next argument
 ---
-q: {remove every alias at once|clear out all aliases in one command|wipe every alias you have defined}, with `unalias`
-a: unalias -a
+setup: an alias called ll exists, and you want every alias gone
+q: {remove every alias at once, then run `alias` to show none are left|clear out all aliases in one command, then list them with `alias`|wipe every alias you have defined, then run `alias` to prove it}, with `unalias`
+a: unalias -a && alias
 eg: alias ll=ls; unalias -a
-why: conceptual
+pre: alias ll=ls
+state: omits:ll=
+status: 0
 ref: unalias
 teach: unalias -a
-hint: `-a` clears every alias in one shot
+hint: `-a` clears every alias in one shot -- `alias` alone then lists nothing
 ---
 setup: `$PATH` is the list of folders the shell searches when you type a command name -- and yours might be hijacked or broken
 q: %show% every place in your $PATH with a command called `sh`, with `which`

@@ -1,6 +1,7 @@
 name: redirection
 boss: DevNull
 flavor: Your stderr falls into the void.
+fall: Stderr goes where you point it now. Not into me.
 fight: DevNull got into the nightly job. ``errors.txt`` came out empty, and
 fight: ``summary.txt`` lost the count it ends with. @log@ is untouched.
 fight: Put every line of @log@ that says ERROR into ``errors.txt``, then add
@@ -112,12 +113,13 @@ ref: printf
 teach: printf
 hint: printf takes a format first, then the values to fill it with
 ---
-q: %show% the word @word@ with `printf` and no trailing newline
-a: printf '%s' @word@
-why: primitive-cost
+setup: whatever comes next on the screen should start right behind the word
+q: %show% the word @word@ with `printf` and no trailing newline, then `echo` ``ok`` right behind it
+a: printf '%s' @word@; echo ok
+out: ^@word@ok$
 ref: printf
 teach: printf
-hint: printf only outputs what's in the format string -- no automatic newline
+hint: printf only outputs what's in the format string -- no automatic newline, so the next output starts on the same line
 ---
 q: %show% @word@ and @term@ on one tab-separated line, with `printf`
 a: printf '%s\t%s\n' @word@ @term@
@@ -133,20 +135,22 @@ ref: printf
 teach: printf
 hint: the 0 before the 5 means zero-pad instead of space-pad
 ---
-q: {%show% the word @word@ on stderr, not stdout, with `echo`|write the word @word@ to stderr, not stdout, with `echo`|`echo` @word@ so it lands on the error stream, not the output one}
-a: echo @word@ >&2
-why: primitive-cost
+setup: stderr is a separate channel -- a pipe only carries stdout
+q: {send `echo` @word@ to stderr, piped into `wc` `-c` -- stderr skips the pipe, so the count stays ``0``|`echo` @word@ onto stderr and pipe it into `wc` `-c`, which still counts ``0``|write @word@ to the error stream with `echo`, pipe that into `wc` `-c`, and watch the count stay ``0``}
+a: echo @word@ >&2 | wc -c
+out: ^[[:space:]]*0$
+cmp: ref
 ref: echo
 teach: echo
-hint: >&2 points stdout at wherever stderr goes -- short for 1>&2, since 1 is the default
+hint: >&2 points stdout at wherever stderr goes -- the word appears on screen, the pipe gets nothing, wc counts 0
 ---
 setup: a health check runs "ls @dir@ @word@-missing" -- the missing one errors on stderr
-q: {run it with stderr merged in, then `grep` for "``such``"|run it, merging stderr with `2>&1`, then `grep` "``such``"|run it with output and errors merged, then `grep` "``such``"}
-a: ls @dir@ @word@-missing 2>&1 | grep such
-why: primitive-cost
-ref: grep
-teach: grep
-hint: 2>&1 before the pipe merges stderr into the same stream grep reads -- 2>&1 after the pipe would be too late
+q: {run it with stderr merged in, then count every line with `wc` `-l`|run it, merging stderr with `2>&1`, then count the lines with `wc` `-l`|run it with output and errors merged, then `wc` `-l` the lot}
+a: ls @dir@ @word@-missing 2>&1 | wc -l
+cmp: ref
+ref: wc
+teach: wc -l
+hint: 2>&1 before the pipe merges stderr into the same stream wc reads -- without it the error line skips the count
 ---
 q: {what does this print?|call it -- what comes out?|read it: what does it print?}
 predict: echo one > f; echo two > f; cat f
