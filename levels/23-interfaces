@@ -23,16 +23,15 @@ brief: the older ones you will still meet on machines that have not moved on.
 brief:
 brief: `ip` has a shape: `ip OBJECT COMMAND`. `ip addr`, `ip link`, `ip route`,
 brief: `ip neigh`. They all take `show` (``ip link show eth0`` is one interface);
-brief: `ip addr` and `ip route` also take `add` and `del` (`ip neigh` is
-brief: `show`/`flush`, `ip link` sets or shows). `nmcli` is what most desktops use
-brief: to ask the network manager the same questions.
+brief: `ip addr`, `ip route` and `ip neigh` also take `add` and `del`; `ip link`
+brief: sets or shows. `nmcli` is what most desktops use to ask the network
+brief: manager the same questions.
 brief:
-brief: The link layer underneath: a neighbour is a machine on your own wire,
-brief: found by `arp`, which is the old view of the table `ip neigh` now shows.
-brief: `arping` asks one address directly whether anybody holds it -- an answer
-brief: that arrives before any routing is involved. Subnet arithmetic needs no
-brief: tool: a ``/28`` leaves 4 bits for hosts, so ``awk 'BEGIN { print 2^4 }'`` is
-brief: its 16 addresses, and ``IFS=. read a b c d`` splits an address into 4 numbers.
+brief: The link layer underneath: a neighbour is a machine on your own wire, and
+brief: `ip neigh` shows the table of them (`ip neigh add` pins one, `del` drops
+brief: one). Subnet arithmetic needs no tool: a ``/28`` leaves 4 bits for hosts,
+brief: so ``awk 'BEGIN { print 2^4 }'`` is its 16 addresses, and ``IFS=. read a b c d``
+brief: splits an address into 4 numbers.
 ---
 q: new machine -- %show% every interface's addresses, with `ip`
 a: ip addr
@@ -150,78 +149,38 @@ hint: -o lines them up so cut can grab just the name field
 ---
 q: %show% interfaces the old way
 a: ifconfig
-why: live-hw
+out: ^lo[: ]
 ref: ifconfig
 teach: ifconfig
-hint: ifconfig with no arguments lists every interface, the pre-ip tool
+hint: older machines only: ifconfig with no arguments lists every interface -- ip addr is what you reach for first
 ---
-q: %show% @iface@ specifically, the old way
-a: ifconfig @iface@
-why: live-hw
-ref: ifconfig
-teach: ifconfig
-hint: name one interface and ifconfig shows only it
----
-q: {set @iface@ `up` with @ip@, the old way|bring @iface@ `up` with @ip@, the old way|old-way command to give @iface@ the address @ip@ and bring it `up`}
-a: ifconfig @iface@ @ip@ up
-why: live-hw
-ref: ifconfig
-teach: ifconfig
-hint: ifconfig combines address and up into one command, unlike ip's two steps
----
-q: %show% the routing table the old way
-a: route
-why: live-hw
-ref: route
-teach: route
-hint: route with no arguments is ifconfig's routing counterpart
----
-q: dns might not even work yet -- %show% routes without names, using `route`
+q: older machines -- %show% routes without names, using `route`
 a: route -n
 eg: route -n | grep '^0.0.0.0'
-why: live-hw
+lab: net
+out: ^0\.0\.0\.0[[:space:]]+10\.0\.0\.1
 ref: route
 teach: route -n
 hint: -n skips dns lookups on every address in the table
 ---
-q: see which macs this machine already knows about -- %show% the `arp` cache
-a: arp
+setup: an old entry for @ip@ is stuck in the neighbour table
+q: {the mac for @ip@ changed -- drop its stale ``neigh`` entry on ``dev`` @iface@, then show the rest, with `ip`|remove @ip@'s ``neigh`` entry on ``dev`` @iface@, then show the table, with `ip`|delete the ``neigh`` entry for @ip@ on ``dev`` @iface@ and list what is left, with `ip`}
+a: ip neigh del @ip@ dev @iface@ && ip neigh show dev @iface@
+a: ip neigh delete @ip@ dev @iface@ && ip neigh show dev @iface@
+a: ip neigh del @ip@ dev @iface@; ip neigh show dev @iface@
 why: live-hw
-ref: arp
-teach: arp
-hint: arp with no arguments lists the whole cache
+ref: ip
+teach: ip
+hint: ip neigh del takes the address and the interface; show it again to see it gone
 ---
-q: %show% the `arp` cache numerically, without resolving names
-a: arp -n
-eg: arp -n | grep 192.168.50.1
-why: live-net
-ref: arp
-teach: arp -n
-hint: -n skips resolving hostnames for each entry
----
-q: {mac changed, cache is stale -- delete the `arp` entry for @ip@|remove the `arp` entry for @ip@|drop @ip@ from the `arp` cache}
-a: arp -d @ip@
-eg: arp -d 192.168.50.1
+q: {pin @ip@ to the mac ``00:11:22:33:44:55`` on ``dev`` @iface@ as a ``neigh`` entry, then show it, with `ip`|with `ip`, give @iface@ a permanent ``neigh`` row tying @ip@ to ``00:11:22:33:44:55`` (``dev``), then print it|`ip` ``neigh`` ``dev`` @iface@: make @ip@ resolve to ``00:11:22:33:44:55`` for good, then print the table}
+a: ip neigh add @ip@ lladdr 00:11:22:33:44:55 dev @iface@ nud permanent && ip neigh show dev @iface@
+a: ip neigh replace @ip@ lladdr 00:11:22:33:44:55 dev @iface@ nud permanent && ip neigh show dev @iface@
+a: ip neigh add @ip@ lladdr 00:11:22:33:44:55 nud permanent dev @iface@ && ip neigh show dev @iface@
 why: live-hw
-ref: arp
-teach: arp -d
-hint: -d removes one entry from the cache
----
-q: {pin @ip@ to the mac ``00:11:22:33:44:55`` permanently, with `arp`|permanently map @ip@ to ``00:11:22:33:44:55`` with `arp`|add a static `arp` entry for @ip@ at ``00:11:22:33:44:55``}
-a: arp -s @ip@ 00:11:22:33:44:55
-eg: arp -s 192.168.50.1 aa:bb:cc:dd:ee:ff
-why: live-hw
-ref: arp
-teach: arp -s
-hint: -s pins an ip to a mac address by hand
----
-q: %show% `arp` entries for @iface@ only
-a: arp -i @iface@
-eg: arp -i vlan10
-why: live-hw
-ref: arp
-teach: arp -i
-hint: -i filters the cache down to one interface
+ref: ip
+teach: ip
+hint: lladdr is the mac, nud permanent makes it stay until you remove it
 ---
 q: %show% the network manager's interfaces and their state, with `nmcli`
 a: nmcli device status
@@ -229,50 +188,6 @@ why: live-hw
 ref: nmcli
 teach: nmcli
 hint: nmcli device status lists every interface with its type and connection, the way ip link lists them
----
-setup: three probes, then stop
-q: {is anyone using @ip@ -- ask at the link layer, with `arping`|check at the link layer whether @ip@ is in use, with `arping`|find out, below ip, whether @ip@ has an owner, with `arping`}
-a: arping -c 3 @ip@
-why: live-hw
-ref: arping
-teach: arping -c
-hint: -c 3 stops after three probes; arp works below ip, so this finds hosts that will not answer a ping
----
-setup: every arping here sends one probe, then stops
-q: {send the arp probe for @ip@ out of @iface@|send the arp probe for @ip@ through @iface@|pick @iface@ as the interface the arp probe for @ip@ goes out of}
-a: arping -I @iface@ -c 1 @ip@
-eg: arping -I vlan10 -c 1 192.168.50.1
-why: live-hw
-ref: arping
-teach: arping -I
-hint: -I picks which interface the probe goes out of
----
-setup: every arping here sends one probe, then stops
-q: {send a duplicate-address-detection probe for @ip@|probe for whether @ip@ is already a duplicate|send a duplicate-address-detection check for @ip@}
-a: arping -D -c 1 @ip@
-eg: arping -D -c 1 192.168.50.1
-why: live-hw
-ref: arping
-teach: arping -D
-hint: -D checks whether an address is already claimed before you use it
----
-setup: every arping here sends one probe, then stops
-q: {`arping` @ip@ using @ip2@ as the chosen source address|`arping` @ip@ with @ip2@ as the source address you choose|set @ip2@ as the source address when `arping` @ip@}
-a: arping -s @ip2@ -c 1 @ip@
-eg: arping -s 192.168.50.1 -c 1 192.168.50.254
-why: live-hw
-ref: arping
-teach: arping -s
-hint: -s sets the source address the probe claims to be from
----
-setup: arping can run forever waiting for an answer that never comes, and a script needs it to give up
-q: {stop `arping` @ip@ after 5 seconds whatever happens|cap `arping` @ip@ at 5 seconds no matter what|make `arping` @ip@ give up after 5 seconds}
-a: arping -w 5 @ip@
-eg: arping -w 10 192.168.50.1
-why: live-hw
-ref: arping
-teach: arping -w
-hint: -w caps the total time arping will run
 ---
 q: {how many addresses does a ``/24`` cover -- work it out with `awk`|a ``/24`` leaves 8 bits for hosts -- how many addresses is that, with `awk`|count the addresses in a ``/24`` using `awk`}
 a: awk 'BEGIN { print 2^(32-24) }'
