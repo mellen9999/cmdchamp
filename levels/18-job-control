@@ -20,6 +20,21 @@ brief: HUP, in the background. `timeout -k 3 10 cmd` sends TERM after 10 seconds
 brief: then KILL 3 later if cmd is still alive (the `-k` time first).
 brief: All of this dies when the terminal does -- which is what `abduco` is for:
 brief: it keeps a shell alive after you leave; ctrl-\ steps out, `-a` comes back.
+fight: BackgroundNoise rewrote ``jobs.sh``. It starts three workers at once and
+fight: must collect them -- it reports before they are done, and one of them
+fight: (``c``) hangs for half a minute. Fix ``jobs.sh`` so that ``sh jobs.sh``
+fight: prints, in this order: ``finished: 2`` (how many results landed in
+fight: ``out``), then ``timed out: c``. A worker gets 2 seconds and no more; the
+fight: script must not return before all three are dealt with, and must exit 1
+fight: when any worker timed out, 0 when none did. Leave ``worker.sh`` alone.
+break: printf '#!/bin/sh\nsleep "$2"\necho "$1" > "out/$1"\n' > worker.sh
+break: printf '#!/bin/sh\nrm -rf out; mkdir out\nsh worker.sh a 1 &\nsh worker.sh b 1 &\nsh worker.sh c 30 &\necho "finished: $(ls out | wc -l)"\n' > jobs.sh
+fixed: prints:sh jobs.sh | tr '\n' ',':finished: 2,timed out: c,
+fixed: prints:sh jobs.sh >/dev/null; echo $?:1
+fixed: prints:sh worker.sh z 0; cat out/z:z
+fixed: match:worker.sh:^sleep "\$2"$
+solve: printf '#!/bin/sh\nrm -rf out; mkdir out\ntimeout 2 sh worker.sh a 1 &\npa=$!\ntimeout 2 sh worker.sh b 1 &\npb=$!\ntimeout 2 sh worker.sh c 30 &\npc=$!\nwait $pa; wait $pb\nwait $pc; rc=$?\necho "finished: $(ls out | wc -l)"\n[ "$rc" = 0 ] || { echo "timed out: c"; exit 1; }\n' > jobs.sh
+clock: 210
 ---
 q: {run "`sleep` 2" in the background|background a `sleep` 2 command|start `sleep` 2 without blocking your prompt}
 a: sleep 2 &

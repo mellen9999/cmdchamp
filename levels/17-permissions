@@ -17,6 +17,40 @@ brief: ``+i`` is immutable: not even root writes it until the flag comes off. `l
 brief: reads them back. You are a normal user here; root is a separate account that
 brief: ignores most of these bits, so they matter for everyone else -- tmpfs, mounted
 brief: disks, files shared between accounts.
+fight: Gatekeeper changed every lock in ``gate``. Put them right, and keep every
+fight: file's contents:
+fight:   ``gate/deploy.sh`` must run as a program: ``./gate/deploy.sh`` prints
+fight:   ``deployed``. ``gate/secrets.key`` is yours alone, read and write, and
+fight:   closed to everyone else. ``gate/tool`` still carries the setuid bit --
+fight:   take that bit off and leave it ``755``. ``gate/inbox`` is a directory
+fight:   you and your group may read, write and enter, and nobody else may touch.
+fight: Everything under ``gate/public`` must read ``644`` for files and ``755``
+fight: for directories, however deep. Last, nothing anywhere under ``gate`` may
+fight: be writable by everyone.
+break: mkdir -p gate/inbox gate/public/css gate/public/img/raw
+break: printf '#!/bin/sh\necho deployed\n' > gate/deploy.sh; chmod 644 gate/deploy.sh
+break: echo k3y > gate/secrets.key; chmod 666 gate/secrets.key
+break: printf '#!/bin/sh\necho tool\n' > gate/tool; chmod 4755 gate/tool
+break: for f in index.html css/site.css css/print.css img/logo.txt img/raw/a.txt img/raw/b.txt; do echo "$f" > "gate/public/$f"; done
+break: echo scratch > gate/notes.txt; chmod 666 gate/notes.txt
+break: chmod 600 gate/public/index.html gate/public/css/* gate/public/img/logo.txt gate/public/img/raw/*
+break: chmod 777 gate/public/img; chmod 700 gate/public/css gate/public/img/raw; chmod 555 gate/inbox
+fixed: prints:./gate/deploy.sh:deployed
+fixed: mode:gate/secrets.key:600
+fixed: mode:gate/tool:755
+fixed: mode:gate/inbox:770
+fixed: prints:find gate/public \( -type f ! -perm 644 -o -type d ! -perm 755 \) | wc -l:0
+fixed: prints:find gate/public -type f | wc -l:6
+fixed: prints:find gate -perm -0002 | wc -l:0
+fixed: match:gate/secrets.key:^k3y$
+solve: chmod 755 gate/deploy.sh
+solve: chmod 600 gate/secrets.key
+solve: chmod 755 gate/tool
+solve: chmod 770 gate/inbox
+solve: find gate/public -type d -exec chmod 755 {} \;
+solve: find gate/public -type f -exec chmod 644 {} \;
+solve: chmod o-w gate/notes.txt
+clock: 180
 ---
 setup: you just wrote @script@ and ./@script@ says permission denied
 q: {make @script@ executable|add the execute bit to @script@|@script@ should be runnable}, with `chmod`
