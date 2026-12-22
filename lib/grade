@@ -182,7 +182,7 @@ norm() { spaced | uncat | spaced; }
 # accident. the wall is the privilege drop in fixtures: on a root-only machine the
 # answer runs as nobody, and file permissions do the refusing.
 unsafe() {
-	awk '
+	awk -v lab="${Q_LAB:-}" '
 		BEGIN {
 			split("rm mv cp ln chmod chown tee touch mkdir rmdir dd shred truncate", w, " ")
 			for (i in w) writer[w[i]] = 1
@@ -192,9 +192,16 @@ unsafe() {
 			# reach the real command, and the fence judged exec/eval instead.
 			split("xargs env timeout nohup setsid sh ash nice exec eval", wr, " ")
 			for (i in wr) wrapper[wr[i]] = 1
-			split("mkfs mke2fs mkdosfs mkswap swapon swapoff cryptsetup fdisk losetup" \
-			      " umount blockdev sync halt reboot poweroff udhcpc dropbearkey", b, " ")
+			split("swapon swapoff halt reboot poweroff udhcpc dropbearkey", b, " ")
 			for (i in b) banned[b[i]] = 1
+			# the disk tools make or change a filesystem, a table or a header.
+			# on a file in the tree that is a lesson; on a device node it is
+			# the machine. they run only when every path they are given is
+			# relative, so the image file a card makes is theirs and /dev/sda
+			# is never reached
+			split("mke2fs mkdosfs mkswap cryptsetup fdisk sfdisk parted partprobe" \
+			      " losetup blockdev blkdiscard wipefs tune2fs e2fsck fsck", d, " ")
+			for (i in d) devtool[d[i]] = 1
 			# signal senders reach live processes; only their -l listing form
 			# (read-only: names and numbers) may run
 			split("kill pkill killall", s, " ")
@@ -217,10 +224,15 @@ unsafe() {
 			cmd = ""; n = split($0, t, /[ \t]+/)
 			for (i = 1; i <= n; i++) {
 				tok = t[i]
-				if (tok == "|" || tok == ";" || tok == "&&" || tok == "||") { cmd = ""; continue }
+				if (tok == "|" || tok == ";" || tok == "&&" || tok == "||") { cmd = ""; dev = 0; continue }
 				if (cmd == "") {
 					cmd = tok
 					if (banned[cmd])                    { print "y"; exit }
+					dev = (devtool[cmd] || cmd ~ /^mkfs/)
+					# umount only on a lab card, where the mount table belongs
+					# to the answer; a bare sync flushes the whole machine
+					if (cmd == "umount" && lab == "")   { print "y"; exit }
+					if (cmd == "sync" && (t[i+1] == "" || t[i+1] ~ /^(\||;|&&|\|\|)$/)) { print "y"; exit }
 					# `find` deletes only with -delete, `sed` writes only with -i;
 					# either makes the command a writer for this line
 					if (cmd == "find" && index($0, "-delete")) writer["find"] = 1
@@ -228,14 +240,16 @@ unsafe() {
 					if (sig[cmd] && t[i+1] != "-l")     { print "y"; exit }
 					# bare mount only lists; give it any argument and it
 					# rearranges the live tree
-					if (cmd == "mount" && t[i+1] != "" && t[i+1] !~ /^(\||;|&&|\|\|)$/) \
+					if (cmd == "mount" && lab == "" && t[i+1] != "" && t[i+1] !~ /^(\||;|&&|\|\|)$/) \
 						{ print "y"; exit }
 					continue
 				}
 
 				# a wrapped command becomes the command
 				if (wrapper[cmd]) { w2 = tok; sub(/^["\047]/, "", w2)
-				                    if (writer[w2] || banned[w2] || sig[w2]) { cmd = w2; if (banned[cmd]) { print "y"; exit } ; continue } }
+				                    if (writer[w2] || banned[w2] || sig[w2] || devtool[w2] || w2 ~ /^mkfs/) { cmd = w2; dev = (devtool[w2] || w2 ~ /^mkfs/); if (banned[cmd]) { print "y"; exit } ; continue } }
+				# a disk tool is handed only paths inside the tree
+				if (dev && (esc(tok) || tok ~ /^\/dev/ || tok ~ /^(of|if)=\//)) { print "y"; exit }
 				# cd out of the tree, and everything after it is out too
 				if (cmd == "cd" && esc(tok))        { print "y"; exit }
 
@@ -331,6 +345,10 @@ $1" ;; esac
 pre_wrap() {
 	if [ -n "${Q_PRE:-}" ]; then printf '%s\n%s\n' "$Q_PRE" "$1"
 	else printf '%s\n' "$1"; fi
+	# post: looks at what the answer did -- a mount table, a header -- after
+	# it, and its output joins the answer's for out: to read. the answer's own
+	# exit status is kept for status:
+	[ -z "${Q_POST:-}" ] || printf '_rc_=$?\n%s\nexit $_rc_\n' "$Q_POST"
 }
 
 # state_ok SPECS [OUTPUT] -- every state: line of the card holds. one line

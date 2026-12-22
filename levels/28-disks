@@ -26,7 +26,8 @@ brief: A disk is a blank notebook; a filesystem is the ruled pages and index you
 brief: write onto it; mounting opens it at a folder so its files show up there.
 brief: Every /dev name in this level is an example: look with `lsblk` first, and
 brief: never format a disk you have not named out loud. Your own system disk is
-brief: usually /dev/sda or /dev/nvme0n1; every card here uses /dev/sdb.
+brief: usually /dev/sda or /dev/nvme0n1. Cards that run use a practice file
+brief: (`disk.img`) or a scratch folder; the rest check what you type.
 brief: Looking: `lsblk` draws the devices as a tree (``lsblk -o NAME,SIZE`` picks
 brief: the columns), `blkid` names each filesystem and its uuid, `findmnt` shows
 brief: what is mounted where, `findfs` turns a ``UUID=`` back into a device,
@@ -40,11 +41,11 @@ brief: `blkdiscard` makes a device forget everything, `flock FILE CMD` runs CMD
 brief: holding FILE's lock (``-n``: fail at once if it is taken).
 brief: `mount -o` takes a comma list: ``ro`` read-only, ``nosuid``, ``nodev``,
 brief: ``noexec``; `-r` is ``-o ro``, `-t TYPE` names the filesystem, ``-o loop``
-brief: mounts an image file.
+brief: mounts a disk file.
 brief: `cryptsetup luksFormat DEV` makes a locked box (erases DEV); `open DEV NAME`
 brief: unlocks it as ``/dev/mapper/NAME``, `close NAME` locks it, `status` and
 brief: `luksDump` inspect it; luksFormat takes ``--type luks2``, ``--integrity``
-brief: and kin. Most of this needs root, so these cards check what you type.
+brief: and kin. Real devices need root, so those cards check what you type.
 ---
 q: {how full are this machine's disks -- show free space on each filesystem|how much free space is left on the mounted filesystems|report the free space on every mounted filesystem}
 a: df
@@ -81,7 +82,8 @@ hint: -T adds a column naming each filesystem's type
 q: only the ram-backed mounts -- %show% free space for ``tmpfs``, with `df`
 a: df -t tmpfs
 eg: df -t ext4
-why: live-hw
+out: ^tmpfs
+state: omits:^/dev/
 ref: df
 teach: df -t
 hint: -t filters the listing down to one filesystem type
@@ -126,9 +128,11 @@ hint: -c appends one extra 'total' line summing everything above it
 ---
 setup: you are sizing what this directory itself holds, not what is mounted into it
 q: {measure @dir@ without crossing onto another filesystem, with `du`|measure @dir@ but stay on its own filesystem, with `du`|report the size of @dir@ without other mounts, with `du`}
+lab: root
+pre: mkdir -p @dir@/zz && mount -t tmpfs tmpfs @dir@/zz && head -c 4194304 /dev/zero > @dir@/zz/big
 a: du -x @dir@
 eg: du -x /etc
-why: fixture-cost
+state: omits:/zz
 ref: du
 teach: du -x
 hint: -x stops du from following mounts onto other filesystems
@@ -140,9 +144,11 @@ ref: du
 teach: du -a
 hint: du -a lists everything with a size; sort -rn and head -10 do the ranking
 ---
-q: %show% each filesystem's label and uuid, with `blkid`
-a: blkid
-why: root
+setup: disk.img is a file holding a small filesystem, standing in for a disk
+q: %show% the label and uuid of ``disk.img``, with `blkid`
+pre: truncate -s 8M disk.img && mke2fs -F -L data disk.img >/dev/null 2>&1
+a: blkid disk.img
+out: LABEL="data"
 ref: blkid
 teach: blkid
 hint: blkid reads filesystem superblocks for uuid, label and type -- no mount needed
@@ -150,35 +156,46 @@ hint: blkid reads filesystem superblocks for uuid, label and type -- no mount ne
 q: %find% which device holds the filesystem labelled ``backup``, with `findfs`
 a: findfs LABEL=backup
 eg: findfs LABEL=photos
-why: root
+why: live-hw
 ref: findfs
 teach: findfs
 hint: findfs takes a LABEL= or UUID= and prints the matching device node
 ---
-q: {this isn't your machine -- `mount` ``/dev/sdb1`` read-only at ``/mnt``|`mount` ``/dev/sdb1`` at ``/mnt``, allowing no writes|`mount` ``/dev/sdb1`` at ``/mnt`` without write access}
-a: mount -r /dev/sdb1 /mnt
-a: mount -o ro /dev/sdb1 /mnt
-eg: mount -r /dev/sdc1 /mnt
-why: root
+setup: a scratch ram disk stands in for the device, so there is no disk to harm
+q: {`mount` a ``tmpfs`` at ``mnt`` read-only|`mount` a ``tmpfs`` at ``mnt``, allowing no writes|`mount` a ``tmpfs`` at ``mnt`` without write access}
+lab: root
+pre: mkdir -p mnt
+a: mount -r -t tmpfs tmpfs mnt
+a: mount -o ro -t tmpfs tmpfs mnt
+eg: mount -r -t tmpfs none cache
+post: grep " $PWD/mnt " /proc/mounts
+out: mnt tmpfs ro,
 ref: mount
 teach: mount -r
 hint: -r mounts read-only (same as -o ro) -- on a machine you do not trust, the default you want
 ---
-setup: you name the type yourself rather than let a probe choose which parser runs
-q: {auto-detect got it wrong -- `mount` ``/dev/sdb1`` at ``/mnt`` as ``ext4``|`mount` ``/dev/sdb1`` at ``/mnt``, naming ``ext4`` instead of guessing|name ``ext4`` as the type, then `mount` ``/dev/sdb1`` at ``/mnt``}
-a: mount -t ext4 /dev/sdb1 /mnt
-why: root
+setup: with no device to probe, you have to name the type yourself
+q: {`mount` a scratch ram disk at ``mnt``, naming ``tmpfs`` as the type|`mount` ``tmpfs`` at ``mnt``, naming the type instead of guessing|name ``tmpfs`` as the type, then `mount` it at ``mnt``}
+lab: root
+pre: mkdir -p mnt
+a: mount -t tmpfs tmpfs mnt
+eg: mount -t tmpfs none cache
+post: grep " $PWD/mnt " /proc/mounts
+out: mnt tmpfs rw
 ref: mount
 teach: mount -t
 hint: -t names the filesystem type explicitly instead of letting mount guess
 ---
-setup: untrusted media goes at /mnt with ro,nosuid,nodev,noexec
-q: {`mount` ``/dev/sdb1`` at ``/mnt``: read-only, nosuid, nodev, noexec|`mount` ``/dev/sdb1`` at ``/mnt``, no writes, setuid, devices, exec|`mount` ``/dev/sdb1`` at ``/mnt`` with ro, nosuid, nodev, noexec}
-a: mount -o ro,nosuid,nodev,noexec /dev/sdb1 /mnt
-a: mount -r -o nosuid,nodev,noexec /dev/sdb1 /mnt
-a: mount -r -o noexec,nodev,nosuid /dev/sdb1 /mnt
-a: mount -o noexec,nodev,nosuid,ro /dev/sdb1 /mnt
-why: root
+setup: untrusted media goes in with ro,nosuid,nodev,noexec -- here a scratch ram disk at mnt
+q: {`mount` a ``tmpfs`` at ``mnt``: read-only, nosuid, nodev, noexec|`mount` a ``tmpfs`` at ``mnt``, no writes, setuid, devices, exec|`mount` a ``tmpfs`` at ``mnt`` with ro, nosuid, nodev, noexec}
+lab: root
+pre: mkdir -p mnt
+a: mount -o ro,nosuid,nodev,noexec -t tmpfs tmpfs mnt
+a: mount -r -o nosuid,nodev,noexec -t tmpfs tmpfs mnt
+a: mount -r -o noexec,nodev,nosuid -t tmpfs tmpfs mnt
+a: mount -o noexec,nodev,nosuid,ro -t tmpfs tmpfs mnt
+post: grep " $PWD/mnt " /proc/mounts
+out: mnt tmpfs ro,nosuid,nodev,noexec
 ref: mount
 teach: mount -o
 hint: -o takes a comma-separated list of mount options, ro,nosuid,nodev,noexec
@@ -190,33 +207,43 @@ ref: mount
 teach: mount
 hint: mount with no arguments lists what is currently mounted
 ---
-q: {unmount ``/mnt``|detach whatever is mounted at ``/mnt``|take ``/mnt`` out of the mounted tree}
-a: umount /mnt
-why: root
+q: {unmount ``mnt``|detach whatever is mounted at ``mnt``|take ``mnt`` out of the mounted tree}
+lab: root
+pre: mkdir -p mnt; echo under > mnt/under; mount -t tmpfs tmpfs mnt
+a: umount mnt
+post: ls mnt
+out: under
 ref: umount
 teach: umount
 hint: umount takes the mountpoint, or the device, and detaches it
 ---
-q: {`umount` ``/mnt`` even though something is still using it, lazily|`umount` ``/mnt`` lazily, even with something still using it|`umount` ``/mnt`` now, but let the detach finish once it's no longer busy}
-a: umount -l /mnt
-eg: umount -l /media/usb
-why: root
+setup: a shell is sitting inside mnt, so it is busy and a plain umount refuses
+q: {`umount` ``mnt`` even though something is still using it, lazily|`umount` ``mnt`` lazily, even with something still using it|`umount` ``mnt`` now, but let the detach finish once it's no longer busy}
+lab: root
+pre: mkdir -p mnt; echo under > mnt/under; mount -t tmpfs tmpfs mnt; (cd mnt; exec sleep 8) >/dev/null 2>&1 & sleep 0.3
+a: umount -l mnt
+eg: umount -l cache
+post: ls mnt
+out: under
 ref: umount
 teach: umount -l
 hint: -l detaches it now and cleans up once nothing is using it
 ---
-q: {force an `umount` of ``/mnt``|force ``/mnt`` to `umount`|make ``/mnt`` `umount` even if it resists}
-a: umount -f /mnt
-eg: umount -f /media/usb
-why: root
+q: {force an `umount` of ``mnt``|force ``mnt`` to `umount`|make ``mnt`` `umount` even if it resists}
+a: umount -f mnt
+eg: umount -f cache
+why: fixture-cost
 ref: umount
 teach: umount -f
 hint: -f forces the unmount even if the filesystem is unresponsive
 ---
 q: {`umount` everything that can be unmounted|`umount` every filesystem that will allow it|`umount` as much as possible in one go}
+lab: root
+pre: mkdir -p mnt; echo under > mnt/under; mount -t tmpfs tmpfs mnt
 a: umount -a
 eg: sync && umount -a
-why: root
+post: ls mnt
+out: under
 ref: umount
 teach: umount -a
 hint: -a unmounts everything listed in /proc/mounts it can
@@ -253,10 +280,11 @@ ref: losetup
 teach: losetup -P
 hint: -P scans the attached file for a partition table
 ---
-q: you don't know how ``/dev/sdb`` is carved up -- %list% its table, with `fdisk`
-a: fdisk -l /dev/sdb
-eg: fdisk -l /dev/sdc
-why: root
+q: you don't know how ``disk.img`` is carved up -- %list% its table, with `fdisk`
+pre: truncate -s 8M disk.img
+a: fdisk -l disk.img
+eg: fdisk -l evidence.img
+out: Disk disk\.img
 ref: fdisk
 teach: fdisk -l
 hint: -l just lists the partition table, no interactive prompt
@@ -264,7 +292,7 @@ hint: -l just lists the partition table, no interactive prompt
 q: {you need ``/dev/sdb``'s exact size before imaging -- `blockdev`, in bytes|with `blockdev`, what is the size of ``/dev/sdb``, in bytes|find the exact byte size of ``/dev/sdb``, with `blockdev`}
 a: blockdev --getsize64 /dev/sdb
 eg: blockdev --getsize64 /dev/sdc
-why: root
+why: live-hw
 ref: blockdev
 teach: blockdev --getsize64
 hint: --getsize64 reports the size in bytes, not sectors
@@ -272,7 +300,7 @@ hint: --getsize64 reports the size in bytes, not sectors
 q: {mark ``/dev/sdb`` read-only at the block layer, with `blockdev`|with `blockdev`, flip ``/dev/sdb`` read-only below the filesystem|set the block-level read-only flag on ``/dev/sdb``, `blockdev`}
 a: blockdev --setro /dev/sdb
 eg: blockdev --setro /dev/sdc
-why: root
+why: live-hw
 ref: blockdev
 teach: blockdev --setro
 hint: --setro flips the read-only flag at the block layer, below any filesystem
@@ -280,7 +308,7 @@ hint: --setro flips the read-only flag at the block layer, below any filesystem
 q: {confirm the read-only flag on ``/dev/sdb`` stuck, with `blockdev`|with `blockdev`, check whether ``/dev/sdb``'s read-only flag is set|is ``/dev/sdb`` read-only at the block layer, with `blockdev`}
 a: blockdev --getro /dev/sdb
 eg: blockdev --getro /dev/sdc
-why: root
+why: live-hw
 ref: blockdev
 teach: blockdev --getro
 hint: --getro reads that same read-only flag back
@@ -360,44 +388,49 @@ ref: cryptsetup
 teach: cryptsetup
 hint: status reports whether it's active and which cipher it's using
 ---
-q: %show% the LUKS header of ``/dev/sdb2``, with `cryptsetup`
-a: cryptsetup luksDump /dev/sdb2
-why: root
+q: %show% the LUKS header of ``disk.img``, with `cryptsetup`
+pre: truncate -s 32M disk.img && printf 'pw\n' | cryptsetup luksFormat --batch-mode --pbkdf pbkdf2 --pbkdf-force-iterations 1000 disk.img >/dev/null 2>&1
+a: cryptsetup luksDump disk.img
+out: LUKS header information
 ref: cryptsetup
 teach: cryptsetup
 hint: luksDump reads the header itself -- it never touches the encrypted data
 ---
 setup: cryptsetup's default cipher can change between versions, and whatever unlocks this later has to match exactly
-q: {format ``/dev/sdb2`` with `cryptsetup`, naming ``aes-xts-plain64`` cipher|with `cryptsetup`, format ``/dev/sdb2`` with ``aes-xts-plain64``, not default|choose ``aes-xts-plain64`` yourself, formatting ``/dev/sdb2``, `cryptsetup`}
-a: cryptsetup luksFormat --cipher aes-xts-plain64 /dev/sdb2
-eg: cryptsetup luksFormat --cipher aes-xts-plain64 /dev/sdc2
-why: root
+q: {format ``disk.img`` with `cryptsetup`, naming ``aes-xts-plain64`` cipher|with `cryptsetup`, format ``disk.img`` with ``aes-xts-plain64``, not default|choose ``aes-xts-plain64`` yourself, formatting ``disk.img``, `cryptsetup`}
+pre: truncate -s 32M disk.img; printf 'pw\n' > pw; exec < pw; cryptsetup() ( case " $* " in *pbkdf2*) set -- --pbkdf-force-iterations 1000 --cipher aes-cbc-essiv:sha256 --key-size 256 "$@" ;; *) set -- --pbkdf-force-iterations 4 --pbkdf-memory 32 --pbkdf-parallel 1 --cipher aes-cbc-essiv:sha256 --key-size 256 "$@" ;; esac; command cryptsetup "$@" )
+a: cryptsetup luksFormat --cipher aes-xts-plain64 disk.img
+eg: cryptsetup luksFormat --cipher aes-xts-plain64 evidence.img
+state: match:disk.img:"encryption":"aes-xts-plain64"
 ref: cryptsetup
 teach: cryptsetup --cipher
 hint: --cipher names the cipher instead of taking cryptsetup's default
 ---
 setup: xts splits the key across two sub-ciphers, so a 256 bit cipher takes a 512 bit key
-q: {format ``/dev/sdb2`` with a ``512`` bit key, with `cryptsetup`|a ``512`` bit key on a newly formatted ``/dev/sdb2``, via `cryptsetup`|choose a ``512`` bit key formatting ``/dev/sdb2``, with `cryptsetup`}
-a: cryptsetup luksFormat --key-size 512 /dev/sdb2
-eg: cryptsetup luksFormat --key-size 256 /dev/sdc2
-why: root
+q: {format ``disk.img`` with a ``512`` bit key, with `cryptsetup`|a ``512`` bit key on a newly formatted ``disk.img``, via `cryptsetup`|choose a ``512`` bit key formatting ``disk.img``, with `cryptsetup`}
+pre: truncate -s 32M disk.img; printf 'pw\n' > pw; exec < pw; cryptsetup() ( case " $* " in *pbkdf2*) set -- --pbkdf-force-iterations 1000 --key-size 256 "$@" ;; *) set -- --pbkdf-force-iterations 4 --pbkdf-memory 32 --pbkdf-parallel 1 --key-size 256 "$@" ;; esac; command cryptsetup "$@" )
+a: cryptsetup luksFormat --key-size 512 disk.img
+eg: cryptsetup luksFormat --key-size 256 evidence.img
+state: match:disk.img:"key_size":64
 ref: cryptsetup
 teach: cryptsetup --key-size
 hint: --key-size is in bits, and must match what the cipher supports
 ---
 setup: argon2id needs more memory to derive the key than this old device can spare
-q: {format ``/dev/sdb2`` with `cryptsetup`, choosing ``pbkdf2`` over argon2id|with `cryptsetup`, format ``/dev/sdb2`` with ``pbkdf2``, not argon2id|swap ``/dev/sdb2``'s key derivation to ``pbkdf2``, with `cryptsetup`}
-a: cryptsetup luksFormat --pbkdf pbkdf2 /dev/sdb2
-eg: cryptsetup luksFormat --pbkdf argon2id /dev/sdc2
-why: root
+q: {format ``disk.img`` with `cryptsetup`, choosing ``pbkdf2`` over argon2id|with `cryptsetup`, format ``disk.img`` with ``pbkdf2``, not argon2id|swap ``disk.img``'s key derivation to ``pbkdf2``, with `cryptsetup`}
+pre: truncate -s 32M disk.img; printf 'pw\n' > pw; exec < pw; cryptsetup() ( case " $* " in *pbkdf2*) set -- --pbkdf-force-iterations 1000 "$@" ;; *) set -- --pbkdf-force-iterations 4 --pbkdf-memory 32 --pbkdf-parallel 1 "$@" ;; esac; command cryptsetup "$@" )
+a: cryptsetup luksFormat --pbkdf pbkdf2 disk.img
+eg: cryptsetup luksFormat --pbkdf argon2id evidence.img
+state: match:disk.img:"kdf":\{"type":"pbkdf2"
 ref: cryptsetup
 teach: cryptsetup --pbkdf
 hint: --pbkdf picks the key derivation function used to slow down password guessing
 ---
-q: {format ``/dev/sdb2`` with no prompt, for a script, with `cryptsetup`|with `cryptsetup`, format ``/dev/sdb2`` with no confirmation, scripted|skip the are-you-sure prompt, formatting ``/dev/sdb2``, `cryptsetup`}
-a: cryptsetup luksFormat --batch-mode /dev/sdb2
-eg: cryptsetup luksFormat --batch-mode /dev/sdc2
-why: root
+setup: disk.img already holds a filesystem, so luksFormat stops to ask before it overwrites
+q: {format ``disk.img`` with no prompt, for a script, with `cryptsetup`|with `cryptsetup`, format ``disk.img`` with no confirmation, scripted|skip the are-you-sure prompt, formatting ``disk.img``, `cryptsetup`}
+a: cryptsetup luksFormat --batch-mode disk.img
+eg: cryptsetup luksFormat --batch-mode evidence.img
+why: interactive
 ref: cryptsetup
 teach: cryptsetup --batch-mode
 hint: --batch-mode skips the are-you-sure prompt, for scripting
@@ -464,65 +497,78 @@ ref: mount
 teach: mount -t
 hint: -o ro,loop (read-only + loop device) reads the iso straight off the file, no burn needed
 ---
-q: keys need a home -- %make% an ext filesystem on ``/dev/mapper/crypt``
-a: mke2fs /dev/mapper/crypt
-why: root
+setup: disk.img is a plain file, not a disk, so older mke2fs wants -F before it will write to it
+q: keys need a home -- %make% an ext filesystem on the file ``disk.img``
+pre: truncate -s 8M disk.img
+a: mke2fs -F disk.img
+a: mke2fs disk.img
+post: blkid disk.img
+out: TYPE="ext
 ref: mke2fs
 teach: mke2fs
-hint: mke2fs with no flags builds an ext2 filesystem by default
+hint: mke2fs builds an ext2 filesystem by default; on a file, -F says you mean it
 ---
-setup: you are formatting an image file, and mke2fs only writes onto real disks unless forced
-q: %make% an ext filesystem on ``/dev/mapper/crypt``, with `mke2fs`
-a: mke2fs -F /dev/mapper/crypt
-eg: mke2fs -F /dev/mapper/backup
-why: root
+setup: you are formatting a plain file, and mke2fs only writes onto real disks unless forced
+q: %make% an ext filesystem on the file ``disk.img``, with `mke2fs`
+a: mke2fs -F disk.img
+eg: mke2fs -F evidence.img
+why: interactive
 ref: mke2fs
 teach: mke2fs -F
-hint: -F forces it onto something that is not a block device, like an image file; it never asks
+hint: -F forces it onto something that is not a block device, like a plain file; it never asks
 ---
-q: %make% an ext filesystem on ``/dev/mapper/crypt`` labelled ``data``, with `mke2fs`
-a: mke2fs -L data /dev/mapper/crypt
-eg: mke2fs -L backup /dev/mapper/backup
-why: root
+q: %make% an ext filesystem on ``disk.img`` labelled ``data``, with `mke2fs`
+pre: truncate -s 8M disk.img
+a: mke2fs -F -L data disk.img
+a: mke2fs -L data disk.img
+eg: mke2fs -L backup evidence.img
+post: blkid disk.img
+out: LABEL="data"
 ref: mke2fs
 teach: mke2fs -L
 hint: -L sets the filesystem's volume label
 ---
 setup: ext reserves a slice of every filesystem for root to log in when it's full -- nothing here ever needs that margin
-q: {make ``/dev/mapper/crypt``'s filesystem with `mke2fs`, no admin space|with `mke2fs`, reserve zero blocks for admin on ``/dev/mapper/crypt``|build ``/dev/mapper/crypt``'s filesystem with `mke2fs`, none for root}
-a: mke2fs -m 0 /dev/mapper/crypt
-eg: mke2fs -m 1 /dev/mapper/backup
-why: root
+q: {make ``disk.img``'s filesystem with `mke2fs`, no admin space|with `mke2fs`, reserve zero blocks for admin on ``disk.img``|build ``disk.img``'s filesystem with `mke2fs`, none for root}
+pre: truncate -s 8M disk.img
+a: mke2fs -F -m 0 disk.img
+a: mke2fs -m 0 disk.img
+eg: mke2fs -m 1 evidence.img
+post: dumpe2fs -h disk.img 2>/dev/null | grep -i 'reserved block count'
+out: Reserved block count:[[:space:]]+0$
 ref: mke2fs
 teach: mke2fs -m
 hint: -m sets the percent reserved for root; 0 reserves nothing
 ---
-q: {format the usb partition ``/dev/sdb1`` as fat32|make a fat32 filesystem on ``/dev/sdb1``|turn the usb partition ``/dev/sdb1`` into fat32}
-a: mkdosfs /dev/sdb1
-why: root
+q: {format the file ``disk.img`` as fat32|make a fat32 filesystem on the file ``disk.img``|turn the file ``disk.img`` into fat32}
+pre: truncate -s 8M disk.img
+a: mkdosfs disk.img
+post: blkid disk.img
+out: TYPE="vfat"
 ref: mkdosfs
 teach: mkdosfs
-hint: mkdosfs with no flags builds fat32
+hint: mkdosfs with no flags builds fat
 ---
-q: {format ``/dev/sdb1`` as fat with `mkdosfs`, volume label ``BACKUP``|with `mkdosfs`, make a fat filesystem on ``/dev/sdb1``, labelled ``BACKUP``|format ``/dev/sdb1`` as fat with `mkdosfs`, labelling it ``BACKUP``}
-a: mkdosfs -n BACKUP /dev/sdb1
-eg: mkdosfs -n TRANSFER /dev/sdc1
-why: root
+q: {format ``disk.img`` as fat with `mkdosfs`, volume label ``BACKUP``|with `mkdosfs`, make a fat filesystem on ``disk.img``, labelled ``BACKUP``|format ``disk.img`` as fat with `mkdosfs`, labelling it ``BACKUP``}
+pre: truncate -s 8M disk.img
+a: mkdosfs -n BACKUP disk.img
+eg: mkdosfs -n TRANSFER evidence.img
+state: match:disk.img:BACKUP
 ref: mkdosfs
 teach: mkdosfs -n
 hint: -n sets the volume label
 ---
 q: %list% the block devices as a tree with `lsblk`
 a: lsblk
-why: live-hw
+out: ^NAME +MAJ:MIN
 ref: lsblk
 teach: lsblk
-hint: lsblk draws every disk and its partitions; what it shows is the machine you booted on
+hint: lsblk draws every disk and its partitions; what it shows is the machine you are on
 ---
 q: %show% each device's filesystem, label and uuid beside the tree, with `lsblk`
 a: lsblk -f
 eg: lsblk -f /dev/sdc
-why: live-hw
+out: ^NAME +FSTYPE
 ref: lsblk
 teach: lsblk -f
 hint: -f adds the filesystem type, label, uuid and mountpoint columns
@@ -530,7 +576,7 @@ hint: -f adds the filesystem type, label, uuid and mountpoint columns
 q: %show% just the columns ``NAME,SIZE,MOUNTPOINT``, with `lsblk`
 a: lsblk -o NAME,SIZE,MOUNTPOINT
 eg: lsblk -o NAME,FSTYPE
-why: live-hw
+out: ^NAME +SIZE +MOUNTPOINT
 ref: lsblk
 teach: lsblk -o
 hint: -o takes a comma list of column names, in the order you want them
@@ -554,7 +600,7 @@ q: %show% only the ``tmpfs`` mounts, with `findmnt`
 a: findmnt -t tmpfs
 eg: findmnt -t ext4
 out: tmpfs
-cmp: ref
+state: omits:[[:space:]](proc|sysfs|devpts|cgroup2?|devtmpfs|btrfs|ext4|overlay|mqueue)[[:space:]]
 ref: findmnt
 teach: findmnt -t
 hint: -t keeps only mounts of one filesystem type
@@ -588,16 +634,21 @@ teach: mountpoint -q
 hint: -q prints nothing and answers in the exit status -- zero when it is a mount
 ---
 setup: the installed system won't boot on its own, but its own tools are still there to fix it with
-q: {run a shell inside the rootfs at ``/mnt``|get a shell with ``/mnt`` as its root|``/mnt`` holds a rootfs -- run a shell in it}, with `chroot`
-a: chroot /mnt sh
-why: root
+q: {run `ls` in the rootfs at ``jail``|list the root of ``jail``, once ``jail`` is its root|``jail`` holds a rootfs -- `ls` ``/`` inside it}, with `chroot`
+lab: root
+pre: mkdir jail; touch jail/INSIDE; for d in bin sbin lib lib64 usr; do [ -e /$d ] || continue; if [ -L /$d ]; then ln -s "$(readlink /$d)" jail/$d; else mkdir jail/$d; mount --bind /$d jail/$d; fi; done
+a: chroot jail ls /
+eg: chroot /srv/root ls /
+out: INSIDE
 ref: chroot
 teach: chroot
 hint: chroot runs PROG with NEWROOT as /
 ---
-q: {have the kernel re-read ``/dev/sdb``'s partition table|ask the kernel to rescan the table on ``/dev/sdb``|make the kernel pick up ``/dev/sdb``'s new partitions}, with `partprobe`
-a: partprobe /dev/sdb
-why: root
+q: {have the kernel re-read ``disk.img``'s partition table|ask the kernel to rescan the table on ``disk.img``|make the kernel pick up ``disk.img``'s new partitions}, with `partprobe`
+pre: truncate -s 8M disk.img
+a: partprobe disk.img
+eg: partprobe evidence.img
+why: live-hw
 ref: partprobe
 teach: partprobe
 hint: partprobe asks the kernel to rescan the table without a reboot
@@ -605,7 +656,7 @@ hint: partprobe asks the kernel to rescan the table without a reboot
 q: {securely discard every sector of the ssd ``/dev/sdb``|secure-discard the whole of the ssd ``/dev/sdb``|throw every sector on the ssd ``/dev/sdb`` away, securely}, with `blkdiscard`
 a: blkdiscard -s /dev/sdb
 eg: blkdiscard -s /dev/sdc
-why: root
+why: live-hw
 ref: blkdiscard
 teach: blkdiscard -s
 hint: -s asks the drive for a secure discard, not just a plain trim
@@ -614,7 +665,7 @@ setup: wiping the whole disk would take too long, and only the front needs to go
 q: {discard the first ``1G`` of ``/dev/sdb``|discard ``1G`` from the start of ``/dev/sdb``|only ``/dev/sdb``'s first ``1G`` needs discarding}, with `blkdiscard`
 a: blkdiscard -l 1G /dev/sdb
 eg: blkdiscard -l 512M /dev/sdc
-why: root
+why: live-hw
 ref: blkdiscard
 teach: blkdiscard -l
 hint: -l bounds how many bytes to discard, from the start unless -o moves it
