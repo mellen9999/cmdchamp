@@ -72,7 +72,7 @@ trap 'cleanup; trap - EXIT; exit 143' TERM
 # serial line pulled. it ended learn past its EXIT trap and left the tree.
 trap 'cleanup; trap - EXIT; exit 129' HUP
 
-for _l in host wall ui ctx grade fixtures cards coach chal edit scenarios projects ctrack autopsy fumble panel explain lint corpus import selftest; do
+for _l in host wall ui ctx grade fixtures cards skillmap coach chal edit scenarios projects ctrack autopsy fumble panel explain lint corpus import selftest; do
 	[ -f "$ROOT/lib/$_l" ] || die "missing lib/$_l"
 	. "$ROOT/lib/$_l"
 done
@@ -960,42 +960,67 @@ run_level() {
 	done
 }
 
-# what is printed when ROOT falls. it names the one thing that is actually
-# different about you now, and it is deliberately not a congratulation: the
-# skill is the reward, and it is a skill that works on machines that have never
-# heard of this one.
+# what is printed when ROOT falls: the art, the kill list -- every boss of the
+# descent by name -- and a stamp you can copy. then the one thing that is
+# actually different about you now. the skill is the reward, and it works on
+# machines that have never heard of this one.
 victory() {
+	local _m _ok _w _c _i=0 _id _b
+	_m=$(awk -F'\t' '$2 == 2 { n++ } END { print n + 0 }' "$CARDS" 2>/dev/null)
 	echo
-	printf '%s%s%s\n' "$G$B" "$BANNER" "$N"
-	printf '  %sROOT answers to you.%s\n' "$B" "$N"
-	printf '%s%s%s\n' "$G" "$BANNER" "$N"
+	if [ "$UNI" = 1 ]; then
+		printf '%s' "$G$B"
+		cat <<'EOF'
+    ██████╗  ██████╗  ██████╗ ████████╗
+    ██╔══██╗██╔═══██╗██╔═══██╗╚══██╔══╝
+    ██████╔╝██║   ██║██║   ██║   ██║
+    ██╔══██╗██║   ██║██║   ██║   ██║
+    ██║  ██║╚██████╔╝╚██████╔╝   ██║
+    ╚═╝  ╚═╝ ╚═════╝  ╚═════╝    ╚═╝
+EOF
+		_ok='✓'
+	else
+		printf '%s' "$G$B"
+		cat <<'EOF'
+     ____   ___   ___ _____
+    |  _ \ / _ \ / _ \_   _|
+    | |_) | | | | | | || |
+    |  _ <| |_| | |_| || |
+    |_| \_\\___/ \___/ |_|
+EOF
+		_ok='+'
+	fi
+	printf '%s\n' "$N"
+	printf '  %saccess granted.%s the daemons are silent. the descent is complete.\n\n' "$G$B" "$N"
+	printf '  %sbosses defeated%s\n' "$U$B" "$N"
+	# as many columns of 20 as the screen holds
+	_c=$(( (COLS - 2) / 20 )); [ "$_c" -ge 1 ] || _c=1
+	for _id in $(level_ids_all); do
+		_b=$(level_field "$_id" boss); [ -n "$_b" ] || continue
+		[ $((_i % _c)) = 0 ] && printf '  '
+		printf '%s%s%s %-18s' "$G" "$_ok" "$N" "$_b"
+		_i=$((_i + 1)); [ $((_i % _c)) = 0 ] && echo
+	done
+	[ $((_i % _c)) = 0 ] || echo
+	printf '\n  %scmdchamp certified%s  %s bosses  %s cards mastered  %s\n' \
+		"$W$B" "$N" "$_i" "$_m" "$(date +%Y-%m-%d)"
 	# hand-wrapped, and printed rather than folded: say() would re-wrap prose
 	# that is already the right width and break it in the wrong places.
 	cat <<-EOF
 
-	  Every level is behind you. What changed is not that you know more
-	  commands. It is that you can walk up to a machine, ask what it is
-	  running, and check the answer instead of believing it.
+	  What changed is not that you know more commands. It is that you can
+	  walk up to a machine, ask what it is running, and check the answer
+	  instead of believing it. None of it belongs to one distribution:
+	  these commands are forty years old and will be on every unix you
+	  are ever handed -- including the ones you have no reason to trust.
 
-	  That is the whole point. You hashed a file and knew why the sum
-	  only means something when the number came from somewhere else.
-	  You found what a process had open, who owned it, and what it was
-	  allowed to do. No tool did that for you. You did it with ps,
-	  sha256sum and a pipe.
+	  Next, \`$ME c\` writes the programs these commands are made of, and
+	  \`$ME tools\` walks the bigger tools -- scanners, crackers,
+	  debuggers -- the way this walked the shell.
 
-	  None of it was specific to one distribution. These commands
-	  are forty years old and will outlive it, and they are waiting on
-	  every unix you will ever be handed -- including the ones you have
-	  no reason to trust.
-
-	  The base is yours. Next, \`$ME c\` writes the programs these
-	  commands are made of, and \`$ME tools\` walks the bigger tools --
-	  scanners, crackers, debuggers -- the way this walked the shell.
-
-	    $ME stats    what you kept, not what you passed once
-	    $ME N        any level again. the questions are generated, so
-	                   they will not be the ones you memorised
 	EOF
+	printf '    %-16s%s\n' "$ME stats" "what you kept, not what you passed once" \
+		"$ME N" "any level again -- the values change every time"
 	echo
 }
 
@@ -1110,24 +1135,26 @@ place() {
 # the pinned shell fixes the rand() stream, so one build asks one daily everywhere.
 # (RANDOM is seedable -- ASH_RANDOM_SUPPORT is on for exactly this.)
 daily() {
-	local day nl lo lvl nq idx rc
-	# the label and the seed must agree on what "today" is, or "the same one
-	# everywhere" only holds until someone west of UTC opens it after 5pm --
-	# date +%s is UTC seconds regardless of TZ, so the label goes UTC too
+	local day nl lvl nq idx rc _d
+	# the label and the seed agree on what "today" is: date +%s is UTC
+	# seconds regardless of TZ, so the label goes UTC too
 	day=$(date -u +%Y-%m-%d 2>/dev/null || echo today)
+	# drawn from the levels you have beaten -- a card you were never taught is
+	# a guess, not a test -- and before the first boss, from the level you are on
+	level_ids | while read -r _d; do level_is_passed "$_d" && echo "$_d"; done > "$TMP/daily.pool"
+	[ -s "$TMP/daily.pool" ] || resume_target > "$TMP/daily.pool" || level_ids | head -1 > "$TMP/daily.pool"
+	nl=$(grep -c . "$TMP/daily.pool")
+	# seeded by the day and drawn in THIS shell: a subshell re-seeds RANDOM
+	# from its own pid, and the card would change every time you opened it
 	RANDOM=$(( $(date +%s 2>/dev/null || echo 0) / 86400 ))
-	nl=$(level_ids | grep -c .)
-	lo=$(( nl * 2 / 3 ))
-	# draw in THIS shell: a subshell re-seeds RANDOM from its own pid, which
-	# would make the "same one everywhere" claim quietly false
-	rnd $(( nl - lo )); lvl=$(level_ids | sed -n "$(( lo + REPLY + 1 ))p")
+	rnd "$nl"; lvl=$(sed -n "$((REPLY + 1))p" "$TMP/daily.pool")
 	nq=$(level_nq "$lvl")
 	[ "$nq" -gt 0 ] || { no "no daily today: level $lvl has no questions."; return 1; }
 	rnd "$nq"; idx=$(q_avail "$lvl" | sed -n "$((REPLY + 1))p")
 	BOSS_LIMIT=$(boss_limit "$lvl")   # the clock that level's own boss runs
 	cls
 	hdr "daily" "$day"
-	note "one card from levels $(level_num "$(level_ids | sed -n "$((lo + 1))p")")-$(level_num "$(level_ids | sed -n "${nl}p")"). $(boss_limit "$lvl")s on the clock. no hints."
+	note "one card from what you have beaten. $(boss_limit "$lvl")s on the clock. no hints."
 	pause_card || return 0
 	cls
 	statusbar "daily" "$day  no hints  quit: leave" 1 1 ""
@@ -1238,6 +1265,9 @@ journey_summary() {
 	EOF
 	printf '  %sshell%s    %s%s/%s%s levels held\n' "$W" "$N" \
 		"$([ "$fh" = "$ft" ] && echo "$G" || echo "$D")" "$fh" "$ft" "$N"
+	set -- $(skill_totals)
+	printf '  %sskills%s   %s%s/%s%s mastered, %s/%s commands whole -- %s map shows them\n' "$W" "$N" \
+		"$([ "$1" = "$2" ] && echo "$G" || echo "$D")" "$1" "$2" "$N" "$3" "$4" "$ME"
 	printf '  %sc track%s  %s%s/%s%s units written\n' "$W" "$N" \
 		"$([ "${cud:-0}" -gt 0 ] && [ "$cud" = "$cut" ] && echo "$G" || echo "$D")" \
 		"${cud:-0}" "${cut:-0}" "$N"
@@ -1484,7 +1514,7 @@ usage() {
 	$ME list	every command with a reference page
 	$ME place	placement: skip past the levels you already know
 	$ME review [N]	re-ask your weakest cards, weakest first
-	$ME daily	today's one -- a hard card under the clock, same everywhere
+	$ME daily	today's one -- a card from what you have beaten, under the clock
 	$ME challenge	the gauntlet: timed chains, one life, a best to beat
 	$ME scenario [NAME]	missions -- narrative pipelines, or the list of unlocked ones
 	$ME project [NAME]	write a program against a spec, or the list of them
@@ -1497,6 +1527,7 @@ usage() {
 	$ME autopsy [FILE]	your own shell history, held up to the curriculum
 	$ME explain LINE	every command's summary plus the shell syntax in it
 	$ME stats	what you have mastered
+	$ME map	the skill map: every command and flag, filling in as you prove it
 	$ME version	which build this is, for a bug report
 	$ME fumbles [on|off]	what you got wrong at the real prompt
 	$ME reset	forget all progress
@@ -1606,6 +1637,37 @@ resume() {
 	fi
 }
 
+# menu_banner LEFT -- cmdchamp in block letters, and how many bosses still
+# stand between you and ROOT. the art is unicode-only; anything else gets
+# the plain-ascii letters, every row one column a character.
+menu_banner() {
+	local _l=$1 _t _cl=$D
+	if [ "$UNI" = 1 ] && [ "${TERM_COLS:-80}" -ge 76 ]; then
+		printf '%s' "$W$B"
+		cat <<'EOF'
+   ██████╗███╗   ███╗██████╗  ██████╗██╗  ██╗ █████╗ ███╗   ███╗██████╗
+  ██╔════╝████╗ ████║██╔══██╗██╔════╝██║  ██║██╔══██╗████╗ ████║██╔══██╗
+  ██║     ██╔████╔██║██║  ██║██║     ███████║███████║██╔████╔██║██████╔╝
+  ██║     ██║╚██╔╝██║██║  ██║██║     ██╔══██║██╔══██║██║╚██╔╝██║██╔═══╝
+  ╚██████╗██║ ╚═╝ ██║██████╔╝╚██████╗██║  ██║██║  ██║██║ ╚═╝ ██║██║
+   ╚═════╝╚═╝     ╚═╝╚═════╝  ╚═════╝╚═╝  ╚═╝╚═╝  ╚═╝╚═╝     ╚═╝╚═╝
+EOF
+	elif [ "${TERM_COLS:-80}" -ge 60 ]; then
+		printf '%s' "$W$B"
+		cat <<'EOF'
+    ____ __  __ ____   ____ _   _    _    __  __ ____
+   / ___|  \/  |  _ \ / ___| | | |  / \  |  \/  |  _ \
+  | |   | |\/| | | | | |   | |_| | / _ \ | |\/| | |_) |
+  | |___| |  | | |_| | |___|  _  |/ ___ \| |  | |  __/
+   \____|_|  |_|____/ \____|_| |_/_/   \_\_|  |_|_|
+EOF
+	else return 0; fi
+	if [ "$_l" -le 0 ]; then _t="every boss is down" _cl=$G
+	elif [ "$_l" = 1 ]; then _t="1 boss left standing" _cl=$Y
+	else _t="$_l bosses left standing"; [ "$_l" -le 5 ] && _cl=$Y; fi
+	printf '%s\n            %s%s%s\n' "$N" "$_cl$B" "$_t" "$N"
+}
+
 # the one destructive key in the tree, so it asks twice and names what goes.
 # it is reached only with something to lose: on a blank install n is the way
 # back to the menu, because there is nothing there to warn about.
@@ -1690,6 +1752,9 @@ menu() {
 		due=$(cards_ndue); due=${due:-0}
 
 		cls
+		# the name in block letters, on a screen with room for it above the
+		# whole menu; a short one goes straight to the menu
+		[ "${TERM_LINES:-24}" -ge 34 ] && menu_banner "$((t - p))"
 		hdr "$ME" "$_sub"
 		held_line "$h" "$t" "$p"
 		# the other two ladders, so the front door is the whole mountain and not
@@ -1703,12 +1768,12 @@ menu() {
 		fi
 		echo
 
-		_mi_grid 16
+		_mi_grid 17
 		if progress_any; then _mi c continue "where you left off"
 		else _mi c "new game" "start at level 0"; fi
 		_mi p practice  "any level by number"
 		_mi r review    "$([ "$due" -gt 0 ] && echo "$due due" || echo "weakest cards first")"
-		_mi d daily     "one hard card, same for all"
+		_mi d daily     "one card a day, from what you've beaten"
 		if [ "$unlocked" = 1 ]; then _mi g gauntlet "30s a stage, one life"
 		elif [ "$p" -eq "$t" ]; then _mi_off g gauntlet "$((t - h)) level(s) gone stale -- review"
 		else _mi_off g gauntlet "locked until every level is held"; fi
@@ -1721,6 +1786,7 @@ menu() {
 		_mi C "c track" "shift-c: lessons, written in vi"
 		[ -f "$TOOLS_DIR/learn" ] && _mi T "tools" "shift-t: scanners, crackers, a lab of your own"
 		_mi t shell     "a shell in the tree the cards use"
+		_mi k "skill map" "every command and flag, filling in"
 		_mi s stats     "what you've mastered"
 		_mi a autopsy   "your shell history vs the curriculum"
 		_mi h help      "usage and every command"
@@ -1751,6 +1817,7 @@ menu() {
 			C) c_home ;;
 			T) [ -f "$TOOLS_DIR/learn" ] && { "$SHELLBIN" "$TOOLS_DIR/learn" || :; } ;;
 			t) playground "" ;;
+			k) cls; skill_map; pause_card ;;
 			s) cls; stats; pause_card ;;
 			a) cls; autopsy; pause_card ;;
 			h|'?') cls; usage; pause_card ;;
@@ -1779,6 +1846,7 @@ case "${1:-}" in
 	-k)       shift; search "$@" ;;
 	list)     if [ -t 1 ]; then catalog; else surface; fi ;;
 	stats)    stats ;;
+	map|skills) skill_map ;;
 	selftest) selftest ;;
 	necessity) necessity ;;
 	daily)    daily; session_summary ;;
