@@ -187,7 +187,10 @@ _avail_build() {
 	[ -f "$TMP/avail.done" ] && return 0
 	local c
 	awk '/^---$/ { n[FILENAME]++; next }
-		/^ref:/ && n[FILENAME] { sub(/^ref: */, ""); print FILENAME "\t" n[FILENAME] "\t" $1; next }
+		/^ref:/ && n[FILENAME] { sub(/^ref: */, ""); print FILENAME "\t" n[FILENAME] "\t" $1
+			# soft, like a lab: graded on text where the kernel has none
+			if ($1 == "unshare" || $1 == "nsenter") print FILENAME "\t" n[FILENAME] "\t" "lab:ns"
+			next }
 		# a vi card replays its keystrokes in a real vim (lib/grade vi_line)
 		/^vifile:/ && n[FILENAME] { print FILENAME "\t" n[FILENAME] "\t" "vim"; next }
 		# a lab card needs the practice network and what its servers run on
@@ -206,6 +209,7 @@ _avail_build() {
 		case $c in
 			'') ;;
 			lab:netlab) netlab_ok || echo lab:netlab ;;
+			lab:ns) [ -e /proc/self/ns/user ] || echo lab:ns ;;
 			lab:*) has_cmd "${c#lab:}" || printf '%s\n' "$c" ;;
 			*) has_cmd "$c" || printf '%s\n' "$c" ;;
 		esac
@@ -235,9 +239,11 @@ q_ok() { q_avail "$1" | grep -qxF -- "$2"; }
 # q_needs_note ID -- the one line under a level that lost cards here.
 q_needs_note() {
 	local m c; m=$(q_missing "$1"); [ -n "$m" ] || return 0
+	# no network at all says it once, not once more per server it would run
 	case " $m " in *" lab:netlab "*) m=$(printf '%s\n' $m | grep -v '^lab:[^n]' | tr '\n' ' ') ;; esac
 	for c in $m; do case $c in
 		lab:netlab) note "graded on text here: no practice network -- $(netlab_hint)" ;;
+		lab:ns) note "graded on text here: unshare and nsenter -- this kernel has no namespaces" ;;
 		lab:*) note "graded on text here: the practice network needs ${c#lab:} -- $(pkg_hint "${c#lab:}")" ;;
 		*) note "not here: $c -- $(pkg_hint "$c")" ;;
 	esac; done
@@ -542,6 +548,8 @@ blk_load() {
 	Q_REF=$(sed -n 's/^ref: \{0,1\}//p' "$blk" | head -1)
 	Q_REFS=$(sed -n 's/^ref: \{0,1\}//p' "$blk")
 	Q_CMP=$(sed -n 's/^cmp: \{0,1\}//p' "$blk" | head -1)
+	# mask: pids -- a cmp: ref card whose output holds process ids (cmp_view)
+	Q_MASK=$(sed -n 's/^mask: \{0,1\}//p' "$blk" | head -1)
 	Q_HINT=$(sed -n 's/^hint: \{0,1\}//p' "$blk" | render_named "$seed" | head -1)
 	# what the card teaches and one worked example, for the first time it is met
 	Q_TEACH=$(sed -n 's/^teach: \{0,1\}//p' "$blk" | head -1)

@@ -805,7 +805,7 @@ st_block() {
 	# the practice network and there is none) is run-checked where it can be;
 	# here it is counted, so a green run never hides how much it did not see.
 	if { [ -n "$Q_REF" ] && ! has_cmd "${Q_REF%% *}"; } \
-	   || ! lab_ready \
+	   || ! runs_here \
 	   || { [ -n "${Q_VIFILE:-}" ] && ! has_cmd vim; }; then
 		ST_UNRUN=$((ST_UNRUN + 1)); return 0
 	fi
@@ -816,8 +816,14 @@ st_block() {
 	if [ -n "$Q_OUT" ] || [ -n "$Q_STATE" ] || [ -n "$Q_STATUS" ]; then
 		a=$(printf '%s\n' "$Q_ANSWERS" | head -1)
 		if printf '%s\n' "$a" | unsafe; then
-			echo "FAIL $lbl: graded but its own first answer is fenced as unsafe" >&2
-			bad=$((bad+1))
+			# a signal to its own processes, here with no wall to keep it to
+			# them: asked and graded on text, never run. counted, not failed
+			if printf '%s\n' "$a" | UNSAFE_SIG=1 unsafe; then
+				echo "FAIL $lbl: graded but its own first answer is fenced as unsafe" >&2
+				bad=$((bad+1))
+			else
+				ST_UNRUN=$((ST_UNRUN + 1)); return 0
+			fi
 		fi
 		printf '%s\n' "$Q_ANSWERS" | while IFS= read -r a; do
 			[ -n "$a" ] || continue
@@ -862,7 +868,7 @@ st_block() {
 		# shell's warning about it is not a failure, so it is kept quiet
 		{ got=$(run_answer "$a"); } 2>/dev/null; rc=$?; SANDBOX_DIRTY=1
 		{ got2=$(run_answer "$a"); } 2>/dev/null; rc2=$?
-		[ "$got2" = "$got" ] \
+		[ "$(cmp_view "$got2")" = "$(cmp_view "$got")" ] \
 		  || { echo "FAIL $lbl: cmp:ref but '$a' is not deterministic$(cr_why "$rc" "$rc2" "$got" "$got2")" >&2; bad=$((bad+1)); }
 		# a reference that prints nothing compares "" to "" -- so every silent
 		# answer that clears the fence and the ref: gate passes, and cmp: ref
@@ -889,7 +895,7 @@ st_block() {
 			[ -n "$a" ] || continue
 			a=$(printf '%s\n' "$a" | spaced)
 			{ got2=$(run_answer "$a"); } 2>/dev/null; rc2=$?
-			[ "$got2" = "$got" ] \
+			[ "$(cmp_view "$got2")" = "$(cmp_view "$got")" ] \
 			  || echo "FAIL $lbl: cmp:ref but '$a' prints something else$(cr_why "$rc" "$rc2" "$got" "$got2")"
 		done > "$TMP/cr.$$" 2>&1
 		if [ -s "$TMP/cr.$$" ]; then cat "$TMP/cr.$$" >&2; bad=$((bad + $(grep -c . "$TMP/cr.$$"))); fi

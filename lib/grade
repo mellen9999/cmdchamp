@@ -181,8 +181,11 @@ norm() { spaced | uncat | spaced; }
 # what it buys is a fast, explained "no" for the shapes a learner types by
 # accident. the wall is the privilege drop in fixtures: on a root-only machine the
 # answer runs as nobody, and file permissions do the refusing.
+# a signal can reach only the answer's own processes when the wall gives it
+# its own pid namespace (bwrap) or its own uid (nobody: it can signal nothing
+# it did not start). UNSAFE_SIG=1 asks as if one of those were up.
 unsafe() {
-	awk -v lab="${Q_LAB:-}" -v pidns="$([ "${WALL_KIND:-}" = bwrap ] && echo 1)" '
+	awk -v lab="${Q_LAB:-}" -v pidns="$(case "${UNSAFE_SIG:-}${WALL_KIND:-}" in 1*|bwrap|nobody) echo 1 ;; esac)" '
 		BEGIN {
 			split("rm mv cp ln chmod chown tee touch mkdir rmdir dd shred truncate", w, " ")
 			for (i in w) writer[w[i]] = 1
@@ -204,8 +207,8 @@ unsafe() {
 			for (i in d) devtool[d[i]] = 1
 			# signal senders reach live processes; only their -l listing form
 			# (read-only: names and numbers) may run -- unless the wall gives
-			# the answer its own pid namespace (pidns), where the only
-			# processes it can signal are its own
+			# the answer its own pid namespace or its own uid (pidns, above),
+			# where the only processes it can signal are its own
 			if (!pidns) {
 				split("kill pkill killall", s, " ")
 				for (i in s) sig[s[i]] = 1
@@ -379,7 +382,7 @@ ran_show() {
 	[ -n "${Q_OUT:-}${Q_STATE:-}${Q_STATUS:-}" ] || [ "${Q_CMP:-}" = ref ] || return 0
 	if [ "${RAN_HAVE:-0}" != 1 ]; then
 		printf '%s\n' "$1" | unsafe && return 0
-		lab_ready || return 0
+		runs_here || return 0
 		sandbox_reset || return 0
 		RAN_OUT=$(run_answer "$(printf '%s\n' "$1" | spaced)" 2>/dev/null); SANDBOX_DIRTY=1
 	fi
@@ -558,9 +561,9 @@ correct() {
 	# requirement they had no way to read.
 	[ -n "${Q_OUT:-}" ] || [ -n "${Q_STATE:-}" ] || [ -n "${Q_STATUS:-}" ] \
 		|| [ "${Q_CMP:-}" = ref ] || return 1
-	# a lab card where the practice network cannot run is graded on its
-	# listed forms alone: asked all the same, never run against nothing
-	lab_ready || return 1
+	# a card this machine cannot run (no practice network, no namespaces) is
+	# graded on its listed forms alone: asked all the same, never run
+	runs_here || return 1
 	# build the tree if this process has not yet. this used to test a flag
 	# only selftest ever set, so in a real session tier 2 never ran: every
 	# unlisted-but-correct answer was wrong until the coach happened to build
@@ -596,7 +599,19 @@ correct() {
 	# same seeded tree closes that: only the right computation prints it.
 	if [ "${Q_CMP:-}" = ref ]; then
 		_want=$(run_answer "$(printf '%s\n' "$Q_ANSWERS" | head -1 | spaced)"); SANDBOX_DIRTY=1
-		[ "$_got" = "$_want" ] || return 1
+		[ "$(cmp_view "$_got")" = "$(cmp_view "$_want")" ] || return 1
 	fi
 	return 0
+}
+
+# cmp_view OUT -- what cmp: ref compares. a card marked `mask: pids` prints
+# process ids, and those repeat run to run only inside the wall's own pid
+# namespace (bwrap). anywhere else every number is masked, so the two runs
+# are held to the same lines and not to the ids the kernel handed out.
+cmp_view() {
+	case " ${Q_MASK:-} :${WALL_KIND:-}" in
+		*" pids "*:bwrap) printf '%s\n' "$1" ;;
+		*" pids "*) printf '%s\n' "$1" | sed 's/[0-9][0-9]*/N/g' ;;
+		*) printf '%s\n' "$1" ;;
+	esac
 }
