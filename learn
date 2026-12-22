@@ -575,6 +575,8 @@ q_load() {
 # the tools track: its own driver beside the corpus (or where LEARN_TOOLS
 # says, for a machine that keeps it apart), on the same engine and libs.
 TOOLS_DIR=${LEARN_TOOLS:-$ROOT/tools}
+# the tools school's beaten levels, from its own state dir
+TOOLS_PASSED="${XDG_STATE_HOME:-$HOME/.local/state}/arsenal-learn/passed"
 school_tools() {
 	[ -f "$TOOLS_DIR/learn" ] && exec "$SHELLBIN" "$TOOLS_DIR/learn" "$@"
 	no "the tools track is not installed here"
@@ -1195,25 +1197,43 @@ daily() {
 	# drawn from the levels you have beaten -- a card you were never taught is
 	# a guess, not a test -- and before the first boss, from the level you are on
 	level_ids | while read -r _d; do level_is_passed "$_d" && echo "$_d"; done > "$TMP/daily.pool"
+	# the one daily: the tools track's beaten levels are in the draw too, so
+	# there is one card a day and one streak, not one per track
+	if [ -f "$TOOLS_DIR/learn" ] && [ -s "$TOOLS_PASSED" ]; then
+		while read -r _d; do
+			[ -f "$TOOLS_DIR/levels/$_d" ] && echo "tools/$_d"
+		done < "$TOOLS_PASSED" >> "$TMP/daily.pool"
+	fi
 	[ -s "$TMP/daily.pool" ] || resume_target > "$TMP/daily.pool" || level_ids | head -1 > "$TMP/daily.pool"
 	nl=$(grep -c . "$TMP/daily.pool")
 	# seeded by the day and drawn in THIS shell: a subshell re-seeds RANDOM
 	# from its own pid, and the card would change every time you opened it
 	RANDOM=$(( $(date +%s 2>/dev/null || echo 0) / 86400 ))
 	rnd "$nl"; lvl=$(sed -n "$((REPLY + 1))p" "$TMP/daily.pool")
-	nq=$(level_nq "$lvl")
-	[ "$nq" -gt 0 ] || { no "no daily today: level $lvl has no questions."; return 1; }
-	rnd "$nq"; idx=$(q_avail "$lvl" | sed -n "$((REPLY + 1))p")
-	BOSS_LIMIT=$(boss_limit "$lvl")   # the clock that level's own boss runs
-	cls
-	hdr "daily" "$day"
-	note "one card from what you have beaten. $(boss_limit "$lvl")s on the clock. no hints."
-	pause_card || return 0
-	cls
-	statusbar "daily" "$day  no hints  quit: leave" 1 1 ""
-	MODE=boss
-	ask "$lvl" "$idx"; rc=$?
-	MODE=learn
+	case "$lvl" in
+	tools/*)
+		cls
+		hdr "daily" "$day"
+		note "one card from what you have beaten -- today it is a tools card. no hints."
+		pause_card || return 0
+		rnd 32768
+		"$SHELLBIN" "$TOOLS_DIR/learn" daily-card "${lvl#tools/}" "$REPLY"; rc=$?
+		[ "$rc" -le 2 ] || rc=1 ;;
+	*)
+		nq=$(level_nq "$lvl")
+		[ "$nq" -gt 0 ] || { no "no daily today: level $lvl has no questions."; return 1; }
+		rnd "$nq"; idx=$(q_avail "$lvl" | sed -n "$((REPLY + 1))p")
+		BOSS_LIMIT=$(boss_limit "$lvl")   # the clock that level's own boss runs
+		cls
+		hdr "daily" "$day"
+		note "one card from what you have beaten. $(boss_limit "$lvl")s on the clock. no hints."
+		pause_card || return 0
+		cls
+		statusbar "daily" "$day  no hints  quit: leave" 1 1 ""
+		MODE=boss
+		ask "$lvl" "$idx"; rc=$?
+		MODE=learn ;;
+	esac
 	[ "$rc" = 2 ] && return 0
 	# a persistent day-streak: the daily is once a day by construction, so a
 	# streak means showing up and getting it right on consecutive UTC days. the
@@ -1285,7 +1305,7 @@ tools_count() {
 	an=$(printf '%s\n' "$list" | grep -c .); [ "${an:-0}" -gt 0 ] || return 1
 	am=$(printf '%s\n' "$list" | awk 'NR == FNR { m[$0] = 1; next }
 		($0 in m) { c++ } END { print c + 0 }' \
-		- "${XDG_STATE_HOME:-$HOME/.local/state}/arsenal-learn/passed" 2>/dev/null)
+		- "$TOOLS_PASSED" 2>/dev/null)
 	printf '%s %s\n' "${am:-0}" "$an"
 }
 

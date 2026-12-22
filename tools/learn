@@ -985,6 +985,29 @@ review() {
 # daily -- one card a day from the levels you have beaten (before the first
 # boss, from the level you are on), under boss rules: no hints, the clock.
 # keeps the day-streak ledger. like review it stages the jail itself.
+# one_daily -- the game's one daily, which lives with the shell track; this
+# school's own is only for a tree that ships it without the shell
+one_daily() {
+	if [ -f "$AROOT/../learn" ]; then "$SHELLBIN" "$AROOT/../learn" daily; else daily; fi
+}
+
+# daily_card LEVEL SEED -- one card of LEVEL, drawn by SEED, under the level's
+# boss clock and no hints; the status is ask's. the caller keeps the streak.
+daily_card() {
+	local lvl=$1 nq idx day
+	[ -f "$LEVELS/$lvl" ] || return 1
+	day=$(date -u +%Y-%m-%d 2>/dev/null || echo today)
+	RANDOM=$2
+	nq=$(level_nq "$lvl"); [ "$nq" -gt 0 ] || return 1
+	rnd "$nq"; idx=$((REPLY + 1))
+	BOSS_LIMIT=$(boss_limit "$lvl")
+	level_jail "$lvl"
+	cls
+	statusbar "daily" "$day  tools  no hints" 1 1 ""
+	MODE=boss
+	ask "$lvl" "$idx"
+}
+
 daily() {
 	local day nl lvl nq idx rc _d
 	# label and seed agree on "today": date +%s is UTC seconds regardless of TZ
@@ -1516,7 +1539,7 @@ menu() {
 			# here, or the menu redraws over it and r reads as a dead key.
 			r) if [ -s "$CARDS" ]; then cls; review 20
 			   else note "no cards yet -- answer some levels first"; pause_card; fi ;;
-			d) daily || pause_card ;;
+			d) one_daily || pause_card ;;
 			f) cls; printf '  %swhich tool?%s ' "$W" "$N"
 			   IFS= read -r k 2>/dev/null || continue
 			   [ -n "$k" ] && { cls; show_ref "$k"; pause_card; } ;;
@@ -1582,7 +1605,10 @@ main() {
 		          level_field "$lvl" brief | say; exit 0 ;;
 		stats)    stats_report; exit 0 ;;
 		review)   shift; review "${1:-20}"; exit $? ;;
-		daily)    daily; exit $? ;;
+		# one daily for the whole game: the shell's draws from both tracks
+		# and keeps the one streak. daily-card is its hook into this one.
+		daily)    one_daily; exit $? ;;
+		daily-card) shift; daily_card "${1:-}" "${2:-0}"; exit $? ;;
 		reset)    shift
 		          # never on a slip of the finger: it is one letter from `review`.
 		          if [ "${1:-}" = --yes ]; then k=y
