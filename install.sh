@@ -13,6 +13,34 @@ set -eu
 src=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 [ -f "$src/learn" ] && [ -d "$src/levels" ] || { echo "install: run this from the cmdchamp clone" >&2; exit 1; }
 
+. "$src/lib/host"
+ROOT=$src
+
+# what it cannot run without: no sandbox library, no compiler, no editor (those
+# are optional, below) -- just a shell that can read one key with a timeout, and
+# the three tools install itself leans on. say what is missing, with the exact
+# line that gets it, before touching anything.
+[ "$(uname -s 2>/dev/null)" = Darwin ] && {
+	echo "install: macos is not supported: its bash 3.2 and BSD tools break the engine (see README)" >&2; exit 1; }
+need=""; pk=""
+for c in awk sed tar; do
+	command -v "$c" >/dev/null 2>&1 || { need="$need $c"; pk="$pk $(pkg_of "$c")"; }
+done
+if command -v bash >/dev/null 2>&1; then
+	# bash older than 4 has no fractional read -t, which the keyboard needs
+	if bash -c 'read -t 0.1 -n 1 _k </dev/null' 2>&1 | grep -q 'invalid timeout'; then
+		command -v busybox >/dev/null 2>&1 || { need="$need bash>=4"; pk="$pk bash"; }
+	fi
+elif ! command -v busybox >/dev/null 2>&1; then
+	need="$need bash"; pk="$pk bash"
+fi
+if [ -n "$need" ]; then
+	echo "install: missing:$need" >&2
+	if [ -n "$HOST_INST" ]; then echo "  $HOST_INST$pk" >&2
+	else echo "  install the packages that have them:$pk" >&2; fi
+	exit 1
+fi
+
 # the corpus has a folder of its own: the one above it is where cmdchamp 1
 # kept its profile, and that is read once (lib/import), never written
 share="${XDG_DATA_HOME:-$HOME/.local/share}/cmdchamp/game"
@@ -61,8 +89,14 @@ for c in bwrap cc vi; do
 	printf '  %-6s %s\n         %s\n' "$c" "$why" "$(pkg_hint "$c")"
 	miss=1
 done
-case ":$PATH:" in *":$bindir:"*) ;; *)
-	echo "install: $bindir is not on your PATH. add it:"
-	echo "  echo 'export PATH=\"$bindir:\$PATH\"' >> ~/.bashrc" ;;
+# the command to run: bare when the launcher's folder is on PATH, else the
+# path to it, with the line that fixes PATH for good
+case ":$PATH:" in
+	*":$bindir:"*) run=cmdchamp ;;
+	*)
+		run=$bindir/cmdchamp
+		echo "install: $bindir is not on your PATH. for this terminal, and then every one:"
+		echo "  export PATH=\"$bindir:\$PATH\""
+		echo "  echo 'export PATH=\"$bindir:\$PATH\"' >> ~/.bashrc" ;;
 esac
-echo "start: cmdchamp"
+echo "run it:  $run"
