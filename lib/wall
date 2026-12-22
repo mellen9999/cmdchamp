@@ -102,6 +102,14 @@ walled() {
 	local _d=$1 _t=$2 _s=$3
 	shift 3
 	# shellcheck disable=SC2016,SC2086
+	# the tree is a plain one: 022, whatever this login's own umask is (a
+	# system that keeps 077 for its own files made chmod +x read 711)
+	_s="umask 022
+$_s"
+	# with no wall, a tmux the run starts is a server of its own, in the tree:
+	# never the one learn itself may be running in (bwrap and nobody have
+	# their own /tmp)
+	[ "$WALL_KIND" != none ] || { unset TMUX; TMUX_TMPDIR=${TMPDIR:-/tmp}; export TMUX_TMPDIR; }
 	if [ -n "$WALL_PG" ]; then
 		$_d setsid "$SHELLBIN" -c \
 			'f=$1 t=$2; shift 2; timeout $f "$t" "$0" "$@"; r=$?; trap "" TERM; kill -TERM 0 2>/dev/null; exit $r' \
@@ -162,6 +170,7 @@ runs_here() {
 	# behind nobody, whose table is the run's and root's, the pids masked;
 	# with no wall at all it would list every process the player has running
 	case "${Q_NEEDS:-}" in *wall*) [ "$WALL_KIND" = bwrap ] || return 1 ;; esac
+	case "${Q_NEEDS:-}" in *exec*) tree_exec || return 1 ;; esac
 	case "${Q_MASK:-}" in *pids*) [ "$WALL_KIND" != none ] || return 1 ;; esac
 	[ -n "${Q_LAB:-}" ] || return 0
 	netlab_ok || return 1
@@ -170,6 +179,19 @@ runs_here() {
 	case " $Q_LAB " in *" ssh "*) { has_cmd sshd && has_cmd ssh-keygen; } || return 1 ;; esac
 }
 # netlab_hint -- what to do on a machine where it cannot run
+# tree_exec -- can a program written into the tree run? not where the tree's
+# filesystem is mounted noexec (xos keeps /tmp so): a card or a fight marked
+# `needs: exec` is graded on text there. asked once a session.
+tree_exec() {
+	[ -f "$TMP/.exec.ok" ] && return 0
+	[ -f "$TMP/.exec.no" ] && return 1
+	local p="${SANDBOX%/*}/.learn-exec.$$" r=1
+	printf '#!/bin/sh\nexit 0\n' > "$p" 2>/dev/null && chmod 700 "$p" && "$p" 2>/dev/null && r=0
+	rm -f "$p"
+	if [ "$r" -eq 0 ]; then : > "$TMP/.exec.ok"; else : > "$TMP/.exec.no"; fi
+	return "$r"
+}
+
 # wall_hint -- why there is no bwrap wall here
 wall_hint() {
 	[ -e /proc/self/ns/pid ] || { echo "this kernel has no namespaces"; return; }

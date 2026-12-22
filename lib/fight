@@ -20,7 +20,12 @@
 # it all happens inside the wall like every answer: the damage is to the
 # sandbox and nothing else, and the fix can reach nothing else either.
 
-fight_has() { [ -n "$(level_field "$1" fixed)" ]; }
+fight_has() { [ -n "$(level_field "$1" fixed)" ] && ! fight_lost "$1"; }
+# fight_lost ID -- the level has a fight this machine cannot hold: one that
+# runs a program from the tree (needs: exec), where the tree is noexec
+fight_lost() {
+	case "$(level_field "$1" needs)" in *exec*) ! tree_exec ;; *) return 1 ;; esac
+}
 
 # fight_load ID -- F_TEXT F_BREAK F_FIXED F_SOLVE F_CLOCK, rendered on one roll
 fight_load() {
@@ -51,15 +56,20 @@ fight_break() {
 
 # fight_run LINE -- one line, run in the tree where the last one left off.
 # where it ends up is written back, and only kept while it is inside the tree.
+# it goes back on fd 3, opened here: behind nobody the line cannot open a
+# file in $TMP, which is not its own. a line the clock cut off says nothing
+# and the place it started from stands.
 fight_run() {
-	local cwd
+	local cwd rc
 	cwd=$(cat "$TMP/fight.cwd" 2>/dev/null)
 	case "$cwd" in "$SANDBOX"|"$SANDBOX"/*) ;; *) cwd=$SANDBOX ;; esac
 	( cd "$SANDBOX" || exit 1
 	  # shellcheck disable=SC2016
 	  HOME="$SANDBOX" TMPDIR="$SANDBOX" walled "$DROP" 10 \
-		'cd "$1" 2>/dev/null || cd "$4"; eval "$2"; _r=$?; pwd > "$3"; exit $_r' \
-		_ "$cwd" "$1" "$TMP/fight.cwd" "$SANDBOX" </dev/null 2>&1 )
+		'cd "$1" 2>/dev/null || cd "$3"; eval "$2"; _r=$?; pwd >&3; exit $_r' \
+		_ "$cwd" "$1" "$SANDBOX" </dev/null 3> "$TMP/fight.cwd.new" 2>&1 ); rc=$?
+	[ -s "$TMP/fight.cwd.new" ] && mv -f "$TMP/fight.cwd.new" "$TMP/fight.cwd"
+	return "$rc"
 }
 
 # F_LAST is what the last line printed, for said: -- a fight that is won by

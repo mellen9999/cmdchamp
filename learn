@@ -40,6 +40,8 @@ fi
 # exported: a mission's answer reads the corpus through it, wherever it lives
 export LEARN_ROOT="$ROOT"
 REF="$ROOT/ref"
+# commands the login shell defines for itself, where a system names them (has_cmd)
+LEARN_VERBS=$(grep -v '^[[:space:]]*#' "$ROOT/verbs" 2>/dev/null | tr '\n' ' ')
 LEVELS="$ROOT/levels"
 VS="$ROOT/vs"
 SHELLBIN="${LEARN_SH:-/bin/sh}"
@@ -194,7 +196,8 @@ _avail_build() {
 		# a vi card replays its keystrokes in a real vim (lib/grade vi_line)
 		/^vifile:/ && n[FILENAME] { print FILENAME "\t" n[FILENAME] "\t" "vim"; next }
 		# a card that needs a wall of its own, or lists processes: soft too
-		/^needs:.*wall/ && n[FILENAME] { print FILENAME "\t" n[FILENAME] "\t" "lab:wall"; next }
+		/^needs:/ && n[FILENAME] { k = FILENAME "\t" n[FILENAME] "\t"
+			if ($0 ~ /wall/) print k "lab:wall"; if ($0 ~ /exec/) print k "lab:exec"; next }
 		/^mask:.*pids/ && n[FILENAME] { print FILENAME "\t" n[FILENAME] "\t" "lab:procs"; next }
 		# a lab card needs the practice network and what its servers run on.
 		# those are soft: without them the card is graded on text, not hidden
@@ -213,6 +216,7 @@ _avail_build() {
 			lab:netlab) netlab_ok || echo lab:netlab ;;
 			lab:ns) [ -e /proc/self/ns/user ] || echo lab:ns ;;
 			lab:wall) [ "$WALL_KIND" = bwrap ] || echo lab:wall ;;
+			lab:exec) tree_exec || echo lab:exec ;;
 			lab:procs) [ "$WALL_KIND" != none ] || echo lab:procs ;;
 			lab:*) has_cmd "${c#lab:}" || printf '%s\n' "$c" ;;
 			*) has_cmd "$c" || printf '%s\n' "$c" ;;
@@ -242,14 +246,17 @@ q_missing() { _avail_build; sort -u "$(_avail_key "$(level_path "$1")").miss" 2>
 q_ok() { q_avail "$1" | grep -qxF -- "$2"; }
 # q_needs_note ID -- the one line under a level that lost cards here.
 q_needs_note() {
-	local m c; m=$(q_missing "$1"); [ -n "$m" ] || return 0
+	local m c
+	fight_lost "$1" && note "the boss is cards here: its fight runs a file in the tree, and it is noexec"
+	m=$(q_missing "$1"); [ -n "$m" ] || return 0
 	# no network at all says it once, not once more per server it would run
-	case " $m " in *" lab:netlab "*) m=$(printf '%s\n' $m | grep -v '^lab:[^n]' | tr '\n' ' ') ;; esac
+	case " $m " in *" lab:netlab "*) m=$(printf '%s\n' $m | grep -vxE 'lab:(python3|openssl|sshd|ssh-keygen)' | tr '\n' ' ') ;; esac
 	for c in $m; do case $c in
 		lab:netlab) note "graded on text here: no practice network -- $(netlab_hint)" ;;
 		lab:ns) note "graded on text here: unshare and nsenter -- this kernel has no namespaces" ;;
 		lab:wall) note "graded on text here: cards that need a wall of their own -- $(wall_hint)" ;;
 		lab:procs) note "graded on text here: cards that list processes -- $(wall_hint)" ;;
+		lab:exec) note "graded on text here: cards that run a file in the tree -- it is noexec" ;;
 		lab:*) note "graded on text here: the practice network needs ${c#lab:} -- $(pkg_hint "${c#lab:}")" ;;
 		*) note "not here: $c -- $(pkg_hint "$c")" ;;
 	esac; done
