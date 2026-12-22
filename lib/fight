@@ -44,13 +44,17 @@ fight_load() {
 
 # fight_break -- a fresh tree, then the damage. the boss's own lines run in
 # the wall too: a corpus line is trusted, but it is run where a typo in one
-# could only ever hurt the sandbox.
+# could only ever hurt the sandbox. where they leave you is where the fight
+# starts, handed back on fd 3 as fight_run does.
 fight_break() {
 	sandbox_build || return 1
 	SANDBOX_DIRTY=1
 	printf '%s\n' "$SANDBOX" > "$TMP/fight.cwd"
 	( cd "$SANDBOX" || exit 1
-	  HOME="$SANDBOX" TMPDIR="$SANDBOX" walled "$DROP" 10 "$F_BREAK" </dev/null >/dev/null 2>&1 )
+	  # shellcheck disable=SC2016
+	  HOME="$SANDBOX" TMPDIR="$SANDBOX" walled "$DROP" 10 'eval "$1"; pwd >&3' _ "$F_BREAK" \
+		</dev/null 3> "$TMP/fight.pwd" >/dev/null 2>&1 )
+	[ -s "$TMP/fight.pwd" ] && mv -f "$TMP/fight.pwd" "$TMP/fight.cwd"
 	return 0
 }
 
@@ -67,8 +71,8 @@ fight_run() {
 	  # shellcheck disable=SC2016
 	  HOME="$SANDBOX" TMPDIR="$SANDBOX" walled "$DROP" 10 \
 		'cd "$1" 2>/dev/null || cd "$3"; eval "$2"; _r=$?; pwd >&3; exit $_r' \
-		_ "$cwd" "$1" "$SANDBOX" </dev/null 3> "$TMP/fight.cwd.new" 2>&1 ); rc=$?
-	[ -s "$TMP/fight.cwd.new" ] && mv -f "$TMP/fight.cwd.new" "$TMP/fight.cwd"
+		_ "$cwd" "$1" "$SANDBOX" </dev/null 3> "$TMP/fight.pwd" 2>&1 ); rc=$?
+	[ -s "$TMP/fight.pwd" ] && mv -f "$TMP/fight.pwd" "$TMP/fight.cwd"
 	return "$rc"
 }
 
