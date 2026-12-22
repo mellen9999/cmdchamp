@@ -35,7 +35,8 @@ brief: splits an address into 4 numbers.
 ---
 q: new machine -- %show% every interface's addresses, with `ip`
 a: ip addr
-out: inet [0-9]
+lab: net
+out: inet 10\.0\.0\.42/24
 ref: ip
 teach: ip
 hint: ip addr with no filter lists every interface and its addresses
@@ -57,88 +58,124 @@ hint: -o (oneline) puts each address on its own line for easy parsing
 ---
 q: too many ipv6 lines -- %show% every interface's ipv4 addresses, with `ip`
 a: ip -4 addr
-why: live-hw
+lab: net
+out: inet 10\.0\.0\.42/24
+state: omits:inet6
 ref: ip
 teach: ip
 hint: -4 filters ip's output down to ipv4 only
+
 ---
 q: just plugged in the cable -- %show% every interface and its state, with `ip`
 a: ip link
-why: live-hw
+lab: net
+out: ^[0-9]+: eth0
 ref: ip
 teach: ip
 hint: ip link shows interfaces themselves, not the addresses on them
+
 ---
 q: {bring the interface @iface@ `up` with `ip`|bring @iface@ `up` with `ip`|`set` @iface@ `up` with `ip`}
 a: ip link set @iface@ up
-why: live-hw
+lab: net if=@iface@
+pre: ip link set @iface@ down; trap 'ip -o link show @iface@' EXIT
+out: state UP
 ref: ip
 teach: ip
 hint: ip link set IFACE up/down toggles an interface's state
+
 ---
 q: {bring @iface@ back `down` with `ip`|bring @iface@ `down` with `ip`|`set` @iface@ `down` with `ip`}
 a: ip link set @iface@ down
-why: live-hw
+lab: net if=@iface@
+pre: trap 'ip -o link show @iface@' EXIT
+out: state DOWN
 ref: ip
 teach: ip
 hint: ip link set IFACE down is the mirror of ip link set IFACE up
+
 ---
 q: {no dhcp -- give @iface@ the address @ip@ with a 24 bit netmask|assign @iface@ the address @ip@ with a ``/24`` netmask|`add` the address @ip@/24 to @iface@}
 a: ip addr add @ip@/24 dev @iface@
-why: live-hw
+lab: net if=@iface@
+pre: trap 'ip -o -4 addr show dev @iface@' EXIT
+out: inet @ip@/24
 ref: ip
 teach: ip
 hint: addr add takes address/prefixlen, and dev to say where
+
 ---
 q: {take @ip@/24 off @iface@ again|remove @ip@/24 from @iface@|delete @ip@/24, which you just added to @iface@}
 a: ip addr del @ip@/24 dev @iface@
-why: live-hw
+lab: net if=@iface@
+pre: ip addr add @ip@/24 dev @iface@; trap 'ip -o -4 addr show dev @iface@' EXIT
+out: inet 10\.0\.0\.42/24
+state: omits:inet @ip@/24
 ref: ip
 teach: ip
 hint: ip addr del ADDR/PREFIX dev IFACE mirrors addr add
+
 ---
 q: %show% the routing table, with `ip`
 a: ip route
-why: live-hw
+lab: net
+out: ^default via 10\.0\.0\.1
 ref: ip
 teach: ip
 hint: ip route with no filter lists the whole table
+
 ---
 q: is a gateway even configured -- %show% only the ``default`` `route`
 a: ip route show default
-why: live-hw
+lab: net
+out: ^default via 10\.0\.0\.1
+state: omits:10\.0\.0\.0/24
 ref: ip
 teach: ip
 hint: show default filters the route table to just the default route
+
 ---
 q: {`add` a ``default`` `route` ``via`` @ip@|set @ip@ as the ``default`` `route`|make @ip@ the gateway for the ``default`` `route`}
 a: ip route add default via @ip@
-why: live-hw
+lab: net
+pre: ip route del default; ip route add @ip@ dev eth0 2>/dev/null; trap 'ip route show default' EXIT
+out: ^default via @ip@
 ref: ip
 teach: ip
 hint: route add default via sets where traffic with no other match goes
+
 ---
 q: {delete the ``default`` `route` with `ip`|remove the ``default`` `route` with `ip`|take the ``default`` `route` out with `ip`}
 a: ip route del default
-why: live-hw
+lab: net
+pre: trap 'echo after; ip route' EXIT
+out: ^after$
+state: omits:^default
 ref: ip
 teach: ip
 hint: route del default is the mirror of add
+
 ---
 q: who's been talking here -- %show% the arp neighbour table with `ip`
 a: ip neigh
-why: live-hw
+lab: net
+pre: ping -c 1 -W 1 10.0.0.1 >/dev/null 2>&1
+out: ^10\.0\.0\.1 dev eth0 lladdr
 ref: ip
 teach: ip
 hint: ip neigh is ip's own view of the arp table
+
 ---
 q: %show% only the neighbours seen through @iface@, with `ip`
 a: ip neigh show dev @iface@
 eg: ip neigh show dev vlan10
-why: live-hw
+lab: net if=@iface@
+pre: ping -c 1 -W 1 10.0.0.1 >/dev/null 2>&1
+out: ^10\.0\.0\.1 (dev @iface@ )?lladdr
 ref: ip
 teach: ip
 hint: show dev NAME filters the neighbour table to one interface
+
 ---
 q: scripting -- %show% just the interface names, one per line, with `ip`
 a: ip -o link | cut -d: -f2
@@ -149,7 +186,8 @@ hint: -o lines them up so cut can grab just the name field
 ---
 q: %show% interfaces the old way
 a: ifconfig
-out: ^lo[: ]
+lab: net
+out: inet (addr:)?10\.0\.0\.42
 ref: ifconfig
 teach: ifconfig
 hint: older machines only: ifconfig with no arguments lists every interface -- ip addr is what you reach for first
@@ -159,9 +197,11 @@ a: route -n
 eg: route -n | grep '^0.0.0.0'
 lab: net
 out: ^0\.0\.0\.0[[:space:]]+10\.0\.0\.1
+state: omits:gateway
 ref: route
 teach: route -n
 hint: -n skips dns lookups on every address in the table
+
 ---
 setup: an old entry for @ip@ is stuck in the neighbour table
 q: {the mac for @ip@ changed -- drop its stale ``neigh`` entry on ``dev`` @iface@, then show the rest, with `ip`|remove @ip@'s ``neigh`` entry on ``dev`` @iface@, then show the table, with `ip`|delete the ``neigh`` entry for @ip@ on ``dev`` @iface@ and list what is left, with `ip`}
