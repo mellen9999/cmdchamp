@@ -804,27 +804,30 @@ st_block() {
 	# a card this machine cannot run (its command is not installed, or it needs
 	# the practice network and there is none) is run-checked where it can be;
 	# here it is counted, so a green run never hides how much it did not see.
-	if { [ -n "$Q_REF" ] && ! has_cmd "${Q_REF%% *}"; } \
+	if ! refs_here \
 	   || ! runs_here \
 	   || { [ -n "${Q_VIFILE:-}" ] && ! has_cmd vim; }; then
 		ST_UNRUN=$((ST_UNRUN + 1)); return 0
 	fi
+	# a graded card's first answer is its own and must not be fenced; a cmp:
+	# ref card's is the reference correct() runs, trusted as corpus. either
+	# way a signal to its own processes, here with no wall to keep it to
+	# them, is asked and graded on text, never run: counted, not failed. a
+	# fenced alternate is never run either.
+	if [ -n "$Q_OUT$Q_STATE$Q_STATUS" ] || [ "${Q_CMP:-}" = ref ]; then
+		a=$(printf '%s\n' "$Q_ANSWERS" | head -1)
+		if ! printf '%s\n' "$a" | unsafe; then :
+		elif ! printf '%s\n' "$a" | UNSAFE_SIG=1 unsafe; then
+			ST_UNRUN=$((ST_UNRUN + 1)); return 0
+		elif [ -n "$Q_OUT$Q_STATE$Q_STATUS" ]; then
+			echo "FAIL $lbl: graded but its own first answer is fenced as unsafe" >&2
+			bad=$((bad+1))
+		fi
+	fi
 	# every listed answer, not just the first: an alternate is a promise that
 	# typing it counts, and one the grader turns down is a right answer marked
-	# wrong. the first is the card's own and must not be fenced; a fenced
-	# alternate is never run.
-	if [ -n "$Q_OUT" ] || [ -n "$Q_STATE" ] || [ -n "$Q_STATUS" ]; then
-		a=$(printf '%s\n' "$Q_ANSWERS" | head -1)
-		if printf '%s\n' "$a" | unsafe; then
-			# a signal to its own processes, here with no wall to keep it to
-			# them: asked and graded on text, never run. counted, not failed
-			if printf '%s\n' "$a" | UNSAFE_SIG=1 unsafe; then
-				echo "FAIL $lbl: graded but its own first answer is fenced as unsafe" >&2
-				bad=$((bad+1))
-			else
-				ST_UNRUN=$((ST_UNRUN + 1)); return 0
-			fi
-		fi
+	# wrong.
+	if [ -n "$Q_OUT$Q_STATE$Q_STATUS" ]; then
 		printf '%s\n' "$Q_ANSWERS" | while IFS= read -r a; do
 			[ -n "$a" ] || continue
 			! printf '%s\n' "$a" | unsafe || continue
@@ -893,6 +896,7 @@ st_block() {
 		SANDBOX_DIRTY=1
 		printf '%s\n' "$Q_ANSWERS" | while IFS= read -r a; do
 			[ -n "$a" ] || continue
+			! printf '%s\n' "$a" | unsafe || continue
 			a=$(printf '%s\n' "$a" | spaced)
 			{ got2=$(run_answer "$a"); } 2>/dev/null; rc2=$?
 			[ "$(cmp_view "$got2")" = "$(cmp_view "$got")" ] \

@@ -336,8 +336,7 @@ $1" ;; esac
 	fi
 	( cd "$SANDBOX" 2>/dev/null || exit 1
 	  # a wrong answer that blocks on stdin would hang the lesson
-	  # shellcheck disable=SC2086
-	  HOME="$SANDBOX" TMPDIR="$SANDBOX" timeout "$_to" $_drop "$SHELLBIN" -c "$1" </dev/null 2>&1 )
+	  HOME="$SANDBOX" TMPDIR="$SANDBOX" walled "$_drop" "$_to" "$1" </dev/null 2>&1 )
 }
 
 # ---- the verdict ----------------------------------------------------------
@@ -518,9 +517,8 @@ check_state() {
 		          || [ "$(cat "$TMP/fight.cwd" 2>/dev/null)" = "$SANDBOX/${1#here:}" ] ;;
 		said:*)   [ "${2:-}" = "${1#said:}" ] ;;
 		prints:*) _r=${1#prints:}; _p=${_r%%:*}; _e=${_r#*:}
-		          # shellcheck disable=SC2086
 		          [ "$( cd "$SANDBOX" && HOME="$SANDBOX" TMPDIR="$SANDBOX" \
-		                timeout 5 $DROP "$SHELLBIN" -c "$_p" </dev/null 2>&1 )" = "$_e" ] ;;
+		                walled "$DROP" 5 "$_p" </dev/null 2>&1 )" = "$_e" ] ;;
 		*)        return 1 ;;
 	esac
 }
@@ -598,6 +596,10 @@ correct() {
 	# the wanted output by running the question's own first answer against the
 	# same seeded tree closes that: only the right computation prints it.
 	if [ "${Q_CMP:-}" = ref ]; then
+		# the reference is trusted corpus, but a signal from it with no wall to
+		# keep it to its own would reach the player's own processes
+		printf '%s\n' "$Q_ANSWERS" | head -1 | unsafe \
+			&& ! printf '%s\n' "$Q_ANSWERS" | head -1 | UNSAFE_SIG=1 unsafe && return 1
 		_want=$(run_answer "$(printf '%s\n' "$Q_ANSWERS" | head -1 | spaced)"); SANDBOX_DIRTY=1
 		[ "$(cmp_view "$_got")" = "$(cmp_view "$_want")" ] || return 1
 	fi

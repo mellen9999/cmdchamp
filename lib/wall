@@ -85,6 +85,32 @@ if [ "$WALL_KIND" != bwrap ] && [ "${LEARN_WALL:-auto}" != none ] \
 fi
 [ -n "$DROP" ] || WALL_KIND=none
 
+# walled DROP SECS SCRIPT [ARG0 ARGS...] -- `$SHELLBIN -c SCRIPT ARG0 ARGS`
+# behind DROP, cut off after SECS; the caller sets cwd, env and redirections.
+# bwrap ends all a run left in the background with its pid namespace. a wall
+# with none of its own (nobody, none) would let it live on, holding a $() open
+# until it ends -- a loop that never does. there the run is a process group
+# of its own: its status is kept, then the rest of the group is sent away.
+# GNU timeout moves its child out of the group unless told --foreground;
+# busybox's never does.
+WALL_PG= TO_FG=
+if [ "$WALL_KIND" != bwrap ] && command -v setsid >/dev/null 2>&1; then
+	WALL_PG=1
+	timeout --foreground 1 true 2>/dev/null && TO_FG=--foreground
+fi
+walled() {
+	local _d=$1 _t=$2 _s=$3
+	shift 3
+	# shellcheck disable=SC2016,SC2086
+	if [ -n "$WALL_PG" ]; then
+		$_d setsid "$SHELLBIN" -c \
+			'f=$1 t=$2; shift 2; timeout $f "$t" "$0" "$@"; r=$?; trap "" TERM; kill -TERM 0 2>/dev/null; exit $r' \
+			"$SHELLBIN" "$TO_FG" "$_t" -c "$_s" "$@"
+	else
+		timeout "$_t" $_d "$SHELLBIN" -c "$_s" "$@"
+	fi
+}
+
 # ---- the practice network ------------------------------------------------
 # a card with lab: runs behind a second wall: root inside a namespace of its
 # own, so `ip addr add` and `ping` work, cabled to a made-up machine (lab/net)
@@ -130,6 +156,13 @@ _netlab_make() {
 # graded on the line typed (lib/grade correct).
 runs_here() {
 	case "${Q_REF:-}" in unshare|nsenter) [ -e /proc/self/ns/user ] || return 1 ;; esac
+	# needs: wall -- a card whose answer reads what only bwrap makes the same
+	# everywhere: a process table of the run's own (pid 1, every process) or
+	# the wall's /etc. a card that lists processes (mask: pids) also runs
+	# behind nobody, whose table is the run's and root's, the pids masked;
+	# with no wall at all it would list every process the player has running
+	case "${Q_NEEDS:-}" in *wall*) [ "$WALL_KIND" = bwrap ] || return 1 ;; esac
+	case "${Q_MASK:-}" in *pids*) [ "$WALL_KIND" != none ] || return 1 ;; esac
 	[ -n "${Q_LAB:-}" ] || return 0
 	netlab_ok || return 1
 	case " $Q_LAB " in *" web "*|*" dns "*|*" tls "*|*" syslog "*) has_cmd python3 || return 1 ;; esac
@@ -137,6 +170,11 @@ runs_here() {
 	case " $Q_LAB " in *" ssh "*) { has_cmd sshd && has_cmd ssh-keygen; } || return 1 ;; esac
 }
 # netlab_hint -- what to do on a machine where it cannot run
+# wall_hint -- why there is no bwrap wall here
+wall_hint() {
+	[ -e /proc/self/ns/pid ] || { echo "this kernel has no namespaces"; return; }
+	pkg_hint bwrap
+}
 netlab_hint() {
 	# a kernel built without namespaces can never have one: no package helps
 	[ -e /proc/self/ns/net ] || { echo "this kernel has no namespaces"; return; }

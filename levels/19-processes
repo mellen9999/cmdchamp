@@ -30,10 +30,10 @@ fight: again, with nothing started, prints ``not running``.
 break: printf '#!/bin/sh\n( sleep 300; echo ended >> svc.log ) &\necho $! > svc.pid\n' > start.sh
 break: printf '#!/bin/sh\nsleep 400\n' > keeper.sh
 break: printf '#!/bin/sh\nkill "$(cat svc.pid)"\n' > stop.sh
-fixed: prints:up() { case $(cut -d' ' -f3 /proc/$1/stat 2>/dev/null) in [RSD]) echo up ;; *) echo down ;; esac; }; sh keeper.sh & k=$!; sleep 0.3; sh start.sh; sleep 0.2; p=$(cat svc.pid); c=$(pgrep -P $p); sh stop.sh; sleep 0.3; echo $(up $p) $(up $c) $(up $k) $(ls svc.pid 2>/dev/null | wc -l):down down up 0
+fixed: prints:up() { case $(cut -d' ' -f3 /proc/$1/stat 2>/dev/null) in [RSD]) echo up ;; *) echo down ;; esac; }; sh keeper.sh 2>/dev/null & k=$!; sleep 0.3; sh start.sh 2>/dev/null; sleep 0.2; p=$(cat svc.pid); c=$(pgrep -P $p); sh stop.sh >/dev/null 2>&1; sleep 0.3; echo $(up $p) $(up $c) $(up $k) $(ls svc.pid 2>/dev/null | wc -l):down down up 0
 fixed: prints:sh stop.sh:not running
 fixed: match:start.sh:sleep 300
-solve: printf '#!/bin/sh\n[ -f svc.pid ] || { echo not running; exit 0; }\npid=$(cat svc.pid)\npkill -P "$pid"\nkill "$pid"\nrm -f svc.pid\n' > stop.sh
+solve: printf '#!/bin/sh\n[ -f svc.pid ] || { echo not running; exit 0; }\npid=$(cat svc.pid)\nkill "$pid" $(pgrep -P "$pid")\nrm -f svc.pid\n' > stop.sh
 clock: 210
 ---
 q: %list% the processes running right now
@@ -157,7 +157,7 @@ a: pgrep -v sleep
 eg: pgrep -v mysqld
 pre: (exec sleep 30) & sleep 0.2; (exec sleep 31) & sleep 0.2
 cmp: ref
-mask: pids
+needs: wall
 ref: pgrep
 teach: pgrep -v
 hint: -v inverts the match, like grep -v
@@ -169,7 +169,7 @@ eg: pgrep -P $$
 pre: (exec sleep 30) & sleep 0.2
 out: ^[[:space:]]*[0-9]+$
 cmp: ref
-mask: pids
+needs: wall
 ref: pgrep
 teach: pgrep -P
 hint: -P filters by parent pid; wc -l counts the lines it prints
@@ -242,6 +242,7 @@ a: pkill -x sleep; sleep 1; pgrep sleepy
 eg: pkill -x mysqld
 pre: printf '#!/bin/sh\nwhile :; do /bin/sleep 30; done\n' > sleepy; chmod +x sleepy; ./sleepy & sleep 0.3; (exec sleep 30) & sleep 0.2
 cmp: ref
+mask: pids
 ref: pkill
 teach: pkill -x
 hint: -x requires an exact name match, so sleepy survives and pgrep still finds it
@@ -302,6 +303,7 @@ q: %show% the whole process tree, who started what
 a: pstree
 pre: (exec sleep 30) & sleep 0.2; (exec sleep 31) & sleep 0.2
 cmp: ref
+needs: wall
 ref: pstree
 teach: pstree
 hint: pstree draws the parent-child relationships as a tree
@@ -311,6 +313,7 @@ a: pstree -p
 eg: pstree -p 1
 pre: (exec sleep 30) & sleep 0.2; (exec sleep 31) & sleep 0.2
 cmp: ref
+needs: wall
 ref: pstree
 teach: pstree -p
 hint: -p adds each process's pid next to its name
@@ -318,6 +321,7 @@ hint: -p adds each process's pid next to its name
 q: %list% every open file on the system, with `lsof`
 a: lsof
 out: bwrap
+needs: wall
 ref: lsof
 teach: lsof
 hint: on unix almost everything is a file, so this shows almost everything
@@ -327,6 +331,7 @@ q: %find% which processes have @log@ open
 a: fuser @log@
 pre: (exec sleep 30 > @log@) & sleep 0.2
 cmp: ref
+mask: pids
 ref: fuser
 teach: fuser
 hint: fuser reports the pids of anything with that file open
@@ -337,6 +342,7 @@ a: fuser -m @dir@
 eg: fuser -m /mnt
 pre: (cd @dir@; exec sleep 30) & sleep 0.2
 cmp: ref
+needs: wall
 ref: fuser
 teach: fuser -m
 hint: -m targets a whole mounted filesystem instead of one file
@@ -357,6 +363,7 @@ q: %show% the memory map of process 1
 a: pmap 1
 out: ^1:[[:space:]]+[^[:space:]]
 status: 0
+needs: wall
 ref: pmap
 teach: pmap
 hint: pmap lists the memory regions mapped into a process
@@ -366,6 +373,7 @@ q: %show% process 1's memory map, full per-mapping detail, with `pmap`
 a: pmap -x 1
 eg: pmap -x $$
 out: Address[[:space:]]+Kbytes
+needs: wall
 ref: pmap
 teach: pmap -x
 hint: -x adds size and usage detail per mapping
@@ -374,6 +382,7 @@ setup: you have a pid but no idea which directory it's actually running from
 q: %show% the working directory of process 1
 a: pwdx 1
 cmp: ref
+needs: wall
 ref: pwdx
 teach: pwdx
 hint: pwdx reports a process's current working directory by pid

@@ -193,7 +193,9 @@ _avail_build() {
 			next }
 		# a vi card replays its keystrokes in a real vim (lib/grade vi_line)
 		/^vifile:/ && n[FILENAME] { print FILENAME "\t" n[FILENAME] "\t" "vim"; next }
-		# a lab card needs the practice network and what its servers run on
+		# a card that needs a wall of its own, or lists processes: soft too
+		/^needs:.*wall/ && n[FILENAME] { print FILENAME "\t" n[FILENAME] "\t" "lab:wall"; next }
+		/^mask:.*pids/ && n[FILENAME] { print FILENAME "\t" n[FILENAME] "\t" "lab:procs"; next }
 		# a lab card needs the practice network and what its servers run on.
 		# those are soft: without them the card is graded on text, not hidden
 		/^lab:/ && n[FILENAME] { k = FILENAME "\t" n[FILENAME] "\t"; print k "lab:netlab"
@@ -210,6 +212,8 @@ _avail_build() {
 			'') ;;
 			lab:netlab) netlab_ok || echo lab:netlab ;;
 			lab:ns) [ -e /proc/self/ns/user ] || echo lab:ns ;;
+			lab:wall) [ "$WALL_KIND" = bwrap ] || echo lab:wall ;;
+			lab:procs) [ "$WALL_KIND" != none ] || echo lab:procs ;;
 			lab:*) has_cmd "${c#lab:}" || printf '%s\n' "$c" ;;
 			*) has_cmd "$c" || printf '%s\n' "$c" ;;
 		esac
@@ -244,6 +248,8 @@ q_needs_note() {
 	for c in $m; do case $c in
 		lab:netlab) note "graded on text here: no practice network -- $(netlab_hint)" ;;
 		lab:ns) note "graded on text here: unshare and nsenter -- this kernel has no namespaces" ;;
+		lab:wall) note "graded on text here: cards that need a wall of their own -- $(wall_hint)" ;;
+		lab:procs) note "graded on text here: cards that list processes -- $(wall_hint)" ;;
 		lab:*) note "graded on text here: the practice network needs ${c#lab:} -- $(pkg_hint "${c#lab:}")" ;;
 		*) note "not here: $c -- $(pkg_hint "$c")" ;;
 	esac; done
@@ -550,6 +556,8 @@ blk_load() {
 	Q_CMP=$(sed -n 's/^cmp: \{0,1\}//p' "$blk" | head -1)
 	# mask: pids -- a cmp: ref card whose output holds process ids (cmp_view)
 	Q_MASK=$(sed -n 's/^mask: \{0,1\}//p' "$blk" | head -1)
+	# needs: wall -- a card graded live only behind bwrap (runs_here)
+	Q_NEEDS=$(sed -n 's/^needs: \{0,1\}//p' "$blk" | head -1)
 	Q_HINT=$(sed -n 's/^hint: \{0,1\}//p' "$blk" | render_named "$seed" | head -1)
 	# what the card teaches and one worked example, for the first time it is met
 	Q_TEACH=$(sed -n 's/^teach: \{0,1\}//p' "$blk" | head -1)
