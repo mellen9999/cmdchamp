@@ -12,7 +12,7 @@ selftest() {
 	sandbox_build || die "cannot build sandbox at $SANDBOX"
 
 	for id in $(level_ids); do
-		[ -z "$only" ] || [ "$(level_no "$id")" = "${only#0}" ] || [ "$id" = "$only" ] || continue
+		[ -z "$only" ] || [ "$(level_no "$id")" = "$(only_no "$only")" ] || [ "$id" = "$only" ] || continue
 		nq=$(level_nq "$id")
 		i=1
 		while [ "$i" -le "$nq" ]; do
@@ -34,6 +34,16 @@ selftest() {
 			|| { echo "FAIL $id: no boss: line -- run_level would die here" >&2; bad=$((bad+1)); }
 		[ "$nq" -ge 5 ] \
 			|| { echo "FAIL $id: $nq questions -- a boss draws 5" >&2; bad=$((bad+1)); }
+		# a fight: the break breaks and the shipped fix fixes
+		if fight_has "$id"; then
+			fight_check "$id" > "$TMP/fc.$$" 2>"$TMP/fc.err.$$"
+			if grep -q '^FAIL' "$TMP/fc.$$"; then
+				cat "$TMP/fc.$$" "$TMP/fc.err.$$" >&2; bad=$((bad + $(grep -c '^FAIL' "$TMP/fc.$$")))
+			fi
+			[ -n "${LEARN_FIGHT_DEBUG:-}" ] && cat "$TMP/fc.err.$$" >&2
+			rm -f "$TMP/fc.err.$$"
+			rm -f "$TMP/fc.$$"
+		fi
 		if [ -n "$(level_field "$id" boss)" ] && [ "$nq" -ge 5 ]; then
 			( CARDS="$TMP/bosscards"; SESSION_SEEN="$TMP/bosssession"
 			  : > "$CARDS"; : > "$SESSION_SEEN"
@@ -974,8 +984,11 @@ c' 20)" = 3 ] || exit 1
 	  case "$U" in *'34m')  ;; *) exit 1 ;; esac
 	  case "$M" in *'[35m') ;; *) exit 1 ;; esac
 	  case "$C" in *'[36m') ;; *) exit 1 ;; esac
-	  case "$W" in *'[37m') ;; *) exit 1 ;; esac
-	  case "$D" in *'[90m') ;; *) exit 1 ;; esac
+	  case "$W" in *'[39m') ;; *) exit 1 ;; esac
+	  case "$D" in *'[0;2m') ;; *) exit 1 ;; esac
+	  # no slot may name a bright (90-97) or a fixed white/black foreground:
+	  # either one lands on the background in some reader's scheme
+	  case "$R$G$Y$U$M$C$W$D" in *'[9'[0-7]'m'*|*'[37m'*|*'[30m'*|*';37m'*|*';30m'*) exit 1 ;; esac
 	  case "$V" in *'[7m')  ;; *) exit 1 ;; esac
 	  # and no two of them are the same thing, which is what "one meaning per
 	  # colour" comes to from the reader's side

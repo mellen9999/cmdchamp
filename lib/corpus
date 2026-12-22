@@ -811,8 +811,10 @@ st_block() {
 	if [ "${Q_CMP:-}" = ref ]; then
 		# every answer runs in its graded (normalised) form, as correct() runs it
 		a=$(printf '%s\n' "$Q_ANSWERS" | head -1 | spaced)
-		got=$(run_answer "$a"); rc=$?; SANDBOX_DIRTY=1
-		got2=$(run_answer "$a"); rc2=$?
+		# $() drops a NUL (find -print0) exactly as correct() does; the
+		# shell's warning about it is not a failure, so it is kept quiet
+		{ got=$(run_answer "$a"); } 2>/dev/null; rc=$?; SANDBOX_DIRTY=1
+		{ got2=$(run_answer "$a"); } 2>/dev/null; rc2=$?
 		[ "$got2" = "$got" ] \
 		  || { echo "FAIL $lbl: cmp:ref but '$a' is not deterministic$(cr_why "$rc" "$rc2" "$got" "$got2")" >&2; bad=$((bad+1)); }
 		# a reference that prints nothing compares "" to "" -- so every silent
@@ -839,7 +841,7 @@ st_block() {
 		printf '%s\n' "$Q_ANSWERS" | while IFS= read -r a; do
 			[ -n "$a" ] || continue
 			a=$(printf '%s\n' "$a" | spaced)
-			got2=$(run_answer "$a"); rc2=$?
+			{ got2=$(run_answer "$a"); } 2>/dev/null; rc2=$?
 			[ "$got2" = "$got" ] \
 			  || echo "FAIL $lbl: cmp:ref but '$a' prints something else$(cr_why "$rc" "$rc2" "$got" "$got2")"
 		done > "$TMP/cr.$$" 2>&1
@@ -867,7 +869,7 @@ necessity() {
 	local id nq i lbl _cA _dg only=${1:-}
 	sandbox_build || die "cannot build sandbox at $SANDBOX"
 	for id in $(level_ids); do
-		[ -z "$only" ] || [ "$(level_no "$id")" = "${only#0}" ] || [ "$id" = "$only" ] || continue
+		[ -z "$only" ] || [ "$(level_no "$id")" = "$(only_no "$only")" ] || [ "$id" = "$only" ] || continue
 		nq=$(level_nq "$id"); i=1
 		while [ "$i" -le "$nq" ]; do
 			if q_load "$id" "$i" \
