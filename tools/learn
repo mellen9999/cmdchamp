@@ -113,6 +113,56 @@ tool_carried() {
 tool_alts() { [ -f "$AROOT/aliases" ] && awk -F'\t' -v t="$1" '$1==t{print $2}' "$AROOT/aliases"; }
 tool_path() { tool_carried "$1" || command -v "$1" 2>/dev/null; }
 
+# tool_here T -- T (or a shim or distro alias of it) is on this machine
+tool_here() {
+	local _n _s _p
+	_s=$(tree_spec "$1")
+	if [ "$JAIL_HOST" = 1 ]; then
+		for _n in ${_s:+${_s#*|}} "$1" $(tool_alts "$1"); do
+			command -v "$_n" >/dev/null 2>&1 && return 0
+		done
+		return 1
+	fi
+	_p=$(tool_path "$1") && [ -n "$_p" ] && { [ -z "$_s" ] || [ -d "$_p" ]; }
+}
+# level_missing ID -- the level's tools: this machine does not have, one per line
+level_missing() {
+	local _t
+	for _t in $(level_field "$1" tools); do tool_here "$_t" || echo "$_t"; done
+}
+# tool_install T -- the one line that gets T onto this machine: the distro's
+# package when it has one (tools/pkgs, then the shell track's pkgs), the AUR on
+# arch, else the upstream install, else an honest "not packaged"
+tool_install() {
+	local _p _r _aur _up _d
+	_d=$AROOT; [ -f "$_d/pkgs" ] || _d=$AROOT/..
+	_p=$( ROOT=$_d; pkg_of "$1" )
+	if [ "$_p" != - ]; then
+		[ -n "$HOST_INST" ] && echo "$HOST_INST $_p" || echo "install the package that has $1 ($_p)"
+		return
+	fi
+	_r=$(awk -F'\t' -v c="$1" '$1 == c { print $2 "\t" $3; exit }' "$AROOT/installs" 2>/dev/null)
+	_aur=${_r%%	*}; _up=${_r#*	}
+	if [ "$HOST_PM" = pacman ] && [ -n "$_aur" ]; then echo "paru -S $_aur"
+	elif [ -n "$_up" ]; then echo "$_up"
+	else echo "not packaged here -- $ME tools ref $1 says where to get it"; fi
+}
+# need_tools ID -- the level's door when tools are missing: which, and the one
+# line each, and that the level stays shut until they are all here. returns 1
+# when nothing is missing (the level opens).
+need_tools() {
+	local _m _t
+	_m=$(level_missing "$1"); [ -n "$_m" ] || return 1
+	cls
+	hdr "$(level_field "$1" name)" "level $(level_no "$1")  closed until its tools are here"
+	printf '\n  %sthis level uses tools this machine does not have:%s\n\n' "$W" "$N"
+	for _t in $_m; do printf '  %s%-14s%s %s\n' "$B" "$_t" "$N" "$(tool_install "$_t")"; done
+	echo
+	note "install them, then run this level again. it counts as played only once they are here -- no card is skipped."
+	pause_card
+	return 0
+}
+
 # level_jail ID -- (re)build the jail for a level: tear the previous one down,
 # resolve the level's `tools:` names to binaries, stage them onto the read-only
 # exec tmpfs, and rebind SANDBOX to the fresh scratch. a level with no tools:
@@ -804,6 +854,7 @@ run_level() {
 	local id=$1 nq i k right=0 total=0 rc lname lsub fp order rest
 	nq=$(level_nq "$id")
 	[ "$nq" -gt 0 ] || { note "level $id has no questions yet"; return 0; }
+	need_tools "$id" && return 3
 	lname=$(level_field "$id" name)
 	lsub="level $(level_no "$id")"
 	fp=$(level_fp "$id")
@@ -986,7 +1037,7 @@ daily() {
 # the output/state is judged, so a card that cannot pass itself fails the build.
 # runs nothing interactive.
 selftest_graded() {
-	local id nq i first bad=0 b bosses="" total _skip _m
+	local id nq i first bad=0 b bosses="" total _skip _m _lt _in _n
 	for id in $(level_ids); do
 		nq=$(level_nq "$id")
 		[ "$nq" -gt 0 ] || { echo "FAIL $id: no questions"; bad=$((bad + 1)); continue; }
@@ -996,12 +1047,30 @@ selftest_graded() {
 		bosses="$bosses $b"
 		[ "$nq" -ge 5 ] || { echo "FAIL $id: $nq question(s) -- a boss draws 5"; bad=$((bad + 1)); }
 		level_jail "$id"
+		# a level that lists a tool must be able to say how to get it, and a card's
+		# command must be one the level lists -- else it would silently thin out
+		# on a machine without it
+		_lt=$(level_field "$id" tools)
+		for _m in $_lt; do
+			tool_install "$_m" | grep -q '^not packaged here' \
+				&& { echo "FAIL $id: tools: $_m has no install route (tools/pkgs, tools/installs)"; bad=$((bad + 1)); }
+		done
 		i=1
 		while [ "$i" -le "$nq" ]; do
 			if ! blk_load "$(level_path "$id")" "$i"; then
 				echo "FAIL $id/$i: blk_load"; bad=$((bad + 1)); i=$((i + 1)); continue
 			fi
 			[ -n "$Q_ANSWERS" ] || { echo "FAIL $id/$i: no answer"; bad=$((bad + 1)); }
+			case "$Q_REF" in
+				''|sh|ash) ;;
+				*) _in=""
+				   for _m in $_lt; do
+				   	[ "$_m" = "$Q_REF" ] && _in=1
+				   	for _n in $(tool_alts "$_m") $(tree_spec "$_m" | cut -d'|' -f2); do [ "$_n" = "$Q_REF" ] && _in=1; done
+				   done
+				   case "$Q_REF" in r2|rabin2|rax2) case " $_lt " in *" radare2 "*) _in=1 ;; esac ;; esac
+				   [ -n "$_in" ] || { echo "FAIL $id/$i: ref: $Q_REF is not in this level's tools:"; bad=$((bad + 1)); } ;;
+			esac
 			[ -n "$Q_HINT" ]    || { echo "FAIL $id/$i: no hint"; bad=$((bad + 1)); }
 			# a card graded on its text alone says why, from lib/lint's closed
 			# list -- the shell track's rule (learn/lib/corpus). no field and no reason
@@ -1150,6 +1219,7 @@ selftest_graded() {
 		# keying the brief off that skipped the mission's teaching page.
 		( STATE="$TMP/brst"; PASSED="$STATE/passed"; INPROG="$STATE/inprogress"
 		  BRIEFED="$STATE/briefed"; CARDS="$STATE/cards"; SESSION_SEEN="$TMP/brst.seen"; mkdir -p "$STATE"
+		  need_tools() { return 1; }   # this proves the brief, not the install door
 		  # shellcheck disable=SC2046
 		  inprog_save "$_first" "$_fp" 0 0 $(seq 1 "$_nq")
 		  _o=$(printf 'quit\n' | run_level "$_first" 2>&1)
@@ -1352,7 +1422,7 @@ resume() {
 # the way to throw the run away and start over (on a blank install n is just
 # the way back: there is nothing to wipe).
 resume_confirm() {
-	local id k nq lname fresh=0 where
+	local id k nq lname fresh=0 where _m
 	id=$(resume_target) || { resume; return 0; }
 	progress_any || fresh=1
 	nq=$(level_nq "$id"); lname=$(level_field "$id" name)
@@ -1363,6 +1433,8 @@ resume_confirm() {
 	else
 		where="$nq questions, from the top"
 	fi
+	_m=$(level_missing "$id" | tr '\n' ' ')
+	[ -z "$_m" ] || where="$where -- needs ${_m% }"
 	place_prompt level "$(level_no "$id")" "$lname" "$where" "$fresh"
 	key_read || return 0; k=$KEY
 	echo
