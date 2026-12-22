@@ -1,0 +1,61 @@
+name: log emergency
+after: 09-sed
+intro: The logs are screaming. Triage the errors before it gets worse.
+intro: app.log is full of ERROR lines. Count them, find the repeat offender,
+intro: keep a copy of the evidence, then clear them out of the log.
+---
+setup: Each line of app.log has a level word: INFO, WARN or ERROR.
+pre: rm -rf ./*; printf "2024-03-01 10:00:01 INFO service started\n2024-03-01 10:00:02 ERROR Connection refused to database\n2024-03-01 10:00:03 INFO request ok\n2024-03-01 10:00:04 ERROR Connection refused to database\n2024-03-01 10:00:05 WARN slow query\n2024-03-01 10:00:06 ERROR Connection refused to database\n2024-03-01 10:00:07 ERROR Database error: timeout\n2024-03-01 10:00:08 INFO retrying\n2024-03-01 10:00:09 ERROR Connection refused to database\n" > app.log
+q: count the lines containing ``ERROR`` in ``app.log``, with `grep`
+a: grep -c ERROR app.log
+a: grep ERROR app.log | wc -l
+a: grep -c 'ERROR' app.log
+cmp: ref
+ref: grep
+hint: -c counts matching lines instead of printing them
+---
+setup: Most of the errors are one thing repeating. Count the repeats, top one only.
+pre: rm -rf ./*; printf "2024-03-01 10:00:01 INFO service started\n2024-03-01 10:00:02 ERROR Connection refused to database\n2024-03-01 10:00:03 INFO request ok\n2024-03-01 10:00:04 ERROR Connection refused to database\n2024-03-01 10:00:05 WARN slow query\n2024-03-01 10:00:06 ERROR Connection refused to database\n2024-03-01 10:00:07 ERROR Database error: timeout\n2024-03-01 10:00:08 INFO retrying\n2024-03-01 10:00:09 ERROR Connection refused to database\n" > app.log
+q: print the most common error in ``app.log``, with `sort` and `uniq`
+a: grep ERROR app.log | cut -d' ' -f4- | sort | uniq -c | sort -rn | head -n 1
+a: grep ERROR app.log | cut -d ' ' -f 4- | sort | uniq -c | sort -rn | head -1
+a: grep ERROR app.log | cut -d' ' -f4- | sort | uniq -c | sort -nr | head -1
+a: grep ERROR app.log | cut -d' ' -f 4- | sort | uniq -c | sort -rn | head -n1
+out: 4 +Connection refused
+ref: uniq
+hint: drop the timestamp, then sort | uniq -c | sort -rn shows the top count first
+---
+setup: Keep the evidence before you clean up. The log is app.log.
+pre: rm -rf ./*; printf "2024-03-01 10:00:01 INFO service started\n2024-03-01 10:00:02 ERROR Connection refused to database\n2024-03-01 10:00:03 INFO request ok\n2024-03-01 10:00:04 ERROR Connection refused to database\n2024-03-01 10:00:05 WARN slow query\n2024-03-01 10:00:06 ERROR Connection refused to database\n2024-03-01 10:00:07 ERROR Database error: timeout\n2024-03-01 10:00:08 INFO retrying\n2024-03-01 10:00:09 ERROR Connection refused to database\n" > app.log
+q: save only the ``ERROR`` lines into ``errors.txt``, with `grep`
+a: grep ERROR app.log > errors.txt
+a: grep 'ERROR' app.log > errors.txt
+a: grep -F ERROR app.log > errors.txt
+state: match:errors.txt:ERROR
+state: lacks:errors.txt:INFO|WARN
+ref: grep
+hint: redirect grep's output into the new file
+---
+setup: Two kinds of error appear. How many different messages, once the
+setup: timestamp is cut away?
+pre: rm -rf ./*; printf "2024-03-01 10:00:01 INFO service started\n2024-03-01 10:00:02 ERROR Connection refused to database\n2024-03-01 10:00:03 INFO request ok\n2024-03-01 10:00:04 ERROR Connection refused to database\n2024-03-01 10:00:05 WARN slow query\n2024-03-01 10:00:06 ERROR Connection refused to database\n2024-03-01 10:00:07 ERROR Database error: timeout\n2024-03-01 10:00:08 INFO retrying\n2024-03-01 10:00:09 ERROR Connection refused to database\n" > app.log
+q: count the different error messages in ``app.log``, with `sort` and `uniq`
+a: grep ERROR app.log | cut -d' ' -f4- | sort -u | wc -l
+a: grep ERROR app.log | cut -d' ' -f4- | sort | uniq | wc -l
+a: grep ERROR app.log | cut -d ' ' -f 4- | sort -u | wc -l
+a: grep ERROR app.log | cut -d ' ' -f 4- | sort | uniq | wc -l
+cmp: ref
+ref: uniq
+hint: cut away the date and time, then count the distinct lines that remain
+---
+setup: The evidence is safe in errors.txt. Clear the errors out of the live log:
+setup: write the lines you keep to clean.log, then move it over app.log.
+pre: rm -rf ./*; printf "2024-03-01 10:00:01 INFO service started\n2024-03-01 10:00:02 ERROR Connection refused to database\n2024-03-01 10:00:03 INFO request ok\n2024-03-01 10:00:04 ERROR Connection refused to database\n2024-03-01 10:00:05 WARN slow query\n2024-03-01 10:00:06 ERROR Connection refused to database\n2024-03-01 10:00:07 ERROR Database error: timeout\n2024-03-01 10:00:08 INFO retrying\n2024-03-01 10:00:09 ERROR Connection refused to database\n" > app.log; grep ERROR app.log > errors.txt
+q: remove every ``ERROR`` line from ``app.log``, keeping the rest, with `grep` and `mv`
+a: grep -v ERROR app.log > clean.log && mv clean.log app.log
+a: grep -v 'ERROR' app.log > clean.log && mv clean.log app.log
+a: grep -v ERROR app.log > clean.log; mv clean.log app.log
+state: lacks:app.log:ERROR
+state: match:app.log:INFO
+ref: grep
+hint: -v keeps the lines that do NOT match; write to a new file, then mv it over the old

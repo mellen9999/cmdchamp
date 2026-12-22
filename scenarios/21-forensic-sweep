@@ -1,0 +1,72 @@
+name: forensic sweep
+after: 10-awk
+intro: An IP keeps hitting the box. Build the case from the logs.
+intro: server.log is in the common web format. One address stands out; pull it
+intro: apart, count what it failed at, and list what it got into.
+---
+setup: Every line of server.log starts with the address of whoever asked.
+pre: rm -rf ./*; printf "10.0.0.99 - - [01/Mar/2024:10:00:01] \"GET /admin HTTP/1.1\" 401 512\n10.0.0.99 - - [01/Mar/2024:10:00:02] \"POST /login HTTP/1.1\" 401 512\n192.168.1.5 - - [01/Mar/2024:10:00:03] \"GET /index HTTP/1.1\" 200 2048\n10.0.0.99 - - [01/Mar/2024:10:00:04] \"POST /login HTTP/1.1\" 401 512\n192.168.1.6 - - [01/Mar/2024:10:00:05] \"GET /about HTTP/1.1\" 200 1024\n10.0.0.99 - - [01/Mar/2024:10:00:06] \"POST /login HTTP/1.1\" 401 512\n10.0.0.99 - - [01/Mar/2024:10:00:07] \"POST /login HTTP/1.1\" 401 512\n192.168.1.5 - - [01/Mar/2024:10:00:08] \"GET /index HTTP/1.1\" 200 2048\n10.0.0.99 - - [01/Mar/2024:10:00:09] \"POST /login HTTP/1.1\" 200 700\n10.0.0.99 - - [01/Mar/2024:10:00:10] \"GET /admin HTTP/1.1\" 200 4096\n192.168.1.7 - - [01/Mar/2024:10:00:11] \"GET /index HTTP/1.1\" 200 2048\n10.0.0.99 - - [01/Mar/2024:10:00:12] \"GET /admin/users HTTP/1.1\" 200 8192\n192.168.1.6 - - [01/Mar/2024:10:00:13] \"GET /about HTTP/1.1\" 200 1024\n192.168.1.5 - - [01/Mar/2024:10:00:14] \"GET /index HTTP/1.1\" 200 2048\n10.0.0.99 - - [01/Mar/2024:10:00:15] \"GET /backup HTTP/1.1\" 200 9999\n" > server.log
+q: print only the addresses in ``server.log``, one per line, with `grep`
+a: grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' server.log
+a: grep -oE '[0-9]{1,3}(\.[0-9]{1,3}){3}' server.log
+a: grep -Eo '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' server.log
+a: grep -o '[0-9]*\.[0-9]*\.[0-9]*\.[0-9]*' server.log
+cmp: ref
+ref: grep
+hint: -o prints only what matched; describe four numbers joined by dots
+---
+setup: One address asks far more often than the rest.
+pre: rm -rf ./*; printf "10.0.0.99 - - [01/Mar/2024:10:00:01] \"GET /admin HTTP/1.1\" 401 512\n10.0.0.99 - - [01/Mar/2024:10:00:02] \"POST /login HTTP/1.1\" 401 512\n192.168.1.5 - - [01/Mar/2024:10:00:03] \"GET /index HTTP/1.1\" 200 2048\n10.0.0.99 - - [01/Mar/2024:10:00:04] \"POST /login HTTP/1.1\" 401 512\n192.168.1.6 - - [01/Mar/2024:10:00:05] \"GET /about HTTP/1.1\" 200 1024\n10.0.0.99 - - [01/Mar/2024:10:00:06] \"POST /login HTTP/1.1\" 401 512\n10.0.0.99 - - [01/Mar/2024:10:00:07] \"POST /login HTTP/1.1\" 401 512\n192.168.1.5 - - [01/Mar/2024:10:00:08] \"GET /index HTTP/1.1\" 200 2048\n10.0.0.99 - - [01/Mar/2024:10:00:09] \"POST /login HTTP/1.1\" 200 700\n10.0.0.99 - - [01/Mar/2024:10:00:10] \"GET /admin HTTP/1.1\" 200 4096\n192.168.1.7 - - [01/Mar/2024:10:00:11] \"GET /index HTTP/1.1\" 200 2048\n10.0.0.99 - - [01/Mar/2024:10:00:12] \"GET /admin/users HTTP/1.1\" 200 8192\n192.168.1.6 - - [01/Mar/2024:10:00:13] \"GET /about HTTP/1.1\" 200 1024\n192.168.1.5 - - [01/Mar/2024:10:00:14] \"GET /index HTTP/1.1\" 200 2048\n10.0.0.99 - - [01/Mar/2024:10:00:15] \"GET /backup HTTP/1.1\" 200 9999\n" > server.log
+q: print only the busiest address in ``server.log``, with `awk`, `sort` and `uniq`
+a: awk '{print $1}' server.log | sort | uniq -c | sort -rn | head -n 1 | awk '{print $2}'
+a: awk '{print $1}' server.log | sort | uniq -c | sort -rn | awk 'NR==1 {print $2}'
+a: awk '{print $1}' server.log | sort | uniq -c | sort -nr | head -1 | awk '{print $2}'
+a: awk '{print $1}' server.log | sort | uniq -c | sort -rn | awk 'NR==1{print $2}'
+cmp: ref
+ref: awk
+hint: count each address, sort the counts high to low, keep the address of the top line
+---
+setup: Pull everything that address did in server.log into one file for the report.
+pre: rm -rf ./*; printf "10.0.0.99 - - [01/Mar/2024:10:00:01] \"GET /admin HTTP/1.1\" 401 512\n10.0.0.99 - - [01/Mar/2024:10:00:02] \"POST /login HTTP/1.1\" 401 512\n192.168.1.5 - - [01/Mar/2024:10:00:03] \"GET /index HTTP/1.1\" 200 2048\n10.0.0.99 - - [01/Mar/2024:10:00:04] \"POST /login HTTP/1.1\" 401 512\n192.168.1.6 - - [01/Mar/2024:10:00:05] \"GET /about HTTP/1.1\" 200 1024\n10.0.0.99 - - [01/Mar/2024:10:00:06] \"POST /login HTTP/1.1\" 401 512\n10.0.0.99 - - [01/Mar/2024:10:00:07] \"POST /login HTTP/1.1\" 401 512\n192.168.1.5 - - [01/Mar/2024:10:00:08] \"GET /index HTTP/1.1\" 200 2048\n10.0.0.99 - - [01/Mar/2024:10:00:09] \"POST /login HTTP/1.1\" 200 700\n10.0.0.99 - - [01/Mar/2024:10:00:10] \"GET /admin HTTP/1.1\" 200 4096\n192.168.1.7 - - [01/Mar/2024:10:00:11] \"GET /index HTTP/1.1\" 200 2048\n10.0.0.99 - - [01/Mar/2024:10:00:12] \"GET /admin/users HTTP/1.1\" 200 8192\n192.168.1.6 - - [01/Mar/2024:10:00:13] \"GET /about HTTP/1.1\" 200 1024\n192.168.1.5 - - [01/Mar/2024:10:00:14] \"GET /index HTTP/1.1\" 200 2048\n10.0.0.99 - - [01/Mar/2024:10:00:15] \"GET /backup HTTP/1.1\" 200 9999\n" > server.log
+q: save every line from ``10.0.0.99`` into ``attacker.log``, with `grep`
+a: grep '^10.0.0.99 ' server.log > attacker.log
+a: grep 10.0.0.99 server.log > attacker.log
+a: grep -F 10.0.0.99 server.log > attacker.log
+a: awk '$1 == "10.0.0.99"' server.log > attacker.log
+state: match:attacker.log:10\.0\.0\.99
+state: lacks:attacker.log:192\.168
+ref: grep
+hint: redirect grep's output into the file
+---
+setup: Failed requests carry status 401, just before the size.
+pre: rm -rf ./*; printf "10.0.0.99 - - [01/Mar/2024:10:00:01] \"GET /admin HTTP/1.1\" 401 512\n10.0.0.99 - - [01/Mar/2024:10:00:02] \"POST /login HTTP/1.1\" 401 512\n192.168.1.5 - - [01/Mar/2024:10:00:03] \"GET /index HTTP/1.1\" 200 2048\n10.0.0.99 - - [01/Mar/2024:10:00:04] \"POST /login HTTP/1.1\" 401 512\n192.168.1.6 - - [01/Mar/2024:10:00:05] \"GET /about HTTP/1.1\" 200 1024\n10.0.0.99 - - [01/Mar/2024:10:00:06] \"POST /login HTTP/1.1\" 401 512\n10.0.0.99 - - [01/Mar/2024:10:00:07] \"POST /login HTTP/1.1\" 401 512\n192.168.1.5 - - [01/Mar/2024:10:00:08] \"GET /index HTTP/1.1\" 200 2048\n10.0.0.99 - - [01/Mar/2024:10:00:09] \"POST /login HTTP/1.1\" 200 700\n10.0.0.99 - - [01/Mar/2024:10:00:10] \"GET /admin HTTP/1.1\" 200 4096\n192.168.1.7 - - [01/Mar/2024:10:00:11] \"GET /index HTTP/1.1\" 200 2048\n10.0.0.99 - - [01/Mar/2024:10:00:12] \"GET /admin/users HTTP/1.1\" 200 8192\n192.168.1.6 - - [01/Mar/2024:10:00:13] \"GET /about HTTP/1.1\" 200 1024\n192.168.1.5 - - [01/Mar/2024:10:00:14] \"GET /index HTTP/1.1\" 200 2048\n10.0.0.99 - - [01/Mar/2024:10:00:15] \"GET /backup HTTP/1.1\" 200 9999\n" > server.log
+q: count the lines in ``server.log`` that returned ``401``, with `grep`
+a: grep -c '" 401 ' server.log
+a: grep -c ' 401 ' server.log
+a: grep ' 401 ' server.log | wc -l
+a: awk '$8 == 401' server.log | wc -l
+a: awk '$(NF-1) == 401' server.log | wc -l
+cmp: ref
+ref: grep
+hint: put spaces around the code so it cannot match inside a size
+---
+setup: After the failures the attacker got through. What did it open?
+pre: rm -rf ./*; printf "10.0.0.99 - - [01/Mar/2024:10:00:01] \"GET /admin HTTP/1.1\" 401 512\n10.0.0.99 - - [01/Mar/2024:10:00:02] \"POST /login HTTP/1.1\" 401 512\n192.168.1.5 - - [01/Mar/2024:10:00:03] \"GET /index HTTP/1.1\" 200 2048\n10.0.0.99 - - [01/Mar/2024:10:00:04] \"POST /login HTTP/1.1\" 401 512\n192.168.1.6 - - [01/Mar/2024:10:00:05] \"GET /about HTTP/1.1\" 200 1024\n10.0.0.99 - - [01/Mar/2024:10:00:06] \"POST /login HTTP/1.1\" 401 512\n10.0.0.99 - - [01/Mar/2024:10:00:07] \"POST /login HTTP/1.1\" 401 512\n192.168.1.5 - - [01/Mar/2024:10:00:08] \"GET /index HTTP/1.1\" 200 2048\n10.0.0.99 - - [01/Mar/2024:10:00:09] \"POST /login HTTP/1.1\" 200 700\n10.0.0.99 - - [01/Mar/2024:10:00:10] \"GET /admin HTTP/1.1\" 200 4096\n192.168.1.7 - - [01/Mar/2024:10:00:11] \"GET /index HTTP/1.1\" 200 2048\n10.0.0.99 - - [01/Mar/2024:10:00:12] \"GET /admin/users HTTP/1.1\" 200 8192\n192.168.1.6 - - [01/Mar/2024:10:00:13] \"GET /about HTTP/1.1\" 200 1024\n192.168.1.5 - - [01/Mar/2024:10:00:14] \"GET /index HTTP/1.1\" 200 2048\n10.0.0.99 - - [01/Mar/2024:10:00:15] \"GET /backup HTTP/1.1\" 200 9999\n" > server.log; grep '^10.0.0.99 ' server.log > attacker.log
+q: print the lines in ``attacker.log`` for ``/admin`` that returned ``200``, with `grep`
+a: grep '/admin' attacker.log | grep ' 200 '
+a: grep ' 200 ' attacker.log | grep /admin
+a: grep '/admin.* 200 ' attacker.log
+a: awk '$6 ~ /^\/admin/ && $8 == 200' attacker.log
+cmp: ref
+ref: grep
+hint: two conditions: the path and the status
+---
+setup: How wide was the damage? List what the address asked for, once each.
+pre: rm -rf ./*; printf "10.0.0.99 - - [01/Mar/2024:10:00:01] \"GET /admin HTTP/1.1\" 401 512\n10.0.0.99 - - [01/Mar/2024:10:00:02] \"POST /login HTTP/1.1\" 401 512\n192.168.1.5 - - [01/Mar/2024:10:00:03] \"GET /index HTTP/1.1\" 200 2048\n10.0.0.99 - - [01/Mar/2024:10:00:04] \"POST /login HTTP/1.1\" 401 512\n192.168.1.6 - - [01/Mar/2024:10:00:05] \"GET /about HTTP/1.1\" 200 1024\n10.0.0.99 - - [01/Mar/2024:10:00:06] \"POST /login HTTP/1.1\" 401 512\n10.0.0.99 - - [01/Mar/2024:10:00:07] \"POST /login HTTP/1.1\" 401 512\n192.168.1.5 - - [01/Mar/2024:10:00:08] \"GET /index HTTP/1.1\" 200 2048\n10.0.0.99 - - [01/Mar/2024:10:00:09] \"POST /login HTTP/1.1\" 200 700\n10.0.0.99 - - [01/Mar/2024:10:00:10] \"GET /admin HTTP/1.1\" 200 4096\n192.168.1.7 - - [01/Mar/2024:10:00:11] \"GET /index HTTP/1.1\" 200 2048\n10.0.0.99 - - [01/Mar/2024:10:00:12] \"GET /admin/users HTTP/1.1\" 200 8192\n192.168.1.6 - - [01/Mar/2024:10:00:13] \"GET /about HTTP/1.1\" 200 1024\n192.168.1.5 - - [01/Mar/2024:10:00:14] \"GET /index HTTP/1.1\" 200 2048\n10.0.0.99 - - [01/Mar/2024:10:00:15] \"GET /backup HTTP/1.1\" 200 9999\n" > server.log; grep '^10.0.0.99 ' server.log > attacker.log
+q: print each distinct path in ``attacker.log``, sorted, with `awk` and `sort`
+a: awk '{print $6}' attacker.log | sort -u
+a: awk '{print $6}' attacker.log | sort | uniq
+a: awk '{ print $6 }' attacker.log | sort -u
+cmp: ref
+ref: awk
+hint: the path is the sixth field; sort -u keeps one of each

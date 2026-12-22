@@ -1,0 +1,66 @@
+name: the incident
+after: 10-awk
+intro: An attacker hit the server. Investigate the breach.
+intro: server.log has date, time, address, method, path and status on every
+intro: line. One address is not like the others. Build the case from the log.
+---
+setup: Each line of server.log starts with a date and time, then the address.
+pre: rm -rf ./*; printf "2024-03-01 10:00:01 10.10.10.50 POST /login 401\n2024-03-01 10:00:02 10.10.10.50 POST /login 401\n2024-03-01 10:00:03 10.10.10.50 POST /login 401\n2024-03-01 10:00:04 10.10.10.50 POST /login 200\n2024-03-01 10:00:05 10.10.10.50 GET /admin 200\n2024-03-01 10:00:06 10.10.10.50 GET /export 200\n2024-03-01 10:01:00 192.168.1.10 GET /index 200\n2024-03-01 10:02:00 192.168.1.11 GET /about 200\n2024-03-01 10:03:00 192.168.1.10 GET /index 200\n2024-03-01 10:04:00 192.168.1.12 GET /index 200\n" > server.log
+q: print the busiest address in ``server.log`` with `awk`, `sort` and `uniq`
+a: awk '{print $3}' server.log | sort | uniq -c | sort -rn | head -n 1 | awk '{print $2}'
+a: awk '{print $3}' server.log | sort | uniq -c | sort -rn | awk 'NR==1 {print $2}'
+a: awk '{print $3}' server.log | sort | uniq -c | sort -nr | head -1 | awk '{print $2}'
+a: awk '{print $3}' server.log | sort | uniq -c | sort -rn | awk 'NR==1{print $2}'
+cmp: ref
+ref: awk
+hint: count each address with sort | uniq -c, sort the counts high to low, take the top line
+---
+setup: A run of failed logins in server.log is the signature of guessing a password.
+pre: rm -rf ./*; printf "2024-03-01 10:00:01 10.10.10.50 POST /login 401\n2024-03-01 10:00:02 10.10.10.50 POST /login 401\n2024-03-01 10:00:03 10.10.10.50 POST /login 401\n2024-03-01 10:00:04 10.10.10.50 POST /login 200\n2024-03-01 10:00:05 10.10.10.50 GET /admin 200\n2024-03-01 10:00:06 10.10.10.50 GET /export 200\n2024-03-01 10:01:00 192.168.1.10 GET /index 200\n2024-03-01 10:02:00 192.168.1.11 GET /about 200\n2024-03-01 10:03:00 192.168.1.10 GET /index 200\n2024-03-01 10:04:00 192.168.1.12 GET /index 200\n" > server.log
+q: count the lines with status ``401`` with `awk`
+a: awk '$6 == 401' server.log | wc -l
+a: awk '$6 == "401"' server.log | wc -l
+a: awk '$6 == 401 {n++} END {print n}' server.log
+a: awk '$6 == 401 {c++} END {print c}' server.log
+a: awk '$NF == 401' server.log | wc -l
+cmp: ref
+ref: awk
+hint: the status is the last field of each line
+---
+setup: After the failures the attacker got in. Which requests in server.log worked?
+pre: rm -rf ./*; printf "2024-03-01 10:00:01 10.10.10.50 POST /login 401\n2024-03-01 10:00:02 10.10.10.50 POST /login 401\n2024-03-01 10:00:03 10.10.10.50 POST /login 401\n2024-03-01 10:00:04 10.10.10.50 POST /login 200\n2024-03-01 10:00:05 10.10.10.50 GET /admin 200\n2024-03-01 10:00:06 10.10.10.50 GET /export 200\n2024-03-01 10:01:00 192.168.1.10 GET /index 200\n2024-03-01 10:02:00 192.168.1.11 GET /about 200\n2024-03-01 10:03:00 192.168.1.10 GET /index 200\n2024-03-01 10:04:00 192.168.1.12 GET /index 200\n" > server.log
+q: print the lines from ``10.10.10.50`` that returned ``200``, with `grep`
+a: grep '10.10.10.50' server.log | grep ' 200$'
+a: grep ' 200$' server.log | grep 10.10.10.50
+a: grep '10.10.10.50.* 200$' server.log
+a: awk '$3 == "10.10.10.50" && $6 == 200' server.log
+a: grep -E '10\.10\.10\.50 .* 200$' server.log
+cmp: ref
+ref: grep
+hint: two conditions, so two greps in a row, or one pattern that has both
+---
+setup: Keep all of that address's activity in server.log as evidence.
+pre: rm -rf ./*; printf "2024-03-01 10:00:01 10.10.10.50 POST /login 401\n2024-03-01 10:00:02 10.10.10.50 POST /login 401\n2024-03-01 10:00:03 10.10.10.50 POST /login 401\n2024-03-01 10:00:04 10.10.10.50 POST /login 200\n2024-03-01 10:00:05 10.10.10.50 GET /admin 200\n2024-03-01 10:00:06 10.10.10.50 GET /export 200\n2024-03-01 10:01:00 192.168.1.10 GET /index 200\n2024-03-01 10:02:00 192.168.1.11 GET /about 200\n2024-03-01 10:03:00 192.168.1.10 GET /index 200\n2024-03-01 10:04:00 192.168.1.12 GET /index 200\n" > server.log
+q: save every line from ``10.10.10.50`` into ``attacker.log``, with `grep`
+a: grep 10.10.10.50 server.log > attacker.log
+a: grep '10.10.10.50' server.log > attacker.log
+a: grep -F 10.10.10.50 server.log > attacker.log
+a: grep -E '10\.10\.10\.50' server.log > attacker.log
+a: awk '$3 == "10.10.10.50"' server.log > attacker.log
+state: match:attacker.log:10\.10\.10\.50
+state: lacks:attacker.log:192\.168
+state: size:attacker.log:287
+ref: grep
+hint: redirect with > so the evidence lands in a file, not on screen
+---
+setup: What did the attacker touch, as method and path?
+pre: rm -rf ./*; printf "2024-03-01 10:00:01 10.10.10.50 POST /login 401\n2024-03-01 10:00:02 10.10.10.50 POST /login 401\n2024-03-01 10:00:03 10.10.10.50 POST /login 401\n2024-03-01 10:00:04 10.10.10.50 POST /login 200\n2024-03-01 10:00:05 10.10.10.50 GET /admin 200\n2024-03-01 10:00:06 10.10.10.50 GET /export 200\n2024-03-01 10:01:00 192.168.1.10 GET /index 200\n2024-03-01 10:02:00 192.168.1.11 GET /about 200\n2024-03-01 10:03:00 192.168.1.10 GET /index 200\n2024-03-01 10:04:00 192.168.1.12 GET /index 200\n" > server.log; grep 10.10.10.50 server.log > attacker.log
+q: count the distinct method and path pairs in ``attacker.log``, with `awk`
+a: awk '{print $4, $5}' attacker.log | sort -u | wc -l
+a: awk '{print $4 " " $5}' attacker.log | sort | uniq | wc -l
+a: awk '{print $4, $5}' attacker.log | sort | uniq | wc -l
+a: awk '{print $4,$5}' attacker.log | sort -u | wc -l
+a: awk '!seen[$4 $5]++' attacker.log | wc -l
+cmp: ref
+ref: awk
+hint: print fields 4 and 5 together, then count the distinct ones

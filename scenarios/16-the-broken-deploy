@@ -1,0 +1,80 @@
+name: the broken deploy
+after: 17-permissions
+intro: The deploy pipeline is broken. Find the problems and fix them.
+intro: Three things are wrong: the script will not run, a version file is
+intro: missing, and the config still has placeholder values.
+---
+setup: deploy.sh will not run. See what its mode says.
+pre: rm -rf ./*; printf "#!/bin/sh\necho Deploy complete\n" > deploy.sh; chmod 644 deploy.sh; printf "[server]\nhost=CHANGEME\nport=0\n" > config.ini
+q: show the mode of ``deploy.sh`` in long form with `ls`
+a: ls -l deploy.sh
+a: ls -la deploy.sh
+a: ls -l ./deploy.sh
+out: ^-rw-r--r--
+ref: ls
+hint: -rw-r--r-- has no x anywhere, so the shell will refuse to run it
+---
+setup: The script has no execute bit.
+pre: rm -rf ./*; printf "#!/bin/sh\necho Deploy complete\n" > deploy.sh; chmod 644 deploy.sh; printf "[server]\nhost=CHANGEME\nport=0\n" > config.ini
+q: make ``deploy.sh`` executable with `chmod`
+a: chmod +x deploy.sh
+a: chmod a+x deploy.sh
+a: chmod 755 deploy.sh
+a: chmod u+x deploy.sh
+state: mode:deploy.sh:755
+ref: chmod
+hint: +x sets the execute bit
+---
+setup: The script expects a file called VERSION and there is none.
+pre: rm -rf ./*; printf "#!/bin/sh\necho Deploy complete\n" > deploy.sh; chmod 644 deploy.sh; printf "[server]\nhost=CHANGEME\nport=0\n" > config.ini
+q: create ``VERSION`` containing ``1.0``, with `echo`
+a: echo 1.0 > VERSION
+a: echo "1.0" > VERSION
+a: echo '1.0' > VERSION
+a: printf '1.0\n' > VERSION
+state: match:VERSION:^1\.0$
+ref: echo
+hint: echo prints its argument; > sends that into the file
+---
+setup: Before you touch the config, keep a copy of how it was.
+pre: rm -rf ./*; printf "#!/bin/sh\necho Deploy complete\n" > deploy.sh; chmod 644 deploy.sh; printf "[server]\nhost=CHANGEME\nport=0\n" > config.ini
+q: copy ``config.ini`` to ``config.ini.bak`` with `cp`
+a: cp config.ini config.ini.bak
+a: cp ./config.ini ./config.ini.bak
+state: same:config.ini:config.ini.bak
+ref: cp
+hint: cp takes the source first, then the new name
+---
+setup: The config says host=CHANGEME, a placeholder that must become a real name.
+pre: rm -rf ./*; printf "#!/bin/sh\necho Deploy complete\n" > deploy.sh; chmod 644 deploy.sh; printf "[server]\nhost=CHANGEME\nport=0\n" > config.ini
+q: change ``CHANGEME`` to ``localhost`` in ``config.ini`` in place, with `sed`
+a: sed -i 's/CHANGEME/localhost/' config.ini
+a: sed -i 's/host=CHANGEME/host=localhost/' config.ini
+a: sed -i "s/CHANGEME/localhost/" config.ini
+a: sed -i 's/CHANGEME/localhost/g' config.ini
+state: match:config.ini:^host=localhost$
+state: lacks:config.ini:CHANGEME
+ref: sed
+hint: -i edits the file itself; s/old/new/ is the substitution
+---
+setup: The config also has port=0, which is not a port a service can use.
+pre: rm -rf ./*; printf "#!/bin/sh\necho Deploy complete\n" > deploy.sh; chmod 644 deploy.sh; printf "[server]\nhost=CHANGEME\nport=0\n" > config.ini
+q: change the port in ``config.ini`` to ``8080`` in place, with `sed`
+a: sed -i 's/port=0/port=8080/' config.ini
+a: sed -i 's/^port=.*/port=8080/' config.ini
+a: sed -i "s/port=0/port=8080/" config.ini
+a: sed -i 's/port=0$/port=8080/' config.ini
+state: match:config.ini:^port=8080$
+state: lacks:config.ini:^port=0$
+ref: sed
+hint: match the whole old setting so it cannot hit anything else
+---
+setup: Everything is fixed. Run the pipeline and watch it finish.
+pre: rm -rf ./*; printf "#!/bin/sh\necho Deploy complete\n" > deploy.sh; chmod 644 deploy.sh; printf "[server]\nhost=CHANGEME\nport=0\n" > config.ini; chmod 755 deploy.sh; echo 1.0 > VERSION
+q: run ``deploy.sh`` from the current directory
+a: ./deploy.sh
+a: sh deploy.sh
+a: sh ./deploy.sh
+out: Deploy complete
+ref: sh
+hint: ./ runs a script from here; sh script runs it even without the x bit
