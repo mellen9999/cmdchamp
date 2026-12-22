@@ -12,15 +12,22 @@
 # and a block on disk meet on the same string.
 
 # skill_rows -- cmd<TAB>first-level<TAB>items<TAB>mastered<TAB>learning, one per command
+# the tools school counts too: its levels and its ledger are read after the
+# shell's, under a tools: prefix (both have a 02-files), and a command the
+# shell already taught stays where the shell first taught it.
 skill_rows() {
-	awk -v OFS='\t' -v cf="$CARDS" '
+	local tl tc
+	tl=$TOOLS_DIR/levels; tc=$(dirname "$TOOLS_PASSED")/cards
+	[ -d "$tl" ] || tl=
+	[ -f "$tc" ] || tc=
+	awk -v OFS='\t' -v cf="$CARDS" -v tcf="$tc" -v tld="$tl" '
 		function flush(   k, i, j, n, w, c, t) {
 			if (blk > 0 && nt > 0) {
-				k = id "/" blk "#" q; gsub(/[\t`]/, "", k)
+				k = pre id "/" blk "#" q; gsub(/[\t`]/, "", k)
 				t = (k in tier) ? tier[k] + 0 : 0
 				for (i = 1; i <= nt; i++) {
 					n = split(tl[i], w, " "); c = w[1]; if (c == "dot") c = "."
-					if (!(c in first)) { first[c] = id; order[++nc] = c }
+					if (!(c in first)) { first[c] = pre id; order[++nc] = c }
 					sk(c, c, t)
 					for (j = 2; j <= n; j++) sk(c, c " " w[j], t)
 				}
@@ -31,8 +38,10 @@ skill_rows() {
 			if (!(s in best)) { best[s] = t; items[c]++; owner[s] = c }
 			else if (t > best[s]) best[s] = t
 		}
-		FILENAME == cf { tier[$1] = $2; next }
-		FNR == 1 { flush(); m = split(FILENAME, p, "/"); id = p[m]; blk = 0 }
+		FILENAME == cf  { tier[$1] = $2; next }
+		FILENAME == tcf { tier["tools:" $1] = $2; next }
+		FNR == 1 { flush(); m = split(FILENAME, p, "/"); id = p[m]; blk = 0
+		           pre = (tld != "" && index(FILENAME, tld "/") == 1) ? "tools:" : "" }
 		/^---$/  { flush(); blk++; next }
 		/^q:/    { if (q == "") { x = $0; sub(/^q: ?/, "", x); q = x } }
 		/^teach:/ { x = $0; sub(/^teach: */, "", x); if (x != "") tl[++nt] = x }
@@ -41,7 +50,7 @@ skill_rows() {
 			for (s in best) { c = owner[s]; if (best[s] == 2) ms[c]++; else if (best[s] == 1) ln[c]++ }
 			for (i = 1; i <= nc; i++) { c = order[i]; print c, first[c], items[c], ms[c] + 0, ln[c] + 0 }
 		}
-	' FS='\t' "$CARDS" FS=' ' "$LEVELS"/* 2>/dev/null
+	' FS='\t' "$CARDS" ${tc:+"$tc"} FS=' ' "$LEVELS"/* ${tl:+"$tl"/*} 2>/dev/null
 }
 
 # skill_totals -- "skills-mastered skills commands-mastered commands"
@@ -97,7 +106,8 @@ skill_map() {
 		}
 		{
 			v = $2; sub(/-.*/, "", v); v += 0
-			for (a = 1; a <= na; a++) if (v >= afr[a] + 0 && v <= ato[a] + 0) break
+			if ($2 ~ /^tools:/) a = na + 1
+			else for (a = 1; a <= na; a++) if (v >= afr[a] + 0 && v <= ato[a] + 0) break
 			if (!(a in seen)) { seen[a] = 1; ord[++no] = a; x[a] = 0 }
 			if (x[a] % cols == 0) g[a] = g[a] "  "
 			g[a] = g[a] cell($1, $3, $4, $5); x[a]++
@@ -107,12 +117,12 @@ skill_map() {
 		END {
 			# the overview: each act as one bar of twenty, in the order you meet them
 			for (i = 1; i <= no; i++) {
-				a = ord[i]; nm = (a <= na ? anm[a] : "more")
+				a = ord[i]; nm = (a <= na ? anm[a] : "the tools school")
 				printf "  %-16s %s %s%4d/%-4d%s\n", nm, bar(an[a], am[a], al[a], 20), D, am[a], an[a], N
 			}
 			for (i = 1; i <= no; i++) {
 				a = ord[i]
-				printf "\n  %s%s%s\n%s", D, (a <= na ? anm[a] : "more"), N, g[a]
+				printf "\n  %s%s%s\n%s", D, (a <= na ? anm[a] : "the tools school"), N, g[a]
 				if (x[a] % cols) printf "\n"
 			}
 		}'
