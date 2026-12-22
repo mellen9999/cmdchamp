@@ -265,9 +265,40 @@ unsafe() {
 # run ANSWER -- stdout+stderr of the answer, executed in a fresh sandbox.
 # HOME and TMPDIR point INTO the tree: ~ and mktemp land where the answer
 # lives, and under the drop the real home is not the answer's to touch anyway.
+# vi_line ANSWER -- the shell line that replays a vi card's answer in a real vim.
+# the answer is what a person types: `:wq`, `dd`, `/word`, or `vi -R file`. it
+# runs in ex mode (-es), where no screen is needed and the result lands in a
+# file for state: to read. a vi card names its file (vifile:), may run ex lines
+# before the answer (vibefore:) and after it (viafter:, which never run when
+# the answer quit -- that is how "still open" is told from "closed"), and may
+# type keys right behind it inside the same command (vitype:, so `i` is judged
+# by what the next keys did). vim opens on line 1 like vi does; ex mode starts
+# on the last.
+vi_line() {
+	local _a=$1 _args _l _s
+	_sq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
+	_args=$(_sq "$Q_VIFILE")
+	{
+		printf '%s\n' 'normal! gg'
+		[ -z "${Q_VIBEFORE:-}" ] || printf '%s\n' "$Q_VIBEFORE"
+		case "$_a" in
+			vi|vi\ *|vim|vim\ *) _args=${_a#vi}; _args=${_args#m} ;;
+			:*|/*)     printf '%s\n' "${_a#:}" ;;
+			*)         printf 'normal! %s%s\n' "$_a" "${Q_VITYPE:-}" ;;
+		esac
+		[ -z "${Q_VIAFTER:-}" ] || printf '%s\n' "$Q_VIAFTER"
+		printf '%s\n' 'qa!'
+	} > "$TMP/vi.ex.$$"
+	_s=
+	while IFS= read -r _l; do _s="$_s $(_sq "$_l")"; done < "$TMP/vi.ex.$$"
+	rm -f "$TMP/vi.ex.$$"
+	printf '%s\n' "printf '%s\\n'$_s > .vi.ex; vim -N -u NONE -i NONE -n -es $_args -S .vi.ex </dev/null >/dev/null 2>&1; rm -f .vi.ex"
+}
+
 run_answer() {
 	sandbox_reset || return 1
 	local _drop=$DROP _to=5
+	[ -z "${Q_VIFILE:-}" ] || set -- "$(vi_line "$1")"
 	set -- "$(pre_wrap "$1")"
 	# a lab card: the network comes up first, in the same shell, and a lab
 	# that will not start says so rather than grading the answer
@@ -457,7 +488,8 @@ correct() {
 		# anything, so on a card whose right status is 1 it passed for free.
 		'['|test)  printf '%s\n' "$1" | answer_cmds | grep -qxE '\[|test' || return 1
 		           printf '%s\n' "$1" | grep -qE '(^|[;&|(] *)(! *)?(\[ *\]|test *($|[;&|)]))' && return 1 ;;
-		*) printf '%s\n' "$1" | answer_cmds | grep -qxF -- "$Q_REF" || return 1 ;;
+		# a vi card's answer is keystrokes: no command to name, the replay judges it
+		*) [ -n "${Q_VIFILE:-}" ] || printf '%s\n' "$1" | answer_cmds | grep -qxF -- "$Q_REF" || return 1 ;;
 	esac
 
 	_got=$(run_answer "$_given"); _rc=$?; SANDBOX_DIRTY=1
