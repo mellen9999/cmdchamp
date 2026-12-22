@@ -3,19 +3,21 @@
 learn the shell, c and the big command-line tools by typing real commands. every answer is run and graded on what it does, not on matching a string.
 
 ```
-  print the directory you are currently in
-  type the command, enter checks it
-$ pwd
+  new  ls
+  List directory contents.
+  list what is in this directory
+$ ls
   + correct  tier 1
-  also: echo $PWD
+    access.log     config.ini     fmt.txt        nginx.log      settings.conf
+    app.conf       daemon.ini     hosts.csv      notes.txt      share
+    ... 42 more
+  BOSS: boot  fix it  2 lines  54s                        ██████████████░░ 55/60
+  boot went dark and hid. Somewhere under maze is a directory
+  called boot. Find it, and stand in it.
+  $ cd maze
+  $ ls *
   ...
-  BOSS: n00b  no hints  30s                             ████████████░░░░ 4/5
-  these files came off another machine, and its users do not exist here
-  show me this directory with ls, long format, numeric ids not names
-$ ls -ln
-  + correct  tier 1
-  ...
-  n00b falls.  5 of 5.
+  boot falls.  fixed in 4s, 3 lines.
 ```
 
 ## install
@@ -30,7 +32,8 @@ update with `git pull && ./install.sh` from the clone. progress lives in `~/.loc
 
 ## what it covers
 
-- **shell**: 35 levels, ~1000 cards, from `echo` to signals, hold space and root. each level ends in a boss. plus missions, programs to write, a timed gauntlet
+- **one path**: `c` at the menu always goes on from where you are -- the 35 shell levels, the missions they open, then the tools school. the c track is the bonus past the last boss
+- **shell**: 35 levels, ~1000 cards, from `echo` to signals, hold space and root. every new command is shown before it is asked. each level ends in a boss that breaks something in the sandbox, and you fix it, for real, against the clock. plus missions, programs to write, a timed gauntlet
 - **c**: 30 units. read a lesson, write the program in vi, it compiles and runs against hidden cases when you save
 - **tools**: scanners, crackers, debuggers and file carvers, aimed at a lab on the sandbox's own loopback
 - spaced repetition, placement, a daily card, `Tab` for the reference page of every command the answer uses
@@ -49,8 +52,6 @@ cmdchamp help         # everything else
 ```
 
 `cmdchamp fumbles on` plus `. ~/.local/share/cmdchamp/game/hook.sh` in your `~/.bashrc` brings a card back when the same command fails at your real prompt. only the command name is kept.
-
-coming from cmdchamp 1: your bosses place you on the matching levels and your daily streak carries over, once, on first start. the old profile is only read.
 
 ## notes
 
