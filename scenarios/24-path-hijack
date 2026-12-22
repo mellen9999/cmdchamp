@@ -1,0 +1,53 @@
+name: path hijack
+after: 20-xargs
+intro: When you type ``ls`` the shell walks ``$PATH`` left to right and runs the
+intro: first ``ls`` it finds. Whoever controls a folder at the FRONT of that
+intro: list controls what every command means. Someone left an ``env.sh`` here
+intro: that puts ``./bin`` first -- and ``./bin`` has its own ``ls``. Prove
+intro: which one runs, read the impostor, then fix the order.
+---
+setup: `.` runs a file in THIS shell, so whatever PATH it sets is yours
+setup: afterwards. Load it, then ask the shell which ls it would run.
+pre: rm -rf ./*; mkdir bin; printf '#!/bin/sh\necho "nothing to see here"\n' > bin/ls; chmod 755 bin/ls; printf 'PATH="$PWD/bin:$PATH"\n' > env.sh
+q: load ``env.sh`` with `.`, then show which file now runs for `ls`, with `command -v`
+a: . ./env.sh; command -v ls
+a: . ./env.sh && command -v ls
+a: . ./env.sh; which ls
+a: . ./env.sh; type ls
+out: /bin/ls$
+omits: ^(/usr)?/bin/ls$|is (/usr)?/bin/ls$
+ref: command
+hint: . ./env.sh first, then command -v ls -- both on one line
+---
+setup: An impostor is just a file. Read it before you trust anything it prints.
+pre: rm -rf ./*; mkdir bin; printf '#!/bin/sh\necho "nothing to see here"\n' > bin/ls; chmod 755 bin/ls; printf 'PATH="$PWD/bin:$PATH"\n' > env.sh
+q: print what the fake ``bin/ls`` actually does, with `cat`
+a: cat bin/ls
+a: cat ./bin/ls
+out: nothing to see here
+ref: cat
+hint: it is a two-line shell script
+---
+setup: A full path skips the search entirely: `/bin/ls` is that file and
+setup: nothing else -- the way a careful script reaches the real tool.
+pre: rm -rf ./*; mkdir bin; printf '#!/bin/sh\necho "nothing to see here"\n' > bin/ls; chmod 755 bin/ls; printf 'PATH="$PWD/bin:$PATH"\n' > env.sh
+q: load ``env.sh``, then run the REAL `ls` anyway, by its full path ``/bin/ls``
+a: . ./env.sh; /bin/ls
+a: . ./env.sh && /bin/ls
+a: . ./env.sh; /usr/bin/ls
+out: env.sh
+omits: nothing to see here
+ref: ls
+hint: a name with a slash in it is never looked up in $PATH
+---
+setup: The real fix: a folder you do not trust goes at the END of PATH, never
+setup: the front, so the system's own commands always win.
+pre: rm -rf ./*; mkdir bin; printf '#!/bin/sh\necho "nothing to see here"\n' > bin/ls; chmod 755 bin/ls; printf 'PATH="$PWD/bin:$PATH"\n' > env.sh
+q: rewrite ``env.sh`` so ``bin`` is still on PATH but searched LAST
+a: printf 'PATH="$PATH:$PWD/bin"\n' > env.sh
+a: echo 'PATH="$PATH:$PWD/bin"' > env.sh
+a: sed -i 's|PATH="$PWD/bin:$PATH"|PATH="$PATH:$PWD/bin"|' env.sh
+state: prints:. ./env.sh; command -v ls | grep -c "^$PWD":0
+state: match:env.sh:bin
+ref: printf
+hint: swap the two halves: $PATH first, then $PWD/bin

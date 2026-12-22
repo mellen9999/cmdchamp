@@ -1,6 +1,18 @@
 name: the editor
 boss: Modal
 flavor: Two modes. You are always in the wrong one.
+fall: Insert, command, escape. You know which one you are in.
+fight: Modal got into ``server.conf`` while it was open. Three lines are wrong:
+fight: the port must be ``8080``, the host ``0.0.0.0``, and the line
+fight: ``debug=yes`` must not be there at all. Open it in vi and fix it.
+break: printf 'name=api\nhost=127.0.0.l\nport=80800\ndebug=yes\nworkers=4\n' > server.conf
+fixed: match:server.conf:^host=0\.0\.0\.0$
+fixed: match:server.conf:^port=8080$
+fixed: lacks:server.conf:debug
+fixed: match:server.conf:^name=api$
+fixed: match:server.conf:^workers=4$
+solve: sed -i -e 's/^host=.*/host=0.0.0.0/' -e 's/^port=.*/port=8080/' -e '/^debug=/d' server.conf
+clock: 120
 brief: `vi` is on nearly every unix there is, and on most machines you will be
 brief: handed. You do not have to like it; you have to be able to leave it, and
 brief: to fix a config file on a machine that has nothing else.
@@ -16,25 +28,34 @@ brief: `:set` inside `vi` turns an option on for the session -- `:set ignorecase
 brief: makes a search ignore case. `less` reads a file the same way `vi` does,
 brief: with the same keys to move, and no way to change what it shows.
 ---
+setup: the editor should come up on @txt@
 q: {open @txt@ in the editor|pull up @txt@ in `vi`|start editing @txt@ in `vi`}
 a: vi @txt@
-why: interactive
+vifile: @txt@
+viafter: call writefile([expand('%')], 'opened.txt')
+state: match:opened.txt:^@txt@$
 ref: vi
 teach: vi
 hint: vi with just a filename opens it for editing, ready in normal mode
 ---
-setup: vi opens in normal mode, where every key is a command -- typing a word there runs its letters
+setup: vi opens in normal mode, where every key is a command -- typing a word there runs its letters. the next thing you type is `jjj`
 q: {start typing text in `vi`, from normal mode|make the keys type text in `vi` instead of running commands|enter `vi`'s insert mode, from normal mode}
 a: i
-why: interactive
+vifile: @txt@
+vitype: jjj
+viafter: wq
+state: match:@txt@:jjj
 ref: vi
 teach: vi
 hint: i = insert: what you type goes in before the cursor until escape takes you back to normal mode
 ---
-setup: one stray letter sits under the cursor; you are in normal mode
+setup: one stray letter sits under the cursor, the first one in `stray.txt`; you are in normal mode
 q: {delete the one character under the cursor in `vi`|remove just the letter under the cursor, in `vi`'s normal mode|in `vi`, wipe out only the character the cursor is on}
 a: x
-why: interactive
+pre: printf 'Xhello\n' > stray.txt
+vifile: stray.txt
+viafter: wq
+state: first:stray.txt:hello
 ref: vi
 teach: vi
 hint: x deletes the character under the cursor -- like the delete key, from normal mode
@@ -42,66 +63,107 @@ hint: x deletes the character under the cursor -- like the delete key, from norm
 q: {open @txt@ read-only in `vi`, so it cannot be damaged|open @txt@ in `vi` read-only, so a stray edit cannot land|view @txt@ in `vi` without being able to save changes}
 a: vi -R @txt@
 eg: vi -R /etc/hosts
-why: interactive
+vifile: @txt@
+viafter: call writefile([&readonly], 'ro.txt')
+state: match:ro.txt:^1$
 ref: vi
 teach: vi -R
 hint: -R opens the file but blocks writes until you override it
 ---
+setup: you deleted a line in `ed.txt` by mistake, and you want the file left exactly as it was
 q: {leave vi without saving, from normal mode|quit vi from normal mode, discarding any changes|drop out of vi from normal mode and keep none of your edits}
 a: :q!
-why: interactive
+pre: printf 'one\ntwo\nthree\n' > ed.txt; cp ed.txt ed.orig
+vifile: ed.txt
+vibefore: normal! dd
+viafter: call writefile(['still here'], 'alive.txt')
+state: same:ed.txt:ed.orig
+state: gone:alive.txt
 ref: vi
 teach: vi
 hint: escape first, then colon
 ---
+setup: you deleted a line in `ed.txt` on purpose, and you want it saved
 q: {save and leave vi|write the file and quit vi|save your changes and exit vi}
 a: :wq
 a: :x
-why: interactive
+pre: printf 'one\ntwo\nthree\n' > ed.txt; cp ed.txt ed.orig
+vifile: ed.txt
+vibefore: normal! dd
+viafter: call writefile(['still here'], 'alive.txt')
+state: differs:ed.txt:ed.orig
+state: gone:alive.txt
 ref: vi
 teach: vi
 hint: :wq and :x both save and quit; :x only writes if something changed
 ---
+setup: you deleted a line in `ed.txt` on purpose, and you want it saved -- but you are not done editing
 q: {save without leaving|save the file without quitting vi|write the file but stay in vi}
 a: :w
-why: interactive
+pre: printf 'one\ntwo\nthree\n' > ed.txt; cp ed.txt ed.orig
+vifile: ed.txt
+vibefore: normal! dd
+viafter: call writefile(['still here'], 'alive.txt')
+state: differs:ed.txt:ed.orig
+state: exists:alive.txt
 ref: vi
 teach: vi
 hint: :w writes the file without leaving normal mode
 ---
 setup: a service is broken because one line in its config is wrong -- find
-setup: it and fix it without breaking anything else
+setup: it and fix it without breaking anything else. the file is `jump.txt`
 q: {jump to line 20 inside vi|move the cursor to line 20 in vi|go straight to line 20 in vi}
 a: :20
-why: interactive
+a: 20G
+pre: seq 1 30 > jump.txt
+vifile: jump.txt
+viafter: call writefile([line('.')], 'pos.txt')
+state: match:pos.txt:^20$
 ref: vi
 teach: vi
 hint: a bare :N in command mode jumps straight to line N
 ---
+setup: @log@ is open in vi with the cursor on the first line
 q: {search forward for @term@ inside vi|search forward in vi for @term@|from vi, search forward for @term@}
 a: /@term@
-why: interactive
+pre: grep -n -m1 @term@ @log@ | cut -d: -f1 > want.txt
+vifile: @log@
+viafter: call writefile([line('.')], 'pos.txt')
+state: same:pos.txt:want.txt
 ref: vi
 teach: vi
 hint: / starts a forward search, just like less and man
 ---
+setup: the config file is @cfg@, open in vi
 q: {fix every @old@ in a config, replacing it with @new@, from vi|in vi, swap every @old@ for @new@ across the config|from vi, replace every @old@ with @new@ in the config}
 a: :%s/@old@/@new@/g
-why: interactive
+vifile: @cfg@
+viafter: wq
+state: lacks:@cfg@:@old@
+state: match:@cfg@:@new@
 ref: vi
 teach: vi
 hint: the same s/// you already know from sed; % = every line, g = every match on a line
 ---
+setup: `ed.txt` is open in vi, the cursor on its first line
 q: {delete the current line in vi|remove the current line in vi|delete the line the cursor is on, in vi}
 a: dd
-why: interactive
+pre: printf 'one\ntwo\nthree\n' > ed.txt
+vifile: ed.txt
+viafter: wq
+state: first:ed.txt:two
 ref: vi
 teach: vi
 hint: dd in vi deletes (and yanks) the whole current line
 ---
+setup: you just deleted the first line of `ed.txt` by mistake, and want it back
 q: {undo the last change in vi|undo your last edit in vi|step back one change in vi}
 a: u
-why: interactive
+pre: printf 'one\ntwo\nthree\n' > ed.txt; cp ed.txt ed.orig
+vifile: ed.txt
+vibefore: normal! dd
+viafter: wq
+state: same:ed.txt:ed.orig
 ref: vi
 teach: vi
 hint: u undoes one change at a time, like most editors
@@ -113,6 +175,7 @@ ref: less
 teach: less
 hint: less pages through a file without letting you edit it
 ---
+setup: @log@ is open in less, at the top
 q: {inside less, search for @term@|from within less, search for @term@|while paging with less, search for @term@}
 a: /@term@
 why: interactive
@@ -137,10 +200,10 @@ hint: F switches less into a live-follow mode, same idea as tail -f
 setup: the shell itself has a vi mode -- turn it on and the command line at
 setup: the prompt uses the same keys you just learned in the editor: escape
 setup: for normal mode, then h j k l, w, dd, and / to search history
-q: {turn on|enable} `vi` keybindings at the shell prompt, with `set`
-a: set -o vi
+q: {turn on|enable} `vi` keybindings at the shell prompt, with `set`, then list the options with ``set -o`` to see it on
+a: set -o vi; set -o
 eg: set -o | grep vi
-why: conceptual
+out: ^vi[[:space:]]+on
 ref: set
 teach: set -o
-hint: set -o vi swaps the shell's line editor to vi keys
+hint: set -o vi swaps the shell's line editor to vi keys, and a bare set -o lists which options are on

@@ -72,7 +72,7 @@ trap 'cleanup; trap - EXIT; exit 143' TERM
 # serial line pulled. it ended learn past its EXIT trap and left the tree.
 trap 'cleanup; trap - EXIT; exit 129' HUP
 
-for _l in host wall ui ctx grade fixtures cards skillmap coach chal edit scenarios projects ctrack autopsy fumble panel explain lint corpus import selftest; do
+for _l in host wall ui ctx grade fixtures cards skillmap coach chal edit scenarios projects ctrack autopsy fumble panel explain lint corpus fight selftest; do
 	[ -f "$ROOT/lib/$_l" ] || die "missing lib/$_l"
 	. "$ROOT/lib/$_l"
 done
@@ -184,10 +184,12 @@ _avail_build() {
 	local c
 	awk '/^---$/ { n[FILENAME]++; next }
 		/^ref:/ && n[FILENAME] { sub(/^ref: */, ""); print FILENAME "\t" n[FILENAME] "\t" $1; next }
+		# a vi card replays its keystrokes in a real vim (lib/grade vi_line)
+		/^vifile:/ && n[FILENAME] { print FILENAME "\t" n[FILENAME] "\t" "vim"; next }
 		# a lab card needs the practice network and what its servers run on
 		/^lab:/ && n[FILENAME] { k = FILENAME "\t" n[FILENAME] "\t"; print k "netlab"
 			for (i = 2; i <= NF; i++) {
-				if ($i == "web" || $i == "dns") print k "python3"
+				if ($i == "web" || $i == "dns" || $i == "syslog") print k "python3"
 				else if ($i == "tls") { print k "python3"; print k "openssl" }
 				else if ($i == "ssh") { print k "sshd"; print k "ssh-keygen" }
 			}
@@ -242,7 +244,17 @@ level_nq() {
 # sort, but a learner reads "level 0", "level 1", not "level 00". 00-hello is
 # level 0 on purpose -- the rung before level 1, where you are not doing the shell
 # yet, just meeting it. one leading zero off; 10-30 keep both digits.
+# first_gate DIR -- "level N (name)" for the earliest after: in DIR, the
+# answer to "when does the first of these open"
+first_gate() {
+	local a
+	a=$(sed -n 's/^after: *//p' "$1"/* 2>/dev/null | sort | head -1)
+	[ -n "$a" ] || { echo "a later boss"; return 0; }
+	echo "level $(level_no "$a")'s boss ($(level_field "$a" boss))"
+}
 level_no() { local n=${1%%-*}; echo "${n#0}"; }
+# only_no N -- a typed level number the way level_no prints it: 00, 0 and 000 are 0
+only_no() { local n; n=$(printf '%s' "$1" | sed 's/^0*//'); echo "${n:-0}"; }
 
 # blk_index DIR CACHE -- "<id>\t<after>\t<nq>\t<name>", one row per file in
 # DIR, one pass, built once per run.
@@ -326,6 +338,8 @@ level_is_placed() { grep -qxF -- "$1" "$PLACED" 2>/dev/null; }
 # once. after that it is a wall of text between you and the questions, so every
 # later run prints only the one-line header and drops you straight in.
 BRIEFED="$STATE/briefed"
+# every teach: line whose new-thing panel has been shown, one a line
+INTRODUCED="$STATE/introduced"
 level_briefed()    { _ledger_add "$BRIEFED" "$1"; }
 level_is_briefed() { grep -qxF -- "$1" "$BRIEFED" 2>/dev/null; }
 
@@ -500,8 +514,18 @@ blk_load() {
 	Q_STATE=$(sed -n 's/^state: \{0,1\}//p' "$blk" | render "$seed")
 	Q_STATUS=$(sed -n 's/^status: \{0,1\}//p' "$blk" | head -1)
 	Q_PRE=$(sed -n 's/^pre: \{0,1\}//p' "$blk" | render "$seed" | head -1)
+	# post: runs after the answer in the same shell, to show what it did to
+	# something state: cannot read (a mount table, a header)
+	Q_POST=$(sed -n 's/^post: \{0,1\}//p' "$blk" | render "$seed" | head -1)
 	# lab: -- the card runs on the practice network (lib/wall, lab/net)
 	Q_LAB=$(sed -n 's/^lab: \{0,1\}//p' "$blk" | render "$seed" | head -1)
+	# vifile: -- the card's answer is keystrokes, replayed in a real vim on
+	# that file. vibefore:/viafter: are ex lines run around the answer, and
+	# vitype: keys typed right behind it (lib/grade vi_line)
+	Q_VIFILE=$(sed -n 's/^vifile: \{0,1\}//p' "$blk" | render "$seed" | head -1)
+	Q_VIBEFORE=$(sed -n 's/^vibefore: \{0,1\}//p' "$blk" | render "$seed")
+	Q_VIAFTER=$(sed -n 's/^viafter: \{0,1\}//p' "$blk" | render "$seed")
+	Q_VITYPE=$(sed -n 's/^vitype: \{0,1\}//p' "$blk" | render "$seed" | head -1)
 	# Q_REF is the ONE command the grader demands (tier 2 checks the typed
 	# line names it) and stays the first. Q_REFS is every page the card
 	# wants open: a chain that answers `sort -u f | wc -l` used to show
@@ -510,6 +534,9 @@ blk_load() {
 	Q_REFS=$(sed -n 's/^ref: \{0,1\}//p' "$blk")
 	Q_CMP=$(sed -n 's/^cmp: \{0,1\}//p' "$blk" | head -1)
 	Q_HINT=$(sed -n 's/^hint: \{0,1\}//p' "$blk" | render_named "$seed" | head -1)
+	# what the card teaches and one worked example, for the first time it is met
+	Q_TEACH=$(sed -n 's/^teach: \{0,1\}//p' "$blk" | head -1)
+	Q_EG=$(sed -n 's/^eg: \{0,1\}//p' "$blk" | head -1)
 	Q_SETUP=$(sed -n 's/^setup: \{0,1\}//p' "$blk" | render_named "$seed")
 	# predict: a line the learner READS instead of writes. the card asks what
 	# it prints, and the answer is that output -- the one card kind that
@@ -560,6 +587,8 @@ q_load() {
 # the tools track: its own driver beside the corpus (or where LEARN_TOOLS
 # says, for a machine that keeps it apart), on the same engine and libs.
 TOOLS_DIR=${LEARN_TOOLS:-$ROOT/tools}
+# the tools school's beaten levels, from its own state dir
+TOOLS_PASSED="${XDG_STATE_HOME:-$HOME/.local/state}/arsenal-learn/passed"
 school_tools() {
 	[ -f "$TOOLS_DIR/learn" ] && exec "$SHELLBIN" "$TOOLS_DIR/learn" "$@"
 	no "the tools track is not installed here"
@@ -618,6 +647,14 @@ ask() {                      # ask LEVEL INDEX ; returns 0 right, 1 wrong, 2 qui
 		# whatever is under it, so it says the most when what is under it is plain.
 		# wrapped the way the setup is, still fenced, so a narrow terminal breaks
 		# it between words and not wherever the edge falls.
+		# a card never seen before is taught before it is asked: the command or
+		# flag, what the reference says it does, and an example that is not the
+		# answer. nobody is tested on a thing they were never shown.
+		if [ -n "${ASK_NEW:-}" ]; then
+			_said=$(card_intro)
+			[ -n "$_said" ] && { printf '%s\n\n' "$_said"
+				Q_ROWS=$(( Q_ROWS + 1 + $(printf '%s\n' "$_said" | _prows "${COLS:-80}") )); }
+		fi
 		_said=$(printf '%s\n' "$Q_PROMPT_HI" | wrap $(( COLS < 78 ? COLS - 2 : 76 )) | sed -e 's/ *$//' -e '/./s/^/  /')
 		printf '%s\n' "$_said" | hi_expand | lit_expand
 		Q_ROWS=$(( Q_ROWS + $(printf '%s\n' "$_said" | hi_strip | lit_strip | _prows "${COLS:-80}") ))
@@ -651,7 +688,15 @@ ask() {                      # ask LEVEL INDEX ; returns 0 right, 1 wrong, 2 qui
 		cls; statusbar_again; _ask_body
 		[ -z "$_c" ] || _clock_child $(( ED_DEADLINE - $(date +%s) ))
 	}
-	local ED_REPAINT=_ask_repaint
+	local ED_REPAINT=_ask_repaint ASK_NEW=
+	# taught once per thing, not once per card: level 1 opens on pwd again,
+	# and "new pwd" a second time is a lie. an old save without the ledger
+	# falls back to the card's own history.
+	if [ "$MODE" = learn ] && [ -n "$Q_TEACH" ] && ! card_seen "$key" \
+	   && ! grep -qxF -- "$Q_TEACH" "$INTRODUCED" 2>/dev/null; then
+		ASK_NEW=1
+		_ledger_add "$INTRODUCED" "$Q_TEACH"
+	fi
 	_ask_body
 
 	case "$MODE" in
@@ -749,6 +794,7 @@ ask() {                      # ask LEVEL INDEX ; returns 0 right, 1 wrong, 2 qui
 			_stk=""
 			[ "$S_STREAK" -ge 3 ] && _stk="  ${G}${S_STREAK} in a row${N}"
 			ok "correct${tier:+  ${D}tier $tier${N}}$_stk"
+			[ "$MODE" = learn ] && ran_show "$input"
 			# five straight lights the banner; it burns until a miss
 			[ "$S_STREAK" -eq 5 ] && printf '  %s on fire -- five straight %s\n' "$V$G" "$N"
 			[ "$MODE" = learn ] && coach_right "$input"
@@ -853,6 +899,7 @@ boss_round() {
 	if [ "$right" -ge "$need" ]; then
 		statusbar "BOSS: $bname" "defeated" "$right" "$bn" ""
 		printf '\n  %s%s falls.%s  %s of %s.\n' "$G$B" "$bname" "$N" "$right" "$asked"
+		boss_fall "$id"
 		return 0
 	fi
 	statusbar "BOSS: $bname" "held" "$right" "$bn" ""
@@ -890,7 +937,8 @@ run_level() {
 		hdr "$lname" "level $(level_no "$id")  ${nq} questions"
 		level_field "$id" brief | say
 		echo
-		note "next: $nq cards, then a boss -- 4 of 5 under a $(boss_limit "$id")s clock"
+		if fight_has "$id"; then note "next: $nq cards, then a boss -- it breaks something, you fix it against the clock"
+		else note "next: $nq cards, then a boss -- 4 of 5 under a $(boss_limit "$id")s clock"; fi
 		q_needs_note "$id"
 		level_briefed "$id"
 		pause_card || return 2
@@ -952,30 +1000,37 @@ run_level() {
 	cls
 	statusbar "$lname" "$lsub" "$total" "$total" "$right"
 	printf '\n  %s%s/%s%s\n' "$B" "$right" "$total" "$N"
-	note "next: the boss -- 4 of 5, no hints"
+	if fight_has "$id"; then note "next: the boss -- it breaks the tree, you fix it, no hints"
+	else note "next: the boss -- 4 of 5, no hints"; fi
 	pause_card || return 2
 	while :; do
-		boss_round "$id"; rc=$?
+		if fight_has "$id"; then fight_round "$id"; else boss_round "$id"; fi; rc=$?
 		# a fall that was already a fall announces nothing -- asked before the
-		# write, because after it every level looks long since passed. the pause
-		# only lands when something opened, so every other boss keeps its rhythm.
+		# write, because after it every level looks long since passed. the
+		# pause always lands: without it the kill line was wiped by the next
+		# brief before anyone could read it.
 		if [ "$rc" = 0 ]; then
 			level_is_passed "$id"; _was=$?
 			level_passed "$id"
-			[ "$_was" = 0 ] || { { scn_announce "$id"; prj_announce "$id"; } && pause_card; }
+			[ "$_was" = 0 ] || { scn_announce "$id"; prj_announce "$id"; }
+			pause_card
 			return 0
 		fi
 		[ "$rc" = 2 ] && return 2
 		# a fallen learner gets the choice a fallen boss never offers:
 		# straight back in, or back to practice. EOF (the build's probes,
 		# a closed pipe) declines, so nothing automated can hang here.
-		printf '  %sretry the boss? [y/N]%s ' "$D" "$N"
+		printf '  %sretry the boss? [y/N]%s ' "$W" "$N"
 		{ key_read && _again=$KEY; } || _again=""
 		echo
 		case "$_again" in y|Y) continue ;; esac
 		return "$rc"
 	done
 }
+
+# boss_fall ID -- the boss's last words, after its "falls." line. nothing when
+# the level has no fall: field.
+boss_fall() { level_field "$1" fall | say; }
 
 # what is printed when ROOT falls: the art, the kill list -- every boss of the
 # descent by name -- and a stamp you can copy. then the one thing that is
@@ -1159,25 +1214,43 @@ daily() {
 	# drawn from the levels you have beaten -- a card you were never taught is
 	# a guess, not a test -- and before the first boss, from the level you are on
 	level_ids | while read -r _d; do level_is_passed "$_d" && echo "$_d"; done > "$TMP/daily.pool"
+	# the one daily: the tools track's beaten levels are in the draw too, so
+	# there is one card a day and one streak, not one per track
+	if [ -f "$TOOLS_DIR/learn" ] && [ -s "$TOOLS_PASSED" ]; then
+		while read -r _d; do
+			[ -f "$TOOLS_DIR/levels/$_d" ] && echo "tools/$_d"
+		done < "$TOOLS_PASSED" >> "$TMP/daily.pool"
+	fi
 	[ -s "$TMP/daily.pool" ] || resume_target > "$TMP/daily.pool" || level_ids | head -1 > "$TMP/daily.pool"
 	nl=$(grep -c . "$TMP/daily.pool")
 	# seeded by the day and drawn in THIS shell: a subshell re-seeds RANDOM
 	# from its own pid, and the card would change every time you opened it
 	RANDOM=$(( $(date +%s 2>/dev/null || echo 0) / 86400 ))
 	rnd "$nl"; lvl=$(sed -n "$((REPLY + 1))p" "$TMP/daily.pool")
-	nq=$(level_nq "$lvl")
-	[ "$nq" -gt 0 ] || { no "no daily today: level $lvl has no questions."; return 1; }
-	rnd "$nq"; idx=$(q_avail "$lvl" | sed -n "$((REPLY + 1))p")
-	BOSS_LIMIT=$(boss_limit "$lvl")   # the clock that level's own boss runs
-	cls
-	hdr "daily" "$day"
-	note "one card from what you have beaten. $(boss_limit "$lvl")s on the clock. no hints."
-	pause_card || return 0
-	cls
-	statusbar "daily" "$day  no hints  quit: leave" 1 1 ""
-	MODE=boss
-	ask "$lvl" "$idx"; rc=$?
-	MODE=learn
+	case "$lvl" in
+	tools/*)
+		cls
+		hdr "daily" "$day"
+		note "one card from what you have beaten -- today it is a tools card. no hints."
+		pause_card || return 0
+		rnd 32768
+		"$SHELLBIN" "$TOOLS_DIR/learn" daily-card "${lvl#tools/}" "$REPLY"; rc=$?
+		[ "$rc" -le 2 ] || rc=1 ;;
+	*)
+		nq=$(level_nq "$lvl")
+		[ "$nq" -gt 0 ] || { no "no daily today: level $lvl has no questions."; return 1; }
+		rnd "$nq"; idx=$(q_avail "$lvl" | sed -n "$((REPLY + 1))p")
+		BOSS_LIMIT=$(boss_limit "$lvl")   # the clock that level's own boss runs
+		cls
+		hdr "daily" "$day"
+		note "one card from what you have beaten. $(boss_limit "$lvl")s on the clock. no hints."
+		pause_card || return 0
+		cls
+		statusbar "daily" "$day  no hints  quit: leave" 1 1 ""
+		MODE=boss
+		ask "$lvl" "$idx"; rc=$?
+		MODE=learn ;;
+	esac
 	[ "$rc" = 2 ] && return 0
 	# a persistent day-streak: the daily is once a day by construction, so a
 	# streak means showing up and getting it right on consecutive UTC days. the
@@ -1228,6 +1301,16 @@ c_progress() {
 	printf '%s %s\n' "${ud:-0}" "${u:-0}"
 }
 
+# c_open -- the c track is the bonus past the last boss: C is a language, not
+# a command, so it is not on the climb. it opens when every level has fallen,
+# and stays open for anyone who already started it.
+c_open() {
+	resume_target >/dev/null || return 0
+	set -- $(c_progress)
+	[ "${1:-0}" -gt 0 ]
+}
+c_locked_note() { no "the c bonus opens when the last boss falls -- $ME continues the climb."; }
+
 # tools_count -- "passed total" for the tools school, or nothing when it is
 # not set up here. the tools track is the authority on its own missions, so ask it
 # to list them; its ledger lives under its own state dir, beside its tools. it is a
@@ -1239,7 +1322,7 @@ tools_count() {
 	an=$(printf '%s\n' "$list" | grep -c .); [ "${an:-0}" -gt 0 ] || return 1
 	am=$(printf '%s\n' "$list" | awk 'NR == FNR { m[$0] = 1; next }
 		($0 in m) { c++ } END { print c + 0 }' \
-		- "${XDG_STATE_HOME:-$HOME/.local/state}/arsenal-learn/passed" 2>/dev/null)
+		- "$TOOLS_PASSED" 2>/dev/null)
 	printf '%s %s\n' "${am:-0}" "$an"
 }
 
@@ -1252,20 +1335,20 @@ journey_also() {
 	read -r cud cut <<-EOF
 	$(c_progress)
 	EOF
-	# the tools track's half goes to a line of its own where the two would wrap
+	# the c half goes to a line of its own where the two would wrap
 	w="${cud:-0}${cut:-0}"
 	if [ -n "$ars" ]; then w="$w$ars        "; else w="${w}not installed"; fi
 	[ $((31 + ${#w})) -le "${TERM_COLS:-80}" ] || sep="$NL  "
-	printf '  %sc track%s %s%s/%s%s units' "$D" "$N" \
-		"$([ "${cud:-0}" -gt 0 ] && [ "$cud" = "$cut" ] && echo "$G" || echo "$D")" \
-		"${cud:-0}" "${cut:-0}" "$N"
 	if [ -n "$ars" ]; then
 		am=${ars%% *}; an=${ars##* }
-		printf '%s%stools%s %s%s/%s%s levels' "$sep" "$D" "$N" \
+		printf '  %stools%s %s%s/%s%s levels' "$D" "$N" \
 			"$([ "$am" = "$an" ] && echo "$G" || echo "$D")" "$am" "$an" "$N"
 	else
-		printf '%s%stools%s %snot installed%s' "$sep" "$D" "$N" "$D" "$N"
+		printf '  %stools%s %snot installed%s' "$D" "$N" "$D" "$N"
 	fi
+	printf '%s%sc bonus%s %s%s/%s%s units' "$sep" "$D" "$N" \
+		"$([ "${cud:-0}" -gt 0 ] && [ "$cud" = "$cut" ] && echo "$G" || echo "$D")" \
+		"${cud:-0}" "${cut:-0}" "$N"
 	echo
 }
 
@@ -1285,9 +1368,6 @@ journey_summary() {
 	set -- $(skill_totals)
 	printf '  %sskills%s   %s%s/%s%s mastered, %s/%s commands whole -- %s map shows them\n' "$W" "$N" \
 		"$([ "$1" = "$2" ] && echo "$G" || echo "$D")" "$1" "$2" "$N" "$3" "$4" "$ME"
-	printf '  %sc track%s  %s%s/%s%s units written\n' "$W" "$N" \
-		"$([ "${cud:-0}" -gt 0 ] && [ "$cud" = "$cut" ] && echo "$G" || echo "$D")" \
-		"${cud:-0}" "${cut:-0}" "$N"
 	if ars=$(tools_count); then
 		am=${ars%% *}; an=${ars##* }
 		printf '  %stools%s    %s%s/%s%s levels\n' "$W" "$N" \
@@ -1295,19 +1375,27 @@ journey_summary() {
 	else
 		printf '  %stools%s    %snot installed here%s\n' "$W" "$N" "$D" "$N"
 	fi
-	# one next step across all three: finish the shell track, then the c track, then the
-	# tools track. the shell track's own resume knows which level; the others just name the
+	printf '  %sc bonus%s  %s%s/%s%s units written\n' "$W" "$N" \
+		"$([ "${cud:-0}" -gt 0 ] && [ "$cud" = "$cut" ] && echo "$G" || echo "$D")" \
+		"${cud:-0}" "${cut:-0}" "$N"
+	# one next step across the one path: the shell, then the tools, then the c
+	# bonus. the shell's own resume knows which level; the others name the
 	# track, which is where its own menu picks the card up.
 	if [ "$fh" != "$ft" ]; then nx="$ME -- the shell has levels left"
-	elif [ "${cut:-0}" -gt 0 ] && [ "${cud:-0}" != "${cut:-0}" ]; then nx="$ME c -- the c track has units left"
-	elif [ -n "$ars" ] && [ "${am:-0}" != "${an:-0}" ]; then nx="$ME tools -- the tools track has levels left"
+	elif [ -n "$ars" ] && [ "${am:-0}" != "${an:-0}" ]; then nx="$ME tools -- the descent goes on below root"
+	elif [ "${cud:-0}" != "${cut:-0}" ]; then nx="$ME c -- the bonus is open"
 	fi
 	[ -n "$nx" ] && note "next: $nx"
 }
 
 # ---- stats ----------------------------------------------------------------
 
+# stats -- the mastery page. taller than the screen, it pages like the map
 stats() {
+	_stats_body > "$TMP/stats"
+	page "$TMP/stats"
+}
+_stats_body() {
 	# grep -c prints its 0 AND fails on an empty file, so an `|| echo 0` after it
 	# made the title "0", a newline, "0 cards" on every fresh install
 	local nc; nc=$(grep -c . "$CARDS" 2>/dev/null) || nc=0
@@ -1318,7 +1406,7 @@ stats() {
 	# the name column: 28 wide, or what a narrow screen leaves beside a count
 	sw=$(( ${TERM_COLS:-80} - 9 )); [ "$sw" -le 28 ] || sw=28
 	[ $((3 + sw + ${#lab})) -lt "${TERM_COLS:-80}" ] || lab=held
-	printf "  %s%-${sw}s %s%s\n" "$D" level "$lab" "$N"
+	printf "   %s%-${sw}s %s%s\n" "$D" level "$lab" "$N"
 	# one pass, and the same one held_ids uses: counting by key prefix here
 	# and by rebuilt key there would be two answers to "have you still got
 	# this level", which is the drift every shared walker in here exists to
@@ -1334,7 +1422,7 @@ stats() {
 	# long for a narrow screen gives up its last words rather than wrap its
 	# count onto a line of its own.
 	level_ids | awk -v W="$W" -v N="$N" -v D="$D" -v G="$G" -v cw="${TERM_COLS:-80}" -v p="$sw" \
-		-v mf="$TMP/mastered" -v xf="$TMP/levels.index" -v af="$ACTS" '
+		-v mf="$TMP/mastered" -v xf="$TMP/levels.index" -v af="$ACTS" -v pf="$PASSED" '
 		BEGIN {
 			while ((getline l < mf) > 0) { split(l, f, " "); m[f[1]] = f[2] }
 			# id, after, nq, then the name: the rest of the line, tabs and all
@@ -1345,16 +1433,20 @@ stats() {
 			}
 			while ((getline l < af) > 0)
 				if (split(l, f, "\t") >= 4) { na++; afr[na] = f[1]; ato[na] = f[2]; anm[na] = f[3] }
+			while ((getline l < pf) > 0) won[l] = 1
 		}
 		{
 			v = $0; sub(/-.*/, "", v); v += 0
 			for (i = 1; i <= na; i++) if (v >= afr[i] + 0 && v <= ato[i] + 0) break
 			if (i <= na && i != cur) { cur = i; printf "\n  %s%s%s\n", D, anm[i], N }
 			n = nq[$0] + 0; h = m[$0] + 0; t = nm[$0]
-			r = cw - 4 - length(h "/" n)
+			r = cw - 5 - length(h "/" n); if (r > p) r = p
 			if (length(t) > r) { t = substr(t, 1, r + 1); if (!sub(/ [^ ]*$/, "", t)) t = substr(t, 1, r) }
 			w = length(t) > p ? length(t) : p
-			printf "  %s%-" w "s%s %s%s/%s%s\n", W, t, N, (h == n ? G : D), h, n, N
+			# a mark a one-colour screen can read: + the boss fell, * every
+			# card held -- green alone said "held" to nobody on a vt320
+			mk = (h == n && n > 0) ? "*" : (($0 in won) ? "+" : " ")
+			printf " %s %s%-" w "s%s %s%s/%s%s\n", mk, W, t, N, (h == n ? G : D), h, n, N
 		}'
 	# mission cards key on "scn/..." rather than a level id, so they earn
 	# their own row instead of vanishing out of every level's count above.
@@ -1362,7 +1454,7 @@ stats() {
 	$(awk -F'\t' '$1 ~ /^scn\// { c++; if ($2 == 2) m++ } END { print m + 0, c + 0 }' "$CARDS" 2>/dev/null)
 	EOF
 	if [ "${sn:-0}" -gt 0 ]; then
-		printf "  %s%-${sw}s%s %s%s/%s%s\n" "$W" missions "$N" \
+		printf "   %s%-${sw}s%s %s%s/%s%s\n" "$W" missions "$N" \
 			"$([ "$sm" = "$sn" ] && echo "$G" || echo "$D")" "$sm" "$sn" "$N"
 	fi
 	# projects sit apart on purpose: they are not cards, they do not decay,
@@ -1371,7 +1463,7 @@ stats() {
 	$(prj_tally)
 	EOF
 	if [ "${pn:-0}" -gt 0 ]; then
-		printf "  %s%-${sw}s%s %s%s/%s%s\n" "$W" projects "$N" \
+		printf "   %s%-${sw}s%s %s%s/%s%s\n" "$W" projects "$N" \
 			"$([ "$pm" = "$pn" ] && echo "$G" || echo "$D")" "$pm" "$pn" "$N"
 	fi
 	# the cards that keep getting away. everything above this line says where
@@ -1384,7 +1476,7 @@ stats() {
 		local _dd _ds _db _bs; read -r _dd _ds _db < "$DAILY" 2>/dev/null || true
 		_bs="  ${D}best ${_db:-0}"
 		[ $((3 + sw + ${#_ds} + 7 + ${#_db})) -lt "${TERM_COLS:-80}" ] || _bs=
-		[ -n "${_ds:-}" ] && printf "  %s%-${sw}s%s %s%s%s%s%s\n" \
+		[ -n "${_ds:-}" ] && printf "   %s%-${sw}s%s %s%s%s%s%s\n" \
 			"$W" "daily streak" "$N" "$G" "${_ds:-0}" "$N" "$_bs" "$N"
 	fi
 	lk=$(cards_leeches 3 | head -5)
@@ -1430,7 +1522,7 @@ stats() {
 	fi
 	note "tier 2 is mastered. every card carries its own due date -- $(cards_ndue) due now."
 	note "a card left more than $GRACE_DAYS days past due loses a rung."
-	note "a level in green is HELD: the gauntlet wants all of them at once."
+	note "+ the boss fell  * every card held -- the gauntlet wants every level held."
 }
 
 # ---- session summary ------------------------------------------------------
@@ -1502,7 +1594,6 @@ S_RIGHT=0; S_WRONG=0; S_STREAK=0; S_BEST=0; S_START=$(date +%s 2>/dev/null || ec
 tmp_sweep
 cards_init
 migrate
-v1_import
 cards_rehome
 cards_decay
 # the prompt loop, drained before anything reads the schedule. cards_decay has
@@ -1525,6 +1616,7 @@ usage() {
 	$ME	the main menu (or resumes, when piped)
 	$ME N	practice level N
 	$ME brief N	reprint level N's teaching brief
+	$ME boss N	fight level N's boss again, for practice
 	$ME ref CMD	the reference entry for a command
 	$ME CMD	same, shorthand
 	$ME -k WORD	search the corpus
@@ -1623,12 +1715,32 @@ resume_target() {
 }
 
 resume() {
-	local _all=1 _ran=0 _id _stale
+	local _all=1 _ran=0 _id _stale _sid
 	for _id in $(level_ids); do
 		level_pending "$_id" || continue
 		_ran=1
+		# a mission the climb has opened comes before the next level: one
+		# path, nothing to go looking for
+		for _sid in $(scn_due); do
+			run_scenario "$_sid" || { [ $? = 2 ] && { _all=0; break 2; }; }
+		done
 		run_level "$_id" || { _all=0; break; }
 	done
+	# one path: past ROOT the descent goes on into the tools school, from the
+	# same continue -- nothing to go looking for in another menu
+	if [ "$_ran" = 0 ] || [ "$_all" = 1 ]; then
+		[ "$_all" = 1 ] && [ "$_ran" = 1 ] && victory
+		if tools_pending; then
+			set -- $(tools_count)
+			cls
+			hdr "$ME" "below root"
+			note "the shell is beaten. the descent goes on: the tools school, $(( $2 - $1 )) levels to go."
+			pause_card || return 0
+			"$SHELLBIN" "$TOOLS_DIR/learn" continue || :
+			return 0
+		fi
+		[ "$_ran" = 1 ] && return 0
+	fi
 	if [ "$_ran" = 0 ]; then
 		# nothing left to sit is not the same as holding it all. this printed
 		# "the gauntlet is open" after a pure placement run while the gauntlet
@@ -1649,9 +1761,16 @@ resume() {
 			note "'$ME review' is where they come back."
 		fi
 		pause_card || return 0
-	elif [ "$_all" = 1 ]; then
-		victory
 	fi
+}
+
+# tools_pending -- the tools school is here and has a level whose boss stands
+tools_pending() {
+	local a
+	[ -f "$TOOLS_DIR/learn" ] || return 1
+	a=$(tools_count) || return 1
+	set -- $a
+	[ "$1" != "$2" ]
 }
 
 # menu_banner LEFT -- cmdchamp in block letters, and how many bosses still
@@ -1800,7 +1919,8 @@ menu() {
 		else _mi_off m missions "locked until a level unlocks one"; fi
 		if projects_any_unlocked; then _mi w projects "write a program against a spec"
 		else _mi_off w projects "locked until a level unlocks one"; fi
-		_mi C "c track" "shift-c: lessons, written in vi"
+		if c_open; then _mi C "c bonus" "shift-c: the language under the shell, in vi"
+		else _mi_off C "c bonus" "opens when the last boss falls"; fi
 		[ -f "$TOOLS_DIR/learn" ] && _mi T "tools" "shift-t: scanners, crackers, a lab of your own"
 		_mi t shell     "a shell in the tree the cards use"
 		_mi k "skill map" "every command and flag, filling in"
@@ -1810,7 +1930,7 @@ menu() {
 		_mi q quit      ""
 		_mi_end
 		rule
-		printf '  %schoose%s ' "$D" "$N"
+		printf '  %schoose%s ' "$W" "$N"
 		key_read || break; k=$KEY
 		echo
 		case "$k" in
@@ -1821,7 +1941,8 @@ menu() {
 			   if [ -n "$id" ]; then run_level "$id"; else no "no level $k"; pause_card; fi ;;
 			r) review 20 ;;
 			d) daily ;;
-			g) if [ "$unlocked" = 1 ]; then challenge; else no "the gauntlet is locked."; pause_card; fi ;;
+			g) if [ "$unlocked" = 1 ]; then challenge
+			   else no "the gauntlet wants every boss down and every level held: $p/$t down, $h held"; pause_card; fi ;;
 			x) place ;;
 			f) cls; printf '  %swhich command? (a name like grep, then enter)%s ' "$W" "$N"
 			   IFS= read -r k 2>/dev/null || continue
@@ -1829,15 +1950,15 @@ menu() {
 			   if [ -f "$REF/$(refname "$k")" ]; then cls; ref "$k"
 			   else no "no page for '$k'"; fi
 			   pause_card ;;
-			m) if scenarios_any_unlocked; then scenarios_menu; else no "no missions unlocked yet."; pause_card; fi ;;
-			w) if projects_any_unlocked; then projects_menu; else no "no projects unlocked yet."; pause_card; fi ;;
-			C) c_home ;;
+			m) if scenarios_any_unlocked; then scenarios_menu; else no "no missions yet -- the first opens when $(first_gate "$SCENARIOS") falls."; pause_card; fi ;;
+			w) if projects_any_unlocked; then projects_menu; else no "no projects yet -- the first opens when $(first_gate "$PROJECTS") falls."; pause_card; fi ;;
+			C) if c_open; then c_home; else c_locked_note; pause_card; fi ;;
 			T) [ -f "$TOOLS_DIR/learn" ] && { "$SHELLBIN" "$TOOLS_DIR/learn" || :; } ;;
 			t) playground "" ;;
-			k) cls; skill_map; pause_card ;;
-			s) cls; stats; pause_card ;;
+			k) cls; skill_map; [ "$PAGED" = 1 ] || pause_card ;;
+			s) cls; stats; [ "$PAGED" = 1 ] || pause_card ;;
 			a) cls; autopsy; pause_card ;;
-			h|'?') cls; usage; pause_card ;;
+			h|'?') cls; usage > "$TMP/help"; page "$TMP/help"; [ "$PAGED" = 1 ] || pause_card ;;
 			q|:q|Q|"$E_EOT") break ;;   # q or Ctrl-D leaves
 		esac
 	done
@@ -1860,6 +1981,11 @@ case "${1:-}" in
 	          [ -n "$_id" ] || die "no level $1"
 	          hdr "$(level_field "$_id" name)" "level $(level_no "$_id")"
 	          level_field "$_id" brief | say ;;
+	boss)     shift; [ -n "${1:-}" ] || die "usage: $ME boss N"
+	          _id=$(level_ids | grep "^0*$1-" | head -1)
+	          [ -n "$_id" ] || die "no level $1"
+	          # a rematch: the fight or the quiz, recorded nowhere
+	          if fight_has "$_id"; then fight_round "$_id"; else boss_round "$_id"; fi; pause_card ;;
 	-k)       shift; search "$@" ;;
 	list)     if [ -t 1 ]; then catalog; else surface; fi ;;
 	stats)    stats ;;
@@ -1868,7 +1994,7 @@ case "${1:-}" in
 	necessity) necessity "${2:-}" ;;
 	daily)    daily; session_summary ;;
 	place)    place; session_summary ;;
-	lint)     shift; lint "${1:-}"; _lr=$?; lint_words || _lr=1; exit $_lr ;;
+	lint)     shift; lint "${1:-}"; _lr=$?; lint_words || _lr=1; lint_falls || _lr=1; exit $_lr ;;
 	challenge) shift
 	          case "${1:-}" in
 	          	check) chal_check ;;
@@ -1906,7 +2032,7 @@ case "${1:-}" in
 	          case "${1:-}" in
 	          	check) c_check && echo "learn: $(c_ids | grep -c .) c unit(s) check out" ;;
 	          	lint)  c_lint && echo "learn: $(c_ids | grep -c .) c unit(s) lint clean" ;;
-	          	'')    c_home ;;
+	          	'')    if c_open; then c_home; else c_locked_note; fi ;;
 	          	review) c_review_cmd ;;
 	          	-k)    [ -n "${2:-}" ] || die "usage: $ME c -k WORD"; c_find "$2" ;;
 	          	help)  c_help ;;

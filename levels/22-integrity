@@ -1,6 +1,7 @@
 name: integrity
 boss: Collision
 flavor: Your hashes are already broken.
+fall: The hashes match. Nothing changed that you did not see.
 brief: A hash turns any amount of data into a short fixed string. Change one
 brief: bit anywhere and the hash changes completely. That is the whole idea,
 brief: and it is what package managers, git and signed downloads are built on.
@@ -17,6 +18,33 @@ brief: `diff` names the lines. `base64` is neither a hash nor encryption -- it
 brief: carries arbitrary bytes through something that only accepts text.
 brief:
 brief: `-c` here means check, not count.
+fight: Collision tampered with ``pkgs``. ``pkgs/SHA256SUMS`` is the truth and must
+fight: not change. Some packages no longer match it and one is gone. Two mirrors
+fight: hold copies -- ``mirror1`` as they are, ``mirror2`` base64-encoded, one
+fight: ``NAME.b64`` file each -- and neither mirror is clean all the way through.
+fight: First write ``bad.txt``: the name of every package that fails the check,
+fight: one per line, sorted. Then repair them all from whichever copy is right,
+fight: until ``cd pkgs && sha256sum -c SHA256SUMS`` has nothing wrong to say.
+break: mkdir -p pkgs mirror1 mirror2
+break: for n in alpha beta delta eps; do echo "package $n" > "pkgs/$n.txt"; done
+break: printf '\000\001\002\377\376 gamma\n' > pkgs/gamma.bin
+break: ( cd pkgs && sha256sum alpha.txt beta.txt delta.txt eps.txt gamma.bin > SHA256SUMS )
+break: cp pkgs/SHA256SUMS ../.fw-sums
+break: cp pkgs/*.txt pkgs/gamma.bin mirror1/
+break: echo 'package gamma BAD' > mirror1/gamma.bin
+break: for n in alpha beta delta eps; do base64 "pkgs/$n.txt" > "mirror2/$n.txt.b64"; done
+break: base64 pkgs/gamma.bin > mirror2/gamma.bin.b64
+break: echo 'package alpha BAD' | base64 > mirror2/alpha.txt.b64; echo 'package beta BAD' | base64 > mirror2/beta.txt.b64
+break: echo 'package beta TAMPERED' > pkgs/beta.txt; printf '\000\001\002\377\376 gammA\n' > pkgs/gamma.bin; rm pkgs/eps.txt
+break: printf 'beta.txt\neps.txt\ngamma.bin\n' > ../.fw-bad
+fixed: same:bad.txt:../.fw-bad
+fixed: prints:cd pkgs && sha256sum -c SHA256SUMS | grep -vc 'OK$':0
+fixed: same:pkgs/SHA256SUMS:../.fw-sums
+fixed: prints:ls pkgs | wc -l:6
+solve: ( cd pkgs && sha256sum -c SHA256SUMS 2>/dev/null | grep -v ': OK$' | cut -d: -f1 | sort ) > bad.txt
+solve: cp mirror1/beta.txt mirror1/eps.txt pkgs/
+solve: base64 -d mirror2/gamma.bin.b64 > pkgs/gamma.bin
+clock: 240
 ---
 q: {check @txt@ against a published hash -- get its sha256 first|hash @txt@ with sha256 to compare against what was published|run `sha256sum` on @txt@ to see its current hash}
 a: sha256sum @txt@

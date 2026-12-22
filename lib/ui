@@ -47,8 +47,9 @@
 # whatever the far end runs, and down a serial line from whatever is bolted to
 # the other end of that. COLOUR is the terminal's own eight rather than a
 # 256-colour ramp: those always exist, and they arrive in the reader's scheme
-# instead of fighting it -- 1..7 above, 0 only ever through V, which swaps
-# foreground and back, and 8 only as D, for the reason written at D itself.
+# instead of fighting it -- 1..6 above, 0 only ever through V, which swaps
+# foreground and back, never 7 or 8, and the brights never: W and D are the
+# reader's own foreground, for the reason written at D itself.
 # MONO is a vt320: no colour, and it drops every colour escape without a
 # word, so the whole channel would vanish silently -- bold, underline and
 # reverse carry the same distinctions. NONE is NO_COLOR, TERM=dumb, or
@@ -180,6 +181,28 @@ if [ "$_unk" = 1 ] && [ -t 0 ] && [ -t 1 ]; then
 	unset _stty _cpr _c
 fi
 
+# page FILE -- a screen taller than the terminal goes through less, with the
+# keys on its first line; a short one, or no less, or no terminal, just prints.
+# PAGED=1 when less had it: q already took you back, so no pause after.
+PAGED=0
+page() {
+	PAGED=0
+	if [ -t 1 ] && [ "$(wc -l < "$1")" -ge "${TERM_LINES:-24}" ] && command -v less >/dev/null 2>&1; then
+		{ printf '  %sspace%s more  %s/word%s find  %sq%s back\n' "$C$B" "$N" "$C$B" "$N" "$C$B" "$N"; cat "$1"; } | less -R
+		PAGED=1
+	else
+		cat "$1"
+	fi
+}
+
+# scrub -- what a command printed, made safe to put on this screen: escape
+# sequences and control bytes out (a `clear` or a colour must not reach the
+# terminal through a card), tabs to spaces so a width cut means a width.
+scrub() {
+	LC_ALL=C sed "s/${ESC}\\[[0-9;?]*[A-Za-z]//g; s/${ESC}[()][0-9A-Za-z]//g" \
+		| LC_ALL=C tr -d '\000-\010\013-\037\177' | expand
+}
+
 # _ui_colours TIER -- the whole palette, and a function for the same reason the
 # three marks are: a value set inline with the tier cannot be asserted without a
 # terminal, and the build runs the selftest under NO_COLOR, where every one of
@@ -211,11 +234,14 @@ _ui_colours() {
 		Y="${ESC}[33m"
 		M="${ESC}[35m"
 		C="${ESC}[36m"
-		W="${ESC}[37m"
-		# dim has to name a colour. a bare \033[2m keeps the terminal's DEFAULT
-		# foreground, which under most schemes is brighter than the 37 live text
-		# uses -- the quiet rows then read as the loudest thing on the screen.
-		D="${ESC}[90m"
+		# live text is the terminal's OWN foreground, and quiet text is that
+		# same foreground at half strength. both follow the reader's scheme, so
+		# neither can land on the background: 37 is invisible on a light
+		# scheme, and 90 -- bright black -- IS the background on any palette
+		# that keeps to the eight, which blanked every hint, count and prompt.
+		# a terminal with no faint draws D as plain W: same words, still read.
+		W="${ESC}[39m"
+		D="${ESC}[0;2m"
 	else
 		# the loud half reverses, the quiet half bolds. dim is the exception: a
 		# vt-series terminal has no faint, so quiet text is simply NOT bold --
@@ -465,9 +491,9 @@ unset _tier   # _csi stays: cls(), the clock and SYNC_* all ask it
 # whitespace it already sits in: "|" and "." both read as something else in a
 # curriculum that teaches the pipe and the sentence.
 if [ "$UNI" = 1 ]; then
-	BAR_F='█' BAR_E='░' SEP=' · '
+	BAR_F='█' BAR_H='▓' BAR_E='░' SEP=' · '
 else
-	BAR_F='#' BAR_E='-' SEP='  '
+	BAR_F='#' BAR_H='+' BAR_E='-' SEP='  '
 fi
 
 # Ctrl-D. under -icanon the terminal stops turning it into end-of-file and
@@ -1178,7 +1204,7 @@ key_read() {
 # non-interactive returns at once so nothing automated ever hangs here.
 pause_card() {
 	[ -t 0 ] || return 0
-	printf '\n  %s[enter] next%s ' "$D" "$N"
+	printf '\n  %s[enter]%s next ' "$C$B" "$N"
 	_pc_tty=$(stty -g 2>/dev/null) || _pc_tty=
 	if [ -n "$_pc_tty" ] && stty -icanon -echo 2>/dev/null; then
 		IFS= read -r -n 1 _pc 2>/dev/null || _pc=q

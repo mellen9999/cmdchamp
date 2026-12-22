@@ -1,6 +1,15 @@
 name: exit status and the special variables
 boss: AndOr
 flavor: True or false. Live or die.
+fall: Zero is success. Anything else is a story. You read both.
+fight: AndOr rigged ``health.sh`` to report success no matter what. It must exit
+fight: 0 when ``service.pid`` exists and 1 when it does not -- printing nothing
+fight: either way. Right now ``service.pid`` is gone, and the script still says 0.
+break: printf '#!/bin/sh\nls service.pid\nexit 0\n' > health.sh
+fixed: prints:sh health.sh; echo $?:1
+fixed: prints:touch service.pid; sh health.sh; echo $?; rm -f service.pid:0
+solve: printf '#!/bin/sh\n[ -e service.pid ]\n' > health.sh
+clock: 150
 syntax: ||, $?, $$, $!, &, $#, $@, $*, $0, $1..$9, --, ( ), { }, \
 brief: Every command ends with a number: 0 means it worked (a thumbs up),
 brief: anything else means it failed (a thumbs down). `$?` holds the last one.
@@ -96,21 +105,23 @@ ref: grep
 teach: grep -q
 hint: a leading `!` flips the status
 ---
-q: {make a broken step stop the script instead of continuing|one failing command should end the script, not be ignored|stop at the first failure rather than carrying on}, with `set`
-a: set -e
-eg: set -e; false; echo unreachable
-why: conceptual
+q: {make a broken step stop the script: `set` it, then run `false` and `echo` ``unreachable`` -- that word must never print|one failing command should end the script: `set` it, then `false`, then `echo` ``unreachable`` that never runs|stop at the first failure rather than carrying on: `set` it, then `false` and `echo` ``unreachable``}, with `set`
+a: set -e; false; echo unreachable
+eg: set -e; cp a b; echo copied
+state: omits:unreachable
+status: 1
 ref: set
 teach: set -e
 hint: `set -e` makes any failing command end the script immediately
 ---
-q: {catch a typo'd variable expanding to empty -- fail loudly|a misspelled variable is an error -- not an empty string|an unset variable should stop the shell -- not blank out}, with `set`
-a: set -u
+q: {catch a typo'd variable: `set` it, then `echo` ``$NOPE`` -- an unset variable must be an error, not a blank line|a misspelled variable is an error: `set` it, then `echo` ``$NOPE``|an unset variable should stop the shell: `set` it, then `echo` ``$NOPE``}, with `set`
+a: set -u; echo $NOPE
+a: set -u; echo "$NOPE"
 eg: set -u; echo "$UNSET_VAR"
-why: conceptual
+out: unbound variable|not set|unset
 ref: set
 teach: set -u
-hint: `set -u` turns a reference to an unset variable into a hard error
+hint: `set -u` turns a reference to an unset variable into a hard error -- without it you get an empty line
 ---
 q: {`cd` into @word@-place, or create it if that fails|enter @word@-place, falling back to creating it if `cd` fails|`cd` into @word@-place or, failing that, make it}
 a: cd @word@-place || mkdir @word@-place
@@ -119,17 +130,20 @@ ref: cd
 teach: cd
 hint: || only runs its right side when the left side's exit status is nonzero -- cd fails cleanly when the target is missing
 ---
-q: {make the shell show each command as it runs, for debugging|trace every command, so you can see where the script goes|print each line as it executes, to debug this}, with `set`
-a: set -x
+q: {make the shell show each command as it runs: `set` it, then `echo` ``hi`` -- the trace line shows up|trace every command so you can see where the script goes: `set` it, then `echo` ``hi``|print each line as it executes: `set` it, then `echo` ``hi`` and read the ``+`` line}, with `set`
+a: set -x; echo hi
 eg: set -x; ls /tmp
-why: conceptual
+out: ^\+ echo hi
 ref: set
 teach: set -x
-hint: `set -x` prints each command before it runs
+hint: `set -x` prints each command, behind a +, before it runs
 ---
-q: {turn command tracing back off|stop tracing each command}, with `set`
-a: set +x
-why: conceptual
+setup: tracing is on and every command is printed behind a `+`
+q: {turn command tracing back off, then `echo` ``hi`` -- no ``+ echo`` line this time|stop tracing each command, then `echo` ``hi``}, with `set`
+a: set +x; echo hi
+pre: set -x
+state: omits:^\+ echo
+out: ^hi$
 ref: set
 teach: set
 hint: `set +x` -- a plus turns an option off, the mirror of `-x` turning it on

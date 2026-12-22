@@ -1,5 +1,5 @@
 #!/bin/sh
-# lab/net TMP [web] [tls] [ssh] [dns] [if=NAME] -- a tiny network for one answer.
+# lab/net TMP [root] [web] [tls] [ssh] [dns] [if=NAME] -- a tiny network for one answer.
 #
 # runs first, inside the net wall (root in a namespace of its own, nothing
 # reaches the real network), and dies with the answer. you are 10.0.0.42 on
@@ -11,6 +11,9 @@
 #   ssh  sshd on 22 2222; every pool user logs in with ~/.ssh/id_ed25519,
 #        and lands in ../remote, which the card's state: lines can read
 #   dns  a nameserver on 53 that knows the pool names (A, PTR, MX)
+#   chat a greeting on every port in pools/ports that nothing else holds
+#   syslog  /dev/log in your own namespace, appended to ../syslog (what logger
+#        sends, <PRI> prefix and all)
 # keys and the cert are made once a session (in TMP/.lab), so two runs of one
 # card see one world.
 set -u
@@ -18,11 +21,14 @@ T=$1; shift
 case $T in /*) ;; *) echo "lab: bad tree" >&2; exit 2 ;; esac
 [ -d "$T/.etc" ] || { echo "lab: no wall here" >&2; exit 2; }
 D=$(cd "${0%/*}" && pwd) P=$D/../pools L=$T/.lab R=$T/remote
-ifc=eth0 web='' tls='' ssh='' dns=''
+ifc=eth0 web='' tls='' ssh='' dns='' chat='' syslog='' root=''
 for a; do case $a in
-	net) ;; if=?*) ifc=${a#if=} ;; web) web=1 ;; tls) tls=1 ;; ssh) ssh=1 ;; dns) dns=1 ;;
+	net) ;; root) root=1 ;; if=?*) ifc=${a#if=} ;; web) web=1 ;; tls) tls=1 ;; ssh) ssh=1 ;; dns) dns=1 ;; chat) chat=1 ;; syslog) syslog=1 ;;
 	*) echo "lab: what is $a" >&2; exit 2 ;;
 esac; done
+# `lab: root` is the wall alone: root in a namespace of its own, so mount, umount
+# and chroot work on the card's own tree, and no network is cabled
+[ -n "$root" ] && exit 0
 U=$(awk -F: '$1 == "sandbox" { print $3 }' /etc/passwd)
 G=$(awk -F: '$1 == "sandbox" { print $4 }' /etc/passwd)
 
@@ -80,14 +86,22 @@ if [ -n "$ssh" ]; then
 	printf '%s\n' 'Port 22' 'Port 2222' "HostKey $L/host" "AuthorizedKeysFile $L/id.pub" \
 		'UsePAM no' 'StrictModes no' 'PidFile none' 'PasswordAuthentication no' \
 		'KbdInteractiveAuthentication no' 'PrintMotd no' 'PrintLastLog no' \
-		'AllowTcpForwarding yes' 'Subsystem sftp internal-sftp' > "$L/sshd_config"
+		'AllowTcpForwarding yes' 'Subsystem sftp internal-sftp' \
+		'Match LocalPort 2222' "Banner $L/odd.txt" > "$L/sshd_config"
+	rm -f "$L/sshd.log"
+	printf 'odd port: you came in on 2222\n' > "$L/odd.txt"
 	on "$(command -v sshd)" -f "$L/sshd_config" -E "$L/sshd.log" || exit 2
 fi
-if [ -n "$web$tls$dns" ]; then
-	set -- "$D/www"
+rm -f "$L/sni.log"
+if [ -n "$web$tls$dns$chat" ]; then
+	set -- "$D/www" --put "$R"
 	[ -n "$web" ] && set -- "$@" --web
+	[ -n "$chat" ] && set -- "$@" --chat "$P"
 	[ -n "$tls" ] && set -- "$@" --tls "$L"
 	[ -n "$dns" ] && set -- "$@" --dns "$P"
 	on python3 -I "$D/serve.py" "$@" || exit 2
+fi
+if [ -n "$syslog" ]; then
+	: > "$T/syslog" && python3 -I "$D/syslog.py" "$T/syslog" </dev/null >/dev/null 2>&1 || exit 2
 fi
 exit 0

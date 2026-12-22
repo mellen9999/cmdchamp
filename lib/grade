@@ -182,7 +182,7 @@ norm() { spaced | uncat | spaced; }
 # accident. the wall is the privilege drop in fixtures: on a root-only machine the
 # answer runs as nobody, and file permissions do the refusing.
 unsafe() {
-	awk -v pidns="$([ "${WALL_KIND:-}" = bwrap ] && echo 1)" '
+	awk -v lab="${Q_LAB:-}" -v pidns="$([ "${WALL_KIND:-}" = bwrap ] && echo 1)" '
 		BEGIN {
 			split("rm mv cp ln chmod chown tee touch mkdir rmdir dd shred truncate", w, " ")
 			for (i in w) writer[w[i]] = 1
@@ -192,9 +192,16 @@ unsafe() {
 			# reach the real command, and the fence judged exec/eval instead.
 			split("xargs env timeout nohup setsid sh ash nice exec eval unshare nsenter", wr, " ")
 			for (i in wr) wrapper[wr[i]] = 1
-			split("mkfs mke2fs mkdosfs mkswap swapon swapoff cryptsetup fdisk losetup" \
-			      " umount blockdev sync halt reboot poweroff udhcpc dropbearkey", b, " ")
+			split("swapon swapoff halt reboot poweroff udhcpc dropbearkey", b, " ")
 			for (i in b) banned[b[i]] = 1
+			# the disk tools make or change a filesystem, a table or a header.
+			# on a file in the tree that is a lesson; on a device node it is
+			# the machine. they run only when every path they are given is
+			# relative, so the image file a card makes is theirs and /dev/sda
+			# is never reached
+			split("mke2fs mkdosfs mkswap cryptsetup fdisk sfdisk parted partprobe" \
+			      " losetup blockdev blkdiscard wipefs tune2fs e2fsck fsck", d, " ")
+			for (i in d) devtool[d[i]] = 1
 			# signal senders reach live processes; only their -l listing form
 			# (read-only: names and numbers) may run -- unless the wall gives
 			# the answer its own pid namespace (pidns), where the only
@@ -221,10 +228,15 @@ unsafe() {
 			cmd = ""; n = split($0, t, /[ \t]+/)
 			for (i = 1; i <= n; i++) {
 				tok = t[i]
-				if (tok == "|" || tok == ";" || tok == "&&" || tok == "||") { cmd = ""; continue }
+				if (tok == "|" || tok == ";" || tok == "&&" || tok == "||") { cmd = ""; dev = 0; continue }
 				if (cmd == "") {
 					cmd = tok
 					if (banned[cmd])                    { print "y"; exit }
+					dev = (devtool[cmd] || cmd ~ /^mkfs/)
+					# umount only on a lab card, where the mount table belongs
+					# to the answer; a bare sync flushes the whole machine
+					if (cmd == "umount" && lab == "")   { print "y"; exit }
+					if (cmd == "sync" && (t[i+1] == "" || t[i+1] ~ /^(\||;|&&|\|\|)$/)) { print "y"; exit }
 					# `find` deletes only with -delete, `sed` writes only with -i;
 					# either makes the command a writer for this line
 					if (cmd == "find" && index($0, "-delete")) writer["find"] = 1
@@ -232,20 +244,23 @@ unsafe() {
 					if (sig[cmd] && t[i+1] != "-l")     { print "y"; exit }
 					# bare mount only lists; give it any argument and it
 					# rearranges the live tree
-					if (cmd == "mount" && t[i+1] != "" && t[i+1] !~ /^(\||;|&&|\|\|)$/) \
+					if (cmd == "mount" && lab == "" && t[i+1] != "" && t[i+1] !~ /^(\||;|&&|\|\|)$/) \
 						{ print "y"; exit }
 					continue
 				}
 
 				# a wrapped command becomes the command
 				if (wrapper[cmd]) { w2 = tok; sub(/^["\047]/, "", w2)
-				                    if (writer[w2] || banned[w2] || sig[w2]) { cmd = w2; if (banned[cmd]) { print "y"; exit } ; continue } }
+				                    if (writer[w2] || banned[w2] || sig[w2] || devtool[w2] || w2 ~ /^mkfs/) { cmd = w2; dev = (devtool[w2] || w2 ~ /^mkfs/); if (banned[cmd]) { print "y"; exit } ; continue } }
+				# a disk tool is handed only paths inside the tree
+				if (dev && (esc(tok) || tok ~ /^\/dev/ || tok ~ /^(of|if)=\//)) { print "y"; exit }
 				# cd out of the tree, and everything after it is out too
 				if (cmd == "cd" && esc(tok))        { print "y"; exit }
 
 				# ip reads freely (addr, route, -o link); its mutating verbs
-				# reconfigure the live machine and must never run
-				if (cmd == "ip" && tok ~ /^(add|del|delete|set|flush|replace|change)$/) \
+				# reconfigure the live machine and must never run -- except on
+				# a lab card, where the machine is a namespace made for the answer
+				if (cmd == "ip" && lab == "" && tok ~ /^(add|del|delete|set|flush|replace|change)$/) \
 					{ print "y"; exit }
 
 				# a redirect target outside the tree, however it is spelled
@@ -269,9 +284,40 @@ unsafe() {
 # run ANSWER -- stdout+stderr of the answer, executed in a fresh sandbox.
 # HOME and TMPDIR point INTO the tree: ~ and mktemp land where the answer
 # lives, and under the drop the real home is not the answer's to touch anyway.
+# vi_line ANSWER -- the shell line that replays a vi card's answer in a real vim.
+# the answer is what a person types: `:wq`, `dd`, `/word`, or `vi -R file`. it
+# runs in ex mode (-es), where no screen is needed and the result lands in a
+# file for state: to read. a vi card names its file (vifile:), may run ex lines
+# before the answer (vibefore:) and after it (viafter:, which never run when
+# the answer quit -- that is how "still open" is told from "closed"), and may
+# type keys right behind it inside the same command (vitype:, so `i` is judged
+# by what the next keys did). vim opens on line 1 like vi does; ex mode starts
+# on the last.
+vi_line() {
+	local _a=$1 _args _l _s
+	_sq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
+	_args=$(_sq "$Q_VIFILE")
+	{
+		printf '%s\n' 'normal! gg'
+		[ -z "${Q_VIBEFORE:-}" ] || printf '%s\n' "$Q_VIBEFORE"
+		case "$_a" in
+			vi|vi\ *|vim|vim\ *) _args=${_a#vi}; _args=${_args#m} ;;
+			:*|/*)     printf '%s\n' "${_a#:}" ;;
+			*)         printf 'normal! %s%s\n' "$_a" "${Q_VITYPE:-}" ;;
+		esac
+		[ -z "${Q_VIAFTER:-}" ] || printf '%s\n' "$Q_VIAFTER"
+		printf '%s\n' 'qa!'
+	} > "$TMP/vi.ex.$$"
+	_s=
+	while IFS= read -r _l; do _s="$_s $(_sq "$_l")"; done < "$TMP/vi.ex.$$"
+	rm -f "$TMP/vi.ex.$$"
+	printf '%s\n' "printf '%s\\n'$_s > .vi.ex; vim -N -u NONE -i NONE -n -es $_args -S .vi.ex </dev/null >/dev/null 2>&1; rm -f .vi.ex"
+}
+
 run_answer() {
 	sandbox_reset || return 1
 	local _drop=$DROP _to=5
+	[ -z "${Q_VIFILE:-}" ] || set -- "$(vi_line "$1")"
 	set -- "$(pre_wrap "$1")"
 	# a lab card: the network comes up first, in the same shell, and a lab
 	# that will not start says so rather than grading the answer
@@ -280,6 +326,10 @@ run_answer() {
 		_drop=$DROP_NET _to=10
 		set -- "'$ROOT/lab/net' '$TMP' $Q_LAB || exit 125
 $1"
+		# the syslog daemon writes after the datagram lands: give it a beat to
+		# finish before the wall closes, without touching the answer's status
+		case " $Q_LAB " in *" syslog "*) set -- "trap 'sleep 0.3' EXIT
+$1" ;; esac
 	fi
 	( cd "$SANDBOX" 2>/dev/null || exit 1
 	  # a wrong answer that blocks on stdin would hang the lesson
@@ -300,6 +350,10 @@ $1"
 pre_wrap() {
 	if [ -n "${Q_PRE:-}" ]; then printf '%s\n%s\n' "$Q_PRE" "$1"
 	else printf '%s\n' "$1"; fi
+	# post: looks at what the answer did -- a mount table, a header -- after
+	# it, and its output joins the answer's for out: to read. the answer's own
+	# exit status is kept for status:
+	[ -z "${Q_POST:-}" ] || printf '_rc_=$?\n%s\nexit $_rc_\n' "$Q_POST"
 }
 
 # state_ok SPECS [OUTPUT] -- every state: line of the card holds. one line
@@ -312,6 +366,45 @@ state_ok() {
 		[ -n "$_s" ] || continue
 		check_state "$_s" "${2:-}" || exit 1
 	done
+}
+
+# ran_show LINE -- what a right line printed, under the verdict. the first
+# brief promises "the computer does it and shows you the answer", and a line
+# matched against the listed answers was never run, so ls was correct and
+# showed nothing. only a card graded by running is run here (the rest may be
+# an editor, a pager, a sleep); tier 2 already ran it and kept the output.
+# escapes and control bytes are stripped -- `clear` must not clear the
+# verdict -- and a long print is cut to a few rows with a count of the rest.
+ran_show() {
+	[ -n "${Q_OUT:-}${Q_STATE:-}${Q_STATUS:-}" ] || [ "${Q_CMP:-}" = ref ] || return 0
+	if [ "${RAN_HAVE:-0}" != 1 ]; then
+		printf '%s\n' "$1" | unsafe && return 0
+		sandbox_reset || return 0
+		RAN_OUT=$(run_answer "$(printf '%s\n' "$1" | spaced)" 2>/dev/null); SANDBOX_DIRTY=1
+	fi
+	RAN_HAVE=0
+	printf '%s\n' "$RAN_OUT" | scrub \
+		| awk -v w="$(( ${TERM_COLS:-80} - 5 ))" -v max=6 -v D="$D" -v N="$N" '
+			NF || n { l[++n] = $0; if (length($0) > wide) wide = length($0) }
+			END {
+				while (n && l[n] == "") n--
+				# a long list of short names -- ls -- packs into columns the
+				# way ls does on a terminal, down then across
+				c = 1
+				if (n > max && wide > 0) { c = int((w + 2) / (wide + 2)); if (c < 1) c = 1 }
+				rows = int((n + c - 1) / c); show = rows > max ? max : rows
+				for (r = 1; r <= show; r++) {
+					row = ""
+					for (k = 0; k < c; k++) {
+						i = r + k * rows; if (i > n) break
+						row = row (k ? "  " : "") (k < c - 1 && i + rows <= n ? sprintf("%-" wide "s", l[i]) : l[i])
+					}
+					print "    " D substr(row, 1, w) N
+				}
+				left = 0
+				for (r = show + 1; r <= rows; r++) for (k = 0; k < c; k++) if (r + k * rows <= n) left++
+				if (left) printf "    %s... %d more%s\n", D, left, N
+			}'
 }
 
 # check_state SPEC [OUTPUT] -- did the answer leave the tree in the right
@@ -341,6 +434,11 @@ state_ok() {
 #   made:file|dir|none what the answer PRINTED is now a file, a directory,
 #                      or nothing -- the only way to judge a command whose
 #                      whole output is a name it invented (mktemp)
+#   here:PATH          a fight's player is standing in PATH (lib/fight)
+#   prints:CMD:TEXT    CMD, run in the tree behind the wall, prints exactly
+#                      TEXT -- a fixed script is judged by running it, not by
+#                      what it says (CMD itself holds no colon)
+#   said:TEXT          the answer printed exactly TEXT, one line, nothing else
 #   omits:ERE          no line the answer printed matches -- what a quiet
 #                      flag takes away (ping -q drops the per-packet lines),
 #                      which out: alone, a presence test, cannot see
@@ -409,6 +507,13 @@ check_state() {
 		          	*)    return 1 ;;
 		          esac ;;
 		omits:*)  ! printf '%s\n' "${2:-}" | grep -qE -- "${1#omits:}" ;;
+		here:*)   [ "$(cat "$TMP/fight.cwd" 2>/dev/null)" = "$SANDBOX${1#here:}" ] \
+		          || [ "$(cat "$TMP/fight.cwd" 2>/dev/null)" = "$SANDBOX/${1#here:}" ] ;;
+		said:*)   [ "${2:-}" = "${1#said:}" ] ;;
+		prints:*) _r=${1#prints:}; _p=${_r%%:*}; _e=${_r#*:}
+		          # shellcheck disable=SC2086
+		          [ "$( cd "$SANDBOX" && HOME="$SANDBOX" TMPDIR="$SANDBOX" \
+		                timeout 5 $DROP "$SHELLBIN" -c "$_p" </dev/null 2>&1 )" = "$_e" ] ;;
 		*)        return 1 ;;
 	esac
 }
@@ -419,6 +524,7 @@ check_state() {
 # check_state spec a line, all of them true).
 # $Q_STATUS, when set, is the exit code the answer must leave behind.
 correct() {
+	RAN_HAVE=0
 	_given=$(printf '%s\n' "$1" | spaced)
 	[ -n "$_given" ] || return 1
 	# the spelling-insensitive key. only tier 1 compares it -- what tier 2
@@ -463,10 +569,12 @@ correct() {
 		# anything, so on a card whose right status is 1 it passed for free.
 		'['|test)  printf '%s\n' "$1" | answer_cmds | grep -qxE '\[|test' || return 1
 		           printf '%s\n' "$1" | grep -qE '(^|[;&|(] *)(! *)?(\[ *\]|test *($|[;&|)]))' && return 1 ;;
-		*) printf '%s\n' "$1" | answer_cmds | grep -qxF -- "$Q_REF" || return 1 ;;
+		# a vi card's answer is keystrokes: no command to name, the replay judges it
+		*) [ -n "${Q_VIFILE:-}" ] || printf '%s\n' "$1" | answer_cmds | grep -qxF -- "$Q_REF" || return 1 ;;
 	esac
 
 	_got=$(run_answer "$_given"); _rc=$?; SANDBOX_DIRTY=1
+	RAN_HAVE=1 RAN_OUT=$_got
 	[ -z "${Q_OUT:-}" ]    || printf '%s\n' "$_got" | grep -qE -- "$Q_OUT" || return 1
 	[ -z "${Q_STATE:-}" ]  || state_ok "$Q_STATE" "$_got" || return 1
 	# status: judges the exit code -- the only observable a bare [ ... ] or
