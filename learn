@@ -26,6 +26,14 @@ if ! { (eval 'read -rsn1 -t 0 _k' </dev/null) 2>/dev/null; [ $? -le 1 ]; }; then
 	command -v bash >/dev/null 2>&1 && exec bash "$0" "$@"
 	echo "${LEARN_NAME:-learn}: this needs bash to run -- install bash" >&2; exit 1
 fi
+# a pipe's writer ends quietly once its reader is done (SIGPIPE), unless what
+# started this ignored that signal: a shell cannot hand it back to its
+# children, so `sort | head` says "Broken pipe" and a right answer reads wrong.
+# start again with it restored, where env can.
+case "${LEARN_PIPE:-}:$(sed -n 's/^SigIgn:[[:space:]]*//p' /proc/self/status 2>/dev/null)" in
+	:*[13579bdf]???) env --default-signal=PIPE true 2>/dev/null \
+		&& exec env --default-signal=PIPE LEARN_PIPE=1 "${BASH:-sh}" "$0" "$@" ;;
+esac
 # the name a person types to reach this: what every "try: ..." line says.
 ME=${LEARN_NAME:-learn}
 
