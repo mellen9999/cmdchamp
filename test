@@ -40,13 +40,23 @@ if [ "${1:-}" != quick ]; then
 	step "projects"          bash "$L" project check
 	step "gauntlet chains"   bash "$L" challenge check
 	step "selftest (bash)" sh -c 'bash "$1" selftest 2>&1 | grep -v "awk: warning\|null byte" | tee /dev/stderr | grep -q "^FAIL" && exit 1; exit 0' _ "$L"
-	if command -v busybox >/dev/null 2>&1; then
+	# a distro's busybox may be built cut down -- ubuntu's has no awk math, no
+	# tar -T, no find -delete -- and a leg run on one fails cards that pass on
+	# every full build (xos, alpine, arch). say so and skip, rather than fail.
+	bb_full() {
+		[ "$(busybox awk 'BEGIN { print 2^3 }' 2>/dev/null)" = 8 ] \
+		  && busybox tar --help 2>&1 | grep -q -- '-T' \
+		  && busybox find --help 2>&1 | grep -q -- '-delete'
+	}
+	if command -v busybox >/dev/null 2>&1 && ! bb_full; then
+		echo "selftest (busybox)           skipped: this busybox is a cut-down build (no awk math, tar -T or find -delete)"
+	elif command -v busybox >/dev/null 2>&1; then
 		mkdir -p "$t/bb" && busybox --install -s "$t/bb"
-		step "selftest (busybox)" sh -c 'PATH="$2:$PATH" LEARN_SH="$2/sh" busybox sh "$1" selftest 2>&1 | grep -q "^FAIL" && exit 1; exit 0' _ "$L" "$t/bb"
+		step "selftest (busybox)" sh -c 'PATH="$2:$PATH" LEARN_SH="$2/sh" busybox sh "$1" selftest 2>&1 | grep "^FAIL" | tee /dev/stderr | grep -q . && exit 1; exit 0' _ "$L" "$t/bb"
 	else echo "selftest (busybox)           skipped: no busybox"; fi
 	d=$(command -v "${DASH:-dash}" 2>/dev/null)
 	if [ -n "$d" ]; then
-		step "selftest (answers in dash)" sh -c 'LEARN_SH="$2" bash "$1" selftest 2>&1 | grep -q "^FAIL" && exit 1; exit 0' _ "$L" "$d"
+		step "selftest (answers in dash)" sh -c 'LEARN_SH="$2" bash "$1" selftest 2>&1 | grep "^FAIL" | tee /dev/stderr | grep -q . && exit 1; exit 0' _ "$L" "$d"
 	else echo "selftest (answers in dash)   skipped: no dash"; fi
 	cs=""
 	for c in gcc clang; do command -v $c >/dev/null 2>&1 && cs="$cs${cs:+;}$c -std=c11 -Wall -Wextra -pedantic -Werror -fsyntax-only"; done

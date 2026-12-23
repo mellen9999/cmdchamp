@@ -160,10 +160,10 @@ _netlab_make() {
 # runs_here -- true unless the loaded card is one this machine cannot run for
 # what the machine is, not for what was typed: a lab: card with no practice
 # network (or no program one of its servers runs on), or an unshare/nsenter
-# card on a kernel built without namespaces. such a card is still asked, and
+# card where no namespace can be made (ns_ok). such a card is still asked, and
 # graded on the line typed (lib/grade correct).
 runs_here() {
-	case "${Q_REF:-}" in unshare|nsenter) [ -e /proc/self/ns/user ] || return 1 ;; esac
+	case "${Q_REF:-}" in unshare|nsenter) ns_ok || return 1 ;; esac
 	# needs: wall -- a card whose answer reads what only bwrap makes the same
 	# everywhere: a process table of the run's own (pid 1, every process) or
 	# the wall's /etc. a card that lists processes (mask: pids) also runs
@@ -190,6 +190,25 @@ tree_exec() {
 	rm -f "$p"
 	if [ "$r" -eq 0 ]; then : > "$TMP/.exec.ok"; else : > "$TMP/.exec.no"; fi
 	return "$r"
+}
+
+# ns_ok -- can an answer make namespaces of its own here (unshare -r, -m, -p)?
+# a kernel without them cannot, and neither can a kernel that has them but a
+# policy that says no: ubuntu's apparmor lets bwrap make the wall and then
+# refuses any namespace made inside it, so the files in /proc/self/ns prove
+# nothing. asked once, by trying, behind the same wall the answers run in.
+ns_ok() {
+	[ -f "$TMP/.ns.ok" ] && return 0
+	[ -f "$TMP/.ns.no" ] && return 1
+	if [ -e /proc/self/ns/user ] && command -v unshare >/dev/null 2>&1 \
+	   && ( cd "$TMP" && walled "$DROP" 5 'unshare -r -m -p -f true' ) </dev/null >/dev/null 2>&1; then
+		: > "$TMP/.ns.ok"; return 0
+	fi
+	: > "$TMP/.ns.no"; return 1
+}
+ns_hint() {
+	if [ -e /proc/self/ns/user ]; then echo "this system does not let a program make namespaces of its own"
+	else echo "this kernel has no namespaces"; fi
 }
 
 # wall_hint -- why there is no bwrap wall here
