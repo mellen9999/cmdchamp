@@ -522,9 +522,15 @@ retired() {
 # in and consulted -- `timeout 5 wc -l` must skip the 5 and land on wc.
 answer_flags() { _answer_walk flags | sort -u; }
 
+# answer_words -- every "cmd word" pair: each word an answer hands its command,
+# dashed or not. the Tab panel pins a page's rows on these, because a page
+# documents more than flags -- cd .., ip link, dig +short, kill -9 -- and an
+# answer built on one of those deserved its row as much as one built on a flag.
+answer_words() { _answer_walk words | sort -u; }
+
 # _answer_walk MODE -- the one tokenizer. mode=cmds prints every command the
 # line invokes; mode=flags prints "cmd flag" for every flag, attributed to the
-# command it belongs to. one walker, because the boundary rules are the whole
+# command it belongs to; mode=words, "cmd word" for every word it is handed. one walker, because the boundary rules are the whole
 # difficulty and two copies of them drifted.
 _answer_walk() {
 	ls -1 "$REF" > "$TMP/cmds" 2>/dev/null
@@ -579,7 +585,8 @@ _answer_walk() {
 				if (tok == "for")                                   { cmd = ""; forvar = 1; endtok(); continue }
 				if (forvar)                                         { forvar = 0; endtok(); continue }
 				# the word after a bare redirect is the file it reads or writes
-				if (tok ~ /^[0-9]?[<>]+$/)                          { rtarget = 1; endtok(); continue }
+				# (a page may document one: the : > FILE of :, the exec > FILE of exec)
+				if (tok ~ /^[0-9]?[<>]+$/)                          { if (mode == "words" && cmd != "") print cmd, tok; rtarget = 1; endtok(); continue }
 				if (rtarget)                                        { rtarget = 0; endtok(); continue }
 				if (cmd == "") {
 					endopt = 0
@@ -588,8 +595,10 @@ _answer_walk() {
 				}
 				if (tok !~ /^-./) {
 					if (wrapper[cmd] && known[tok]) { cmd = tok; if (mode == "cmds") print tok }
+					else if (mode == "words") print cmd, tok
 					endtok(); continue
 				}
+				if (mode == "words")                                { print cmd, tok; endtok(); continue }
 				if (mode == "cmds")                                 { endtok(); continue }
 				if (endopt)                                         { endtok(); continue }
 				if (tok ~ /^-[0-9]+$/)                              { endtok(); continue }

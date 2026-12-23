@@ -82,12 +82,17 @@ ref_card() {
 		# (N1 -eq N2, ACT1 -o ACT2), or as a bare mode letter (tar c).
 		# every dashed word in the flag field is a key; a field with none is
 		# keyed by its first word, which is how a bare letter gets one.
-		function keys(f,   t, n, i, k) {
+		# a FORM -- a row that is the command itself run a way (cd .., ip
+		# link, tmux ls) -- is keyed by what follows the name: keyed by the
+		# name, cd .. answered to nothing an answer could pin.
+		function keys(f,   t, n, i, k, s) {
 			gsub(/[][]/, " ", f); n = split(f, t, /[ ,]+/); k = ""
-			for (i = 1; i <= n; i++) if (t[i] ~ /^-./) k = k " " t[i]
-			if (k == "" && n > 0) k = " " t[1]
+			s = (n > 1 && t[1] == c) ? 2 : 1
+			for (i = s; i <= n; i++) if (t[i] ~ /^-./) k = k " " t[i]
+			if (k == "" && n >= s) k = " " t[s]
 			return k " "
 		}
+		function form(f) { return index(f " ", c " ") == 1 }
 		function hit(k, set,   i, m, a) {
 			m = split(k, a, " ")
 			for (i = 1; i <= m; i++) if (index(set, " " a[i] " ")) return 1
@@ -151,12 +156,26 @@ ref_card() {
 				sub(/^\t/, "", l); f = l; d = ""
 				if (match(l, /\t+/)) { f = substr(l, 1, RSTART - 1); d = substr(l, RSTART + RLENGTH) }
 				k = keys(f)
-				if (!hit(k, taught) && !hit(k, pin)) continue
+				# a form is the page showing what the command does, written by
+				# hand for the purpose. on a page with no drilled flags it is
+				# all there is -- the cd page is nothing else -- so it is held
+				# here and listed below if nothing was drilled. on a page that
+				# has them (git, tmux, set) a form shows when the answer uses
+				# it: listed with the flags, it crowded them into two columns
+				# and cut their glosses in half.
+				if (!hit(k, taught) && !hit(k, pin)) {
+					if (form(f)) { nf++; FF[nf] = f; FD[nf] = d; if (length(f) > ffw && length(f) <= 16) ffw = length(f) }
+					continue
+				}
 				if (hit(k, pin)) { np++; PF[np] = f; PD[np] = d }
 				else { n++; F[n] = f; Dd[n] = d }
 				# the column fits the names that share a grid; a longer one
 				# gets a row of its own, so it must not widen every other
 				if (length(f) > fw && length(f) <= 16) fw = length(f)
+			}
+			if (n == 0 && nf > 0) {
+				for (i = 1; i <= nf; i++) { F[i] = FF[i]; Dd[i] = FD[i] }
+				n = nf; if (ffw > fw) fw = ffw
 			}
 			if (mode == "head") {
 				# the usage line repeats the command name, and the header
@@ -199,16 +218,19 @@ ref_card() {
 			# to "--no-check-cer..", and a cut flag name is a flag you cannot
 			# type. such rows go last and get a whole row each.
 			ns = 0; nl = 0
+			# a form (git show REV) is a phrase, not a flag, and its gloss is a
+			# sentence: it takes a row of its own as well, in the grid it is
+			# "one commit: its.."
 			for (i = 1; i <= n; i++)
-				if (length(F[i]) > fw) { nl++; LF[nl] = F[i]; LD[nl] = Dd[i] }
+				if (length(F[i]) > fw || form(F[i])) { nl++; LF[nl] = F[i]; LD[nl] = Dd[i]; nfm += form(F[i]) }
 				else { ns++; SF[ns] = F[i]; SD[ns] = Dd[i] }
 			# TWO COLUMNS, always, once there are enough flags to be worth
 			# the halved description -- never as a function of the budget, or
 			# the same page takes a different shape on every card and the
 			# layout reads as a property of the level rather than the command.
 			# one column below the threshold, and whenever the terminal is too
-			# narrow to split.
-			twocol = (n > 8 && cols >= 60)
+			# narrow to split. forms are not counted: they never share a row.
+			twocol = (n - nfm > 8 && cols >= 60)
 			# the budget, and the row the footer costs. a card still never
 			# spends a row it was not given: when the list does not fit, the
 			# LAST row goes to saying so rather than to one more flag -- and
@@ -273,11 +295,17 @@ ref_panel_text() {
 	# the card down rather than show it short.
 	n=$(printf '%s\n' "$refs" | grep -c .)
 	[ "${n:-0}" -ge 1 ] 2>/dev/null || { refs=$Q_REF; n=1; }
-	# each page's pinned keys, read once off the answer: CMD<TAB>keys
+	# each page's pinned keys, read once off the answer: CMD<TAB>keys. the
+	# flags, walked the way flag_ok walks a bundle, then every word the answer
+	# hands the command whole -- the .. of cd .., the link of ip link -- which
+	# ref_card matches against a row's keys exactly, never a letter at a time.
+	# a command run bare pins the page's bare form: cd alone is cd's "home" row
 	printf '%s\n' "$1" | answer_flags > "$TMP/panel.flags"
+	printf '%s\n' "$1" | answer_words > "$TMP/panel.words"
 	for r in $refs; do
 		# shellcheck disable=SC2046
-		printf '%s\t%s\n' "$r" "$(pin_keys "$r" $(awk -v c="$r" '$1 == c { print $2 }' "$TMP/panel.flags"))"
+		printf '%s\t%s %s\n' "$r" "$(pin_keys "$r" $(awk -v c="$r" '$1 == c { print $2 }' "$TMP/panel.flags"))" \
+			"$(awk -v c="$r" '$1 == c { n++; printf "%s ", $2 } END { if (!n) print c }' "$TMP/panel.words")"
 	done > "$TMP/panel.pins"
 	head=""; novs=""; pinned=""
 	for r in $refs; do
@@ -289,8 +317,8 @@ ref_panel_text() {
 	# the syntax this ANSWER uses. the rows a page carries whatever you typed
 	# (learn/syn: * ? [...] on every ls card) are the last thing given room --
 	# only once every other flag has fit
-	syn=$(explain_syntax "$1" "" 1) || syn=
-	synall=$(explain_syntax "$1" "$Q_REF" 1) || synall=
+	syn=$(explain_syntax "$1" "" 1 | _syn_unpinned "$pinned") || syn=
+	synall=$(explain_syntax "$1" "$Q_REF" 1 | _syn_unpinned "$pinned") || synall=
 	ex=$(ref_examples "$Q_REF" "${Q_ANSWERS:-}" "" "$(_pins "$Q_REF")") || ex=
 	if [ "$budget" -gt 0 ]; then
 		left=$(( budget - $(printf '%s\n' "$head" | _prows "$w") ))
@@ -331,6 +359,26 @@ ref_panel_text() {
 	[ -n "$ex" ] && printf '%s\n' "$ex"
 	[ -n "$syn" ] && printf '  %sshell syntax%s\n%s\n' "$U" "$N" "$syn"
 	return 0
+}
+
+# _syn_unpinned PINNED -- the syntax rows on stdin, less any whose token a
+# pinned row already explains: the page says what cd - does, and the shell's
+# gloss for a lone - (read stdin) beside it is the wrong one. fails when no
+# row is left, as explain_syntax does when there were none.
+_syn_unpinned() {
+	awk -v pinned="$1" '
+		function plain(s) { gsub(/\033\[[0-9;?]*[A-Za-z]/, "", s); return s }
+		BEGIN {
+			n = split(plain(pinned), p, "\n")
+			for (i = 1; i <= n; i++) {
+				if (p[i] !~ /^> /) continue
+				f = substr(p[i], 3); sub(/  .*/, "", f)
+				m = split(f, w, " "); for (j = 1; j <= m; j++) have[w[j]] = 1
+			}
+		}
+		{ t = plain($0); sub(/^ +/, "", t); sub(/ .*/, "", t) }
+		!(t in have) { print; kept++ }
+		END { exit !kept }'
 }
 
 # _pins CMD -- the pinned keys ref_panel_text read off the answer for CMD
