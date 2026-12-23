@@ -1909,6 +1909,33 @@ two'; ED_PANEL_ROWS=2
 	  exit 0 ) \
 		|| { echo "FAIL _ed_panel_load: hint toggle / clock-mode guard" >&2; bad=$((bad+1)); }
 
+	# Tab in a fight finishes names from where you stand, and only in the
+	# tree: never the reference, never a name outside it, not even through a
+	# link or a .. that climbs out of it
+	( _t="$TMP/st.comp"; rm -rf "$_t"; mkdir -p "$_t/out" "$_t/sb/maze/north" "$_t/sb/map" "$_t/sb/my file" || exit 1
+	  : > "$_t/sb/maze/note"; ln -s / "$_t/sb/maze/up"; ln -s "$_t/out" "$_t/sb/away"; : > "$_t/out/secret"
+	  MODE=boss TERM_COLS=80 TERM_LINES=24 Q_ROWS=6 Q_REF=cd Q_ANSWERS='cd maze' ED_OPEN= ED_PANEL= R= mode=insert
+	  ED_COMP_ROOT=$_t/sb ED_COMP_CWD=$_t/sb
+	  _tab() { L=$1 ED_PANEL=; _ed_tab; }
+	  _tab 'cd maz';   [ "$L" = 'cd maze/' ] && [ -z "$ED_PANEL" ] || exit 1
+	  _tab 'cd ma';    [ "$L" = 'cd ma' ] || exit 1
+	  case "$ED_PANEL" in *map/*maze/*) ;; *) exit 1 ;; esac
+	  [ -z "$ED_OPEN" ] || exit 1
+	  _tab 'vi maze/n'; [ "$L" = 'vi maze/no' ] || exit 1
+	  _tab 'cat maze/not'; [ "$L" = 'cat maze/note ' ] || exit 1
+	  _tab 'ls my';    [ "$L" = 'ls my\ file/' ] || exit 1
+	  _tab 'ls ~/ma';  case "$ED_PANEL" in *maze/*) ;; *) exit 1 ;; esac
+	  _tab 'ma';       [ "$L" = ma ] && [ -z "$ED_PANEL" ] || exit 1
+	  ED_COMP_CWD=$_t/sb/maze; _tab 'cd n'; [ "$L" = 'cd north/' ] || exit 1
+	  ED_COMP_CWD=$_t/sb
+	  for _o in 'cd ../' 'cd ../../' 'cd /' 'cd /e' 'cat maze/up/' 'cat away/' 'cat away/s' 'cd ~/../' "cat $_t/out/s"; do
+		_tab "$_o"; [ "$L" = "$_o" ] && [ -z "$ED_PANEL" ] && [ -z "$ED_OPEN" ] || exit 1
+	  done
+	  # out of a fight the same key is the reference again, and a clock gets nothing
+	  ED_COMP_ROOT=; _tab 'cd ma'; [ "$L" = 'cd ma' ] && [ -z "$ED_PANEL" ] && [ -z "$ED_OPEN" ] || exit 1
+	  rm -rf "$_t"; exit 0 ) \
+		|| { echo "FAIL complete: fight Tab finishes names in the tree only, and never opens the reference" >&2; bad=$((bad+1)); }
+
 	# the prose paths have to actually print. every level brief, every mission
 	# intro and every panel row goes through say(), and say() called `fold` --
 	# which a busybox-only build does not ship. on the build host the GNU one answered, so all

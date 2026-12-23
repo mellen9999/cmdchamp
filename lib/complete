@@ -1,0 +1,156 @@
+# complete -- Tab in a fight finishes a file or directory name, the way a
+# shell does: one match is written out whole (a directory gets its /, a file
+# its space), several are taken as far as they agree, and a Tab that can add
+# nothing lists them under the line.
+#
+# it only ever looks inside the tree. ED_COMP_ROOT is the tree and ED_COMP_CWD
+# where the last line left you; both are set by the fight for the length of
+# one read and empty otherwise, and empty means Tab completes nothing. a name
+# is looked up only once the directory it sits in resolves, symlinks and ..
+# followed, to the tree or under it -- `cd ../` or a link out of the tree
+# completes nothing, and nothing outside is ever listed.
+#
+# names, never commands: the first word of a command completes only when it
+# is a path (./run, maze/x). finishing a command name is looking it up, and a
+# fight has no reference.
+#
+# runs on Tab only, so the forks it takes are never paid per keystroke.
+
+ED_COMP_ROOT= ED_COMP_CWD=
+
+# _cp_real DIR -- DIR with every link and .. resolved, in _r; 1 if it is not one
+_cp_real() { _r=$(cd -P -- "$1" 2>/dev/null && pwd -P) && [ -n "$_r" ]; }
+
+# _cp_esc TEXT -- TEXT with every byte a shell would read as more than itself
+# behind a backslash, in _r
+_cp_esc() {
+	local _s=$1 _c
+	_r=
+	while [ -n "$_s" ]; do
+		_c=${_s%"${_s#?}"}; _s=${_s#?}
+		case "$_c" in
+			[A-Za-z0-9._/+,:@%^=~-]) _r="$_r$_c" ;;
+			*) _r="$_r\\$_c" ;;
+		esac
+	done
+}
+
+# _cp_word -- split L at the cursor: the word being typed (backslashes taken
+# out) in _cw, the break before it in _cb (empty, a blank, or a quote),
+# whether it stands where a command would (_cmd), and whether it is cd's (_cdo)
+_cp_word() {
+	local _s=$L _c _p
+	_cw= _cb= _cmd=
+	while [ -n "$_s" ]; do
+		_c=${_s#"${_s%?}"}; _p=${_s%?}
+		case "$_c" in
+			' '|'>'|'<'|'|'|';'|'&'|'('|'='|"'"|'"')
+				# a backslash before it makes it part of the name
+				case "$_p" in *\\) _cw="$_c$_cw"; _s=${_p%?}; continue ;; esac
+				_cb=$_c; break ;;
+		esac
+		case "$_p" in
+			*\\) _cw="$_c$_cw"; _s=${_p%?} ;;
+			*) _cw="$_c$_cw"; _s=$_p ;;
+		esac
+	done
+	# whatever came before the word, blanks off its end
+	_p=$_s
+	while :; do case "$_p" in *' ') _p=${_p%?} ;; *) break ;; esac; done
+	[ -n "$_cb" ] && [ "$_cb" != ' ' ] && _p="$_p$_cb"
+	case "$_p" in ''|*'|'|*';'|*'&'|*'(') _cmd=1 ;; esac
+	# the word after a bare cd can only be a directory
+	_p=${_p##*[\|\;\&\(]}; _p=${_p#"${_p%%[! ]*}"}
+	_cdo=; [ "$_p" = cd ] && [ "$_cb" = ' ' ] && _cdo=1
+	# a quote or a redirection put the word straight after it: not a command
+	case "$_cb" in "'"|'"'|'>'|'<'|'=') _cmd= ;; esac
+}
+
+# ed_complete -- the Tab. 0 something changed, 1 nothing to do
+ed_complete() {
+	local _cw _cb _cmd _cdo _dir _base _root _f _sp _n _k=0 _one= _lcp= _list= _w
+	[ -n "$ED_COMP_ROOT" ] || return 1
+	_cp_word
+	case "$_cw" in */*) ;; *) [ -z "$_cmd" ] || return 1 ;; esac
+	# the tree is ~, as the prompt says it is
+	case "$_cw" in '~') _cw="$ED_COMP_ROOT/" ;; '~/'*) _cw="$ED_COMP_ROOT/${_cw#'~/'}" ;; esac
+	case "$_cw" in
+		*/*) _dir=${_cw%/*}; _base=${_cw##*/}; [ -n "$_dir" ] || _dir=/ ;;
+		*) _dir=.; _base=$_cw ;;
+	esac
+	case "$_dir" in /*) ;; *) _dir="${ED_COMP_CWD:-$ED_COMP_ROOT}/$_dir" ;; esac
+	_cp_real "$ED_COMP_ROOT" || return 1; _root=$_r
+	_cp_real "$_dir" || return 1
+	case "$_r" in "$_root"|"$_root"/*) ;; *) return 1 ;; esac
+	_dir=$_r
+	for _f in "$_dir/$_base"*; do
+		[ -e "$_f" ] || [ -L "$_f" ] || continue
+		_n=${_f##*/}
+		case "$_n" in .|..) continue ;; esac
+		if [ -d "$_f" ]; then _n="$_n/"; else [ -z "$_cdo" ] || continue; fi
+		_k=$(( _k + 1 ))
+		_list="$_list$_n$NL"
+		if [ "$_k" = 1 ]; then _one=$_n; _lcp=${_n%/}
+		else
+			# the longest start every name shares
+			while [ -n "$_lcp" ]; do case "$_n" in "$_lcp"*) break ;; esac; _lcp=${_lcp%?}; done
+		fi
+	done
+	[ "$_k" -gt 0 ] || return 1
+	# a file is finished with the space after it, the way a shell does
+	_sp=
+	if [ "$_k" = 1 ]; then
+		_f=${_one#"$_base"}
+		case "$_one" in */) ;; *) _sp=' ' ;; esac
+	else
+		_f=${_lcp#"$_base"}
+	fi
+	if [ -n "$_f$_sp" ]; then
+		# inside quotes a backslash is a letter: the name goes in as it is
+		case "$_cb" in "'"|'"') _r=$_f ;; *) _cp_esc "$_f" ;; esac
+		L="$L$_r$_sp"
+		# a list a Tab before this one showed is stale now
+		ED_PANEL= ED_PANEL_ROWS=0
+		return 0
+	fi
+	# nothing to add: say what there is
+	_w=${TERM_COLS:-80}; [ "$_w" -gt 0 ] 2>/dev/null || _w=80
+	local _max _frame _fit
+	_ed_panel_rows $(( ${#L} + ${#R} ))
+	_fit=$(printf '%s' "$_list" | _cp_cols "$_w" "$_max")
+	ED_PANEL=${_fit#*"$NL"}
+	ED_PANEL_ROWS=${_fit%%"$NL"*}
+	if [ -n "$_frame" ]; then
+		ED_PANEL="$RULE$NL$ED_PANEL$NL$RULE"
+		ED_PANEL_ROWS=$(( ED_PANEL_ROWS + 2 ))
+	fi
+	ED_LROWS=0
+	return 0
+}
+
+# _cp_cols WIDTH MAXROWS -- names on stdin laid out down the columns, as ls
+# lays them: the row count, then the rows. a name the terminal cannot show
+# is shown with ? for each such byte; more than fit are cut, and the cut says
+# how many and what to do about it.
+_cp_cols() {
+	awk -v w="$1" -v max="$2" -v d="$D" -v n0="$N" '
+		{ gsub(/[^ -~]/, "?"); if (length($0) > w - 3) $0 = substr($0, 1, w - 3); s[++n] = $0
+		  if (length($0) > cw) cw = length($0) }
+		END {
+			cw += 2; nc = int((w - 2) / cw); if (nc < 1) nc = 1
+			k = n; nr = int((k + nc - 1) / nc)
+			if (nr > max) { nr = max - 1; if (nr < 1) nr = 1; k = nr * nc; nr = int((k + nc - 1) / nc) }
+			for (r = 1; r <= nr; r++) {
+				line = "  "
+				for (c = 0; c < nc; c++) {
+					i = c * nr + r; if (i > k) break
+					line = line s[i]
+					if (i + nr <= k) for (p = length(s[i]); p < cw; p++) line = line " "
+				}
+				out = out line "\n"
+			}
+			rows = nr
+			if (k < n) { out = out sprintf("  %s%d more -- type more of the name%s\n", d, n - k, n0); rows++ }
+			printf "%d\n%s", rows, out
+		}'
+}
