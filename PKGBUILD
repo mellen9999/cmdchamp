@@ -11,7 +11,7 @@ optdepends=('bubblewrap: run answers behind a wall (strongly recommended)'
             'vi: the editor the c track teaches'
             'python: the tools track lab')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/v$pkgver.tar.gz")
-sha256sums=('f06f9c54e7c33cdf55b425144b131a7b6618640428d14c309f6e4bbcf5cb2009')
+sha256sums=('bdf14e3c812d6fef62397fc98ad5da18803add87d00ee14cad0d8d6fa6b079ad')
 
 check() {
   cd "$pkgname-$pkgver"
