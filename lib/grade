@@ -305,7 +305,11 @@ vi_line() {
 		[ -z "${Q_VIBEFORE:-}" ] || printf '%s\n' "$Q_VIBEFORE"
 		case "$_a" in
 			vi|vi\ *|vim|vim\ *) _args=${_a#vi}; _args=${_args#m} ;;
-			:*|/*)     printf '%s\n' "${_a#:}" ;;
+			:*)        printf '%s\n' "${_a#:}" ;;
+			# a search is typed in normal mode, where it starts at the cursor.
+			# as an ex line it would be an address, which starts on the NEXT
+			# line, and a match on line 1 graded a right answer wrong
+			/*|\?*)    printf "exe 'normal! %s' . \"\\r\"\n" "$(printf '%s' "$_a" | sed "s/'/''/g")" ;;
 			*)         printf 'normal! %s%s\n' "$_a" "${Q_VITYPE:-}" ;;
 		esac
 		[ -z "${Q_VIAFTER:-}" ] || printf '%s\n' "$Q_VIAFTER"
@@ -614,11 +618,12 @@ correct() {
 # process ids, and those repeat run to run only inside the wall's own pid
 # namespace (bwrap). anywhere else every number is masked, so the two runs
 # are held to the same lines and not to the ids the kernel handed out.
-# `mask: ids` masks them everywhere: a netlink socket's port id is the
-# kernel's to pick, and some kernels pick a new one each run even in the wall.
+# `mask: sockets` is for ss: it lists the kernel's own netlink sockets, ss's
+# among them, in hash-table order with queue counts that move, and some
+# kernels change both run to run even in the wall. rows are held as a set.
 cmp_view() {
 	case " ${Q_MASK:-} :${WALL_KIND:-}" in
-		*" ids "*) printf '%s\n' "$1" | sed 's/[0-9][0-9]*/N/g' ;;
+		*" sockets "*) printf '%s\n' "$1" | sed 's/[0-9][0-9]*/N/g' | sort ;;
 		*" pids "*:bwrap) printf '%s\n' "$1" ;;
 		*" pids "*) printf '%s\n' "$1" | sed 's/[0-9][0-9]*/N/g' ;;
 		*) printf '%s\n' "$1" ;;
