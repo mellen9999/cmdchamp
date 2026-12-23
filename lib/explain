@@ -36,20 +36,16 @@ pin_keys() {
 # and the `vs` row unless NOVS: a chain opens two pages, and the second
 # command's quarrel with some third one is not what the card is asking.
 #
-# ref_card CMD pinned PIN -- the rows of the flags this card's own answer uses
-# (pin_keys), one full row each, marked with a > in the gutter. they are never
-# cut: the flag the prompt is asking for used to be listed in page order and
-# cut to the budget like any other, so grep -w sat in "+14 more" on the very
-# card that asks for it.
-#
-# ref_card CMD flags [MAXROWS] [PIN] -- the other flags the curriculum drills,
-# the pinned ones left out; `learn ref CMD` is always the whole thing. two
-# columns once there are enough of them, cut to MAXROWS, and a list that does
-# not fit spends its last row saying so. the name column is measured over the
-# pinned rows too, so the two lists line up as one.
+# ref_card CMD flags [MAXROWS] [PIN] -- the flags the curriculum drills, in
+# the page's own order and all alike; `learn ref CMD` is always the whole
+# thing. two columns once there are enough of them, cut to MAXROWS, and a list
+# that does not fit spends its last row saying so. PIN (pin_keys) is the flags
+# the card's answer uses: a cut never takes one of those out, and nothing else
+# sets them apart -- no mark, no first place. finding the flag the question
+# describes is the card; a panel that points at it has answered it.
 ref_card() {
 	local r taught pin=
-	case "$2" in pinned) pin=${3:-} ;; flags) pin=${4:-} ;; esac
+	[ "$2" = flags ] && pin=${4:-}
 	r=$(refname "$1")
 	[ -f "$REF/$r" ] || return 1
 	taught=$(taught_cached | awk -v c="$1" '$1 == c { f = $2; sub(/\[.*/, "", f); printf " %s", f }')
@@ -93,6 +89,9 @@ ref_card() {
 			return k " "
 		}
 		function form(f) { return index(f " ", c " ") == 1 }
+		BEGIN { ALNUM = "-abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" }
+		# the rows SS grid flags and LS whole-row ones take
+		function cost(ss, ls) { return (twocol ? int((ss + 1) / 2) : ss) + ls }
 		function hit(k, set,   i, m, a) {
 			m = split(k, a, " ")
 			for (i = 1; i <= m; i++) if (index(set, " " a[i] " ")) return 1
@@ -137,7 +136,7 @@ ref_card() {
 		}
 		{ line[NR] = $0 }
 		END {
-			n = 0; fw = 0; np = 0
+			n = 0; fw = 0
 			for (i = 2; i <= NR; i++) {
 				l = line[i]
 				if (l ~ /^Usage:/) {
@@ -158,24 +157,25 @@ ref_card() {
 				k = keys(f)
 				# a form is the page showing what the command does, written by
 				# hand for the purpose. on a page with no drilled flags it is
-				# all there is -- the cd page is nothing else -- so it is held
-				# here and listed below if nothing was drilled. on a page that
-				# has them (git, tmux, set) a form shows when the answer uses
-				# it: listed with the flags, it crowded them into two columns
-				# and cut their glosses in half.
-				if (!hit(k, taught) && !hit(k, pin)) {
-					if (form(f)) { nf++; FF[nf] = f; FD[nf] = d; if (length(f) > ffw && length(f) <= 16) ffw = length(f) }
-					continue
-				}
-				if (hit(k, pin)) { np++; PF[np] = f; PD[np] = d }
-				else { n++; F[n] = f; Dd[n] = d }
+				# all there is -- the cd page is nothing else -- so every form
+				# is listed when nothing else was drilled. on a page that has
+				# them (git, tmux, set) the forms stay off: listed with the
+				# flags, they crowded them into two columns and cut their
+				# glosses in half. unless the answer runs one -- then they all
+				# show, so the one it needs is one of several and not the
+				# only form on the panel.
+				m++; AF[m] = f; AD[m] = d; AK[m] = hit(k, pin); AFm[m] = form(f)
+				AT[m] = hit(k, taught) || AK[m]
+				if (AT[m] && !AK[m]) nfree++
+				if (AFm[m] && AK[m]) fpin = 1
+			}
+			allf = (nfree == 0 || fpin)
+			for (i = 1; i <= m; i++) {
+				if (!AT[i] && !(allf && AFm[i])) continue
+				n++; F[n] = AF[i]; Dd[n] = AD[i]; K[n] = AK[i]
 				# the column fits the names that share a grid; a longer one
 				# gets a row of its own, so it must not widen every other
-				if (length(f) > fw && length(f) <= 16) fw = length(f)
-			}
-			if (n == 0 && nf > 0) {
-				for (i = 1; i <= nf; i++) { F[i] = FF[i]; Dd[i] = FD[i] }
-				n = nf; if (ffw > fw) fw = ffw
+				if (length(F[n]) > fw && length(F[n]) <= 16) fw = length(F[n])
 			}
 			if (mode == "head") {
 				# the usage line repeats the command name, and the header
@@ -202,28 +202,16 @@ ref_card() {
 			# at full width pushed its row past 80 and wrapped it
 			if (fw > 16) fw = 16
 			col = fw + 2
-			if (mode == "pinned") {
-				# a pinned row has the whole width, so a name past the
-				# column (--no-check-certificate) is printed whole and its
-				# gloss starts after it, rather than cut to "--no-check-cer.."
-				for (i = 1; i <= np; i++) {
-					pw = (length(PF[i]) > fw ? length(PF[i]) + 2 : col)
-					if (PD[i] == "") printf "> %s%s%s\n", C, PF[i], N
-					else printf "> %s%s%s%s\n", C, pad(PF[i], pw), N, clip(PD[i], cols - pw - 4)
-				}
-				exit
-			}
 			# a name past the 16-column cap (--no-check-certificate,
 			# --strip-components) cannot share a grid cell without being cut
 			# to "--no-check-cer..", and a cut flag name is a flag you cannot
-			# type. such rows go last and get a whole row each.
+			# type. such rows go last and get a whole row each. a form (git
+			# show REV) is a phrase, not a flag, and its gloss is a sentence:
+			# it takes a row of its own as well.
 			ns = 0; nl = 0
-			# a form (git show REV) is a phrase, not a flag, and its gloss is a
-			# sentence: it takes a row of its own as well, in the grid it is
-			# "one commit: its.."
 			for (i = 1; i <= n; i++)
-				if (length(F[i]) > fw || form(F[i])) { nl++; LF[nl] = F[i]; LD[nl] = Dd[i]; nfm += form(F[i]) }
-				else { ns++; SF[ns] = F[i]; SD[ns] = Dd[i] }
+				if (length(F[i]) > fw || form(F[i])) { nl++; LF[nl] = F[i]; LD[nl] = Dd[i]; LK[nl] = K[i]; nfm += form(F[i]) }
+				else { ns++; SF[ns] = F[i]; SD[ns] = Dd[i]; SK[ns] = K[i] }
 			# TWO COLUMNS, always, once there are enough flags to be worth
 			# the halved description -- never as a function of the budget, or
 			# the same page takes a different shape on every card and the
@@ -231,57 +219,71 @@ ref_card() {
 			# one column below the threshold, and whenever the terminal is too
 			# narrow to split. forms are not counted: they never share a row.
 			twocol = (n - nfm > 8 && cols >= 60)
-			# the budget, and the row the footer costs. a card still never
-			# spends a row it was not given: when the list does not fit, the
-			# LAST row goes to saying so rather than to one more flag -- and
-			# ONE row with more than one flag is spent on the count alone.
 			budget = (max > 0 ? max : n)
 			if (n == 0) exit
-			if (!twocol) {
-				shown = (n <= budget ? n : budget - 1)
-				for (i = 1; i <= shown; i++) {
-					if (i <= ns) { f = SF[i]; d = SD[i] } else { f = LF[i - ns]; d = LD[i - ns] }
-					row(f, d)
+			if (cost(ns, nl) <= budget) {
+				for (i = 1; i <= ns; i++) SS[i] = 1
+				for (i = 1; i <= nl; i++) LS[i] = 1
+				ss = ns; ls = nl
+			} else {
+				# short of room: the last row says so and every flag the
+				# answer needs stays. the grid shows a run of the page that
+				# holds the needed flag, and where in that run it sits comes
+				# from the name of the flag -- the first few rows plus the
+				# needed one put it in the last cell every time, which is a
+				# mark by another name. then whatever still fits, in page
+				# order, grid rows before whole ones (a row a flag).
+				room = budget - 1; ss = 0; ls = 0; ks = 0
+				for (i = 1; i <= nl; i++) if (LK[i]) { LS[i] = 1; ls++ }
+				for (i = 1; i <= ns; i++) if (SK[i]) { ks++; if (!p0) p0 = i }
+				cap = (twocol ? 2 * (room - ls) : room - ls) - (ks > 0 ? ks - 1 : 0)
+				if (ks > 0) {
+					if (cap < 1) cap = 1
+					h = 0
+					for (i = 1; i <= length(pin); i++) h = (h * 31 + index(ALNUM, substr(pin, i, 1))) % 9973
+					st = p0 - h % cap
+					if (st + cap - 1 > ns) st = ns - cap + 1
+					if (st < 1) st = 1
+					for (i = st; i < st + cap && i <= ns; i++) { SS[i] = 1; ss++ }
+					for (i = 1; i <= ns; i++) if (SK[i] && !SS[i]) { SS[i] = 1; ss++ }
 				}
-				more(n - shown)
-				exit
+				for (i = 1; i <= ns; i++) if (!SS[i] && cost(ss + 1, ls) <= room) { SS[i] = 1; ss++ }
+				for (i = 1; i <= nl; i++) if (!LS[i] && cost(ss, ls + 1) <= room) { LS[i] = 1; ls++ }
 			}
-			need = int((ns + 1) / 2) + nl
-			if (need <= budget) { sshown = ns; lshown = nl }
+			k = 0
+			for (i = 1; i <= ns; i++) if (SS[i]) { k++; GF[k] = SF[i]; GD[k] = SD[i] }
+			if (!twocol) for (i = 1; i <= k; i++) row(GF[i], GD[i])
 			else {
-				# short of room the long rows go first: each costs a whole
-				# row where a grid row holds two flags
-				lshown = 0
-				sshown = (ns <= (budget - 1) * 2 ? ns : (budget - 1) * 2)
-				if (sshown < 0) sshown = 0
+				half = int((k + 1) / 2)
+				# two cells and the gap between them, measured on the plain
+				# text -- the colour codes go on afterwards, or every row
+				# lands ragged
+				cell = int((cols - 4) / 2); dw = cell - col
+				for (i = 1; i <= half; i++) {
+					j = i + half
+					printf "  %s%s%s%s", C, pad(GF[i], col), N, pad(clip(GD[i], dw), dw)
+					if (j <= k) printf "  %s%s%s%s", C, pad(GF[j], col), N, clip(GD[j], dw)
+					printf "\n"
+				}
 			}
-			half = int((sshown + 1) / 2)
-			# two cells and the gap between them, measured on the plain text --
-			# the colour codes go on afterwards, or every row lands ragged
-			cell = int((cols - 4) / 2); dw = cell - col
-			for (i = 1; i <= half; i++) {
-				j = i + half
-				printf "  %s%s%s%s", C, pad(SF[i], col), N, pad(clip(SD[i], dw), dw)
-				if (j <= sshown) printf "  %s%s%s%s", C, pad(SF[j], col), N, clip(SD[j], dw)
-				printf "\n"
-			}
-			for (i = 1; i <= lshown; i++) row(LF[i], LD[i])
-			more(n - sshown - lshown)
+			for (i = 1; i <= nl; i++) if (LS[i]) row(LF[i], LD[i])
+			more(n - ss - ls)
 		}'
 }
 
 # ref_panel_text ANSWER -- the tab/man panel: what the command is, the flags
-# this card's answer uses (pinned, never cut), the other flags the curriculum
-# drills, two real lines from the corpus, and the shell syntax the answer leans
-# on. the one place both learn's word path and the editor's Tab key call into,
-# so they can never drift apart. PANEL_ROWS, when set, is the room the caller
-# has, given out in this order: the head and the pinned rows always, then the
-# syntax, the examples, and whatever is left to the other flags -- a row per
-# page held back for them come what may, so a cut list can always say so.
-# unset or 0 is no limit: a piped `tab` prints the whole card.
+# the curriculum drills for it in page order (ref_card flags), real lines from
+# the corpus, and the shell syntax the answer leans on. the one place both
+# learn's word path and the editor's Tab key call into, so they can never
+# drift apart. it never says which flag the card wants: the flags the answer
+# uses only survive a cut, unmarked, and no example shows one of them.
+# PANEL_ROWS, when set, is the room the caller has, given out in this order:
+# the head always, then the syntax, the examples, and whatever is left to the
+# flags -- a row per page held back for them come what may, so a cut list can
+# always say so. unset or 0 is no limit: a piped `tab` prints the whole card.
 ref_panel_text() {
 	local head syn ex left budget=${PANEL_ROWS:-0} w=${TERM_COLS:-${COLS:-80}}
-	local refs r n each rows novs pinned synall need
+	local refs r n each rows novs synall need keys k
 	if [ -z "${Q_REF:-}" ]; then
 		note "no reference for this one"
 		return 0
@@ -295,11 +297,11 @@ ref_panel_text() {
 	# the card down rather than show it short.
 	n=$(printf '%s\n' "$refs" | grep -c .)
 	[ "${n:-0}" -ge 1 ] 2>/dev/null || { refs=$Q_REF; n=1; }
-	# each page's pinned keys, read once off the answer: CMD<TAB>keys. the
+	# each page's answer keys, read once off the answer: CMD<TAB>keys. the
 	# flags, walked the way flag_ok walks a bundle, then every word the answer
 	# hands the command whole -- the .. of cd .., the link of ip link -- which
 	# ref_card matches against a row's keys exactly, never a letter at a time.
-	# a command run bare pins the page's bare form: cd alone is cd's "home" row
+	# a command run bare keys the page's bare form: cd alone is cd's "home" row
 	printf '%s\n' "$1" | answer_flags > "$TMP/panel.flags"
 	printf '%s\n' "$1" | answer_words > "$TMP/panel.words"
 	for r in $refs; do
@@ -307,24 +309,25 @@ ref_panel_text() {
 		printf '%s\t%s %s\n' "$r" "$(pin_keys "$r" $(awk -v c="$r" '$1 == c { print $2 }' "$TMP/panel.flags"))" \
 			"$(awk -v c="$r" '$1 == c { n++; printf "%s ", $2 } END { if (!n) print c }' "$TMP/panel.words")"
 	done > "$TMP/panel.pins"
-	head=""; novs=""; pinned=""
+	head=""; novs=""; keys=""
 	for r in $refs; do
 		head="${head:+$head
 }$(ref_card "$r" head "$novs")" || { note "no entry for $r"; return 0; }
 		novs=1
-		pinned="$pinned$(ref_card "$r" pinned "$(_pins "$r")")"
+		# the answer's words the page has a row for: those rows say what
+		# the word means here, and the shell's own gloss of it is not shown
+		set -f; for k in $(_pins "$r"); do documented "$r" "$k" && keys="$keys $k"; done; set +f
 	done
 	# the syntax this ANSWER uses. the rows a page carries whatever you typed
 	# (learn/syn: * ? [...] on every ls card) are the last thing given room --
-	# only once every other flag has fit
-	syn=$(explain_syntax "$1" "" 1 | _syn_unpinned "$pinned") || syn=
-	synall=$(explain_syntax "$1" "$Q_REF" 1 | _syn_unpinned "$pinned") || synall=
+	# only once every flag has fit
+	syn=$(explain_syntax "$1" "" 1 | _syn_unpinned "$keys") || syn=
+	synall=$(explain_syntax "$1" "$Q_REF" 1 | _syn_unpinned "$keys") || synall=
 	ex=$(ref_examples "$Q_REF" "${Q_ANSWERS:-}" "" "$(_pins "$Q_REF")") || ex=
 	if [ "$budget" -gt 0 ]; then
 		left=$(( budget - $(printf '%s\n' "$head" | _prows "$w") ))
-		[ -z "$pinned" ] || left=$(( left - $(printf '%s\n' "$pinned" | _prows "$w") ))
-		# a row per page held back for its other flags, or at the least the
-		# line saying how many there are
+		# a row per page held back for its flags, or at the least the line
+		# saying how many there are
 		left=$(( left - n ))
 		rows=0; [ -z "$syn" ] || rows=$(( 1 + $(printf '%s\n' "$syn" | _prows "$w") ))
 		if [ "$rows" -le "$left" ]; then left=$(( left - rows )); else syn=; fi
@@ -332,7 +335,7 @@ ref_panel_text() {
 			rows=$(printf '%s\n' "$ex" | _prows "$w")
 			if [ "$rows" -le "$left" ]; then left=$(( left - rows )); else ex=; fi
 		fi
-		# every other flag, whole, against what is left
+		# every flag, whole, against what is left
 		need=0
 		for r in $refs; do
 			need=$(( need + $(ref_card "$r" flags 0 "$(_pins "$r")" | _prows "$w") ))
@@ -342,7 +345,7 @@ ref_panel_text() {
 			[ -n "$syn" ] && rows=$(( rows - 1 - $(printf '%s\n' "$syn" | _prows "$w") ))
 			[ $(( need - n + rows )) -le "$left" ] && { syn=$synall; left=$(( left - rows )); }
 		fi
-		# the other flags split what is left between the pages, evenly: two
+		# the flags split what is left between the pages, evenly: two
 		# commands on one line are two things you have to know, and a panel
 		# that shows all of one and none of the other has picked for you
 		each=$(( (left + n) / n ))
@@ -353,7 +356,6 @@ ref_panel_text() {
 	fi
 	printf '%s\n' "$head"
 	for r in $refs; do
-		ref_card "$r" pinned "$(_pins "$r")"
 		ref_card "$r" flags "$each" "$(_pins "$r")"
 	done
 	[ -n "$ex" ] && printf '%s\n' "$ex"
@@ -361,23 +363,15 @@ ref_panel_text() {
 	return 0
 }
 
-# _syn_unpinned PINNED -- the syntax rows on stdin, less any whose token a
-# pinned row already explains: the page says what cd - does, and the shell's
-# gloss for a lone - (read stdin) beside it is the wrong one. fails when no
-# row is left, as explain_syntax does when there were none.
+# _syn_unpinned KEYS -- the syntax rows on stdin, less any whose token is a
+# word of the answer the page has its own row for: the page says what cd - does, and the
+# shell's gloss for a lone - (read stdin) beside it is the wrong one. fails
+# when no row is left, as explain_syntax does when there were none.
 _syn_unpinned() {
-	awk -v pinned="$1" '
+	awk -v keys=" $1 " '
 		function plain(s) { gsub(/\033\[[0-9;?]*[A-Za-z]/, "", s); return s }
-		BEGIN {
-			n = split(plain(pinned), p, "\n")
-			for (i = 1; i <= n; i++) {
-				if (p[i] !~ /^> /) continue
-				f = substr(p[i], 3); sub(/  .*/, "", f)
-				m = split(f, w, " "); for (j = 1; j <= m; j++) have[w[j]] = 1
-			}
-		}
 		{ t = plain($0); sub(/^ +/, "", t); sub(/ .*/, "", t) }
-		!(t in have) { print; kept++ }
+		!index(keys, " " t " ") { print; kept++ }
 		END { exit !kept }'
 }
 
@@ -423,23 +417,13 @@ explain() {
 		|| printf '  %s(none -- a single command, no operators)%s\n' "$D" "$N"
 }
 
-# card_intro -- the lesson in front of a new card: what it teaches (teach:),
-# the reference's own line for that flag, or the command's summary, and the
-# card's eg: example. eg: is written to show the flag on other values, so it
-# shows the shape without handing over the answer.
+# card_intro -- the line in front of the first card of a command never met
+# before: its name and what it does. never a flag, never an example -- which
+# flag does the job is the card, and Tab lists them all.
 card_intro() {
-	local c f row
-	set -f; set -- $Q_TEACH; set +f
-	c=${1:-}; [ -n "$c" ] || return 0
-	shift; f="$*"
-	printf '  %snew%s  %s%s%s\n' "$C$B" "$N" "$B" "$c${f:+ $f}" "$N"
-	if [ -n "$f" ]; then
-		row=$(ref_card "$c" pinned "$(pin_keys "$c" $f | tr '\n' ' ')" 2>/dev/null | head -2)
-		[ -n "$row" ] && printf '%s\n' "$row"
-	else
-		row=$(summary_of "$c")
-		[ -n "$row" ] && printf '  %s\n' "$row"
-	fi
-	[ -n "${Q_EG:-}" ] && printf '  %se.g.%s  %s\n' "$D" "$N" "$Q_EG"
+	local c row
+	c=${Q_TEACH%% *}; [ -n "$c" ] || return 0
+	row=$(summary_of "$c")
+	printf '  %snew%s  %s%s%s%s\n' "$C$B" "$N" "$B" "$c" "$N" "${row:+  $row}"
 	return 0
 }

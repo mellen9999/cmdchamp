@@ -546,7 +546,7 @@ state_wipe() {
 # renders the prompt and every answer. rolling twice would ask about app.log
 # and accept an answer about server.log.
 # the fields a card block can carry, as blk_load reads them
-_BLK_KEYS="q a out state status pre post lab vifile vibefore viafter vitype ref cmp mask needs hint teach eg setup predict spec file prog start need lesson case"
+_BLK_KEYS="q a out state status pre post lab vifile vibefore viafter vitype ref cmp mask needs hint teach setup predict spec file prog start need lesson case"
 blk_load() {
 	local blk seed
 	roll
@@ -615,9 +615,8 @@ blk_load() {
 	# needs: wall -- a card graded live only behind bwrap (runs_here)
 	Q_NEEDS="${F_needs%%"$NL"*}"
 	Q_HINT=; [ -z "$F_hint" ] || Q_HINT=$(printf '%s\n' "$F_hint" | render_named "$seed"); Q_HINT=${Q_HINT%%"$NL"*}
-	# what the card teaches and one worked example, for the first time it is met
+	# what the card teaches: its command is named the first time it is met
 	Q_TEACH="${F_teach%%"$NL"*}"
-	Q_EG="${F_eg%%"$NL"*}"
 	Q_SETUP=; [ -z "$F_setup" ] || Q_SETUP=$(printf '%s\n' "$F_setup" | render_named "$seed")
 	# predict: a line the learner READS instead of writes. the card asks what
 	# it prints, and the answer is that output -- the one card kind that
@@ -728,9 +727,8 @@ ask() {                      # ask LEVEL INDEX ; returns 0 right, 1 wrong, 2 qui
 		# whatever is under it, so it says the most when what is under it is plain.
 		# wrapped the way the setup is, still fenced, so a narrow terminal breaks
 		# it between words and not wherever the edge falls.
-		# a card never seen before is taught before it is asked: the command or
-		# flag, what the reference says it does, and an example that is not the
-		# answer. nobody is tested on a thing they were never shown.
+		# the first card of a command never met says what the command is.
+		# a flag is never introduced: finding it is the card (Tab lists them)
 		if [ -n "${ASK_NEW:-}" ]; then
 			_said=$(card_intro)
 			[ -n "$_said" ] && { printf '%s\n\n' "$_said"
@@ -770,12 +768,14 @@ ask() {                      # ask LEVEL INDEX ; returns 0 right, 1 wrong, 2 qui
 		[ -z "$_c" ] || _clock_child $(( ED_DEADLINE - $(date +%s) ))
 	}
 	local ED_REPAINT=_ask_repaint ASK_NEW=
-	# taught once per thing, not once per card: level 1 opens on pwd again,
-	# and "new pwd" a second time is a lie. an old save without the ledger
-	# falls back to the card's own history.
+	# once per command, not once per card or per flag: level 1 opens on pwd
+	# again, and "new pwd" a second time is a lie. the ledger keeps each
+	# teach: line it has met, so a save from before still knows its commands;
+	# a save without one falls back to the card's own history.
 	if [ "$MODE" = learn ] && [ -n "$Q_TEACH" ] && ! card_seen "$key" \
 	   && ! grep -qxF -- "$Q_TEACH" "$INTRODUCED" 2>/dev/null; then
-		ASK_NEW=1
+		awk -v c="${Q_TEACH%% *}" '$1 == c { f = 1; exit } END { exit !f }' "$INTRODUCED" 2>/dev/null \
+			|| ASK_NEW=1
 		_ledger_add "$INTRODUCED" "$Q_TEACH"
 	fi
 	_ask_body

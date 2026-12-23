@@ -1791,17 +1791,12 @@ two'; ED_PANEL_ROWS=2
 	  # card can refuse its own answer. prove it on a real block, both ways:
 	  # the line tar's card shows first, then the same card opened on the
 	  # block that line answers
-	  # an answer line with a long flag, pinned to that flag alone (ONLY), so
-	  # the few lines using it are the only candidates and nothing but the
-	  # source decides whether this one shows
-	  line=$(examples_cached | awk -F"\t" '$1 == "tar" && $4 == "a" && $2 ~ / --[a-z]/ { print $2; exit }')
-	  own=$(examples_cached | awk -F"\t" -v l="$line" '$1 == "tar" && $2 == l { print $3; exit }')
-	  pin=$(printf '%s\n' "$line" | tr ' ' '\n' | grep -m1 -- '^--[a-z]')
-	  [ -n "$own" ] && [ -n "$pin" ] || exit 1
-	  ref_examples tar "" ""     "$pin" 1 | grep -qxF "  $line" || exit 1
-	  ref_examples tar "" "$own" "$pin" 1 | grep -qxF "  $line" && exit 1
-	  # the card's own flag leads: a -x card's first example extracts
-	  ref_examples tar "" "" "-x" | sed -n 2p | grep -qE -- ' -?[a-z]*x' || exit 1
+	  # the card's own flag is never in an example: a -x card's examples
+	  # never extract, a -c card's never create -- an example of the flag
+	  # being asked for has answered the card
+	  ref_examples tar "" "" "-x" | sed -e 1d -e "s/$(printf '\033')\[[0-9;]*m//g" | grep -qE -- '^  tar -?[a-z]*x' && exit 1
+	  ref_examples tar "" "" "-c" | sed -e 1d -e "s/$(printf '\033')\[[0-9;]*m//g" | grep -qE -- '^  tar -?[a-z]*c' && exit 1
+	  ref_examples grep "" "" "-w" | sed -e 1d -e "s/$(printf '\033')\[[0-9;]*m//g" | grep -qE -- ' -[a-zA-Z]*w' && exit 1
 	  # and a line that only mentions the command is no example of it
 	  ref_examples wc "" "" | sed 1d | grep -qvE '(^  wc |\| wc )' && exit 1
 	  # and no example is claimed by two blocks, or the card would hand over
@@ -1827,20 +1822,36 @@ two'; ED_PANEL_ROWS=2
 		|| { echo "FAIL lab: a card off the practice network is hidden or run ($?)" >&2; bad=$((bad+1)); }
 	rm -f "$TMP/.netlab.no" "$TMP/avail.done"
 
-	# the flag a card asks about is on its panel, first, whatever the budget:
-	# it was listed in page order and cut like any other, so grep -w sat in
-	# "+14 more" on the card that asks for it. and it leaves the rest of the
-	# list, rather than printing twice.
+	# the Tab panel never says which flag the card wants: no row is marked,
+	# the flag sits where the page puts it, and no example uses it. but a cut
+	# never takes it out: grep -w once sat in "+14 more" on the card that
+	# asks for it, and a list without the flag cannot be solved from.
 	( COLS=80 TERM_COLS=80; Q_REF=grep Q_REFS=grep Q_SRC=; Q_ANSWERS="grep -w xos notes.txt"
-	  p=$(PANEL_ROWS=6 ref_panel_text "$Q_ANSWERS")
+	  p=$(PANEL_ROWS=6 ref_panel_text "$Q_ANSWERS" | sed "s/$(printf '\033')\[[0-9;]*m//g")
 	  [ "$(printf '%s\n' "$p" | _prows 80)" -le 6 ] || exit 1
-	  printf '%s\n' "$p" | grep -q '^> -w ' || exit 1
-	  p=$(ref_panel_text "$Q_ANSWERS")
-	  [ "$(printf '%s\n' "$p" | grep -cE -- '^(>| ) -w ')" = 1 ] || exit 1
+	  printf '%s\n' "$p" | grep -qE -- '(^|  )-w ' || exit 1
+	  printf '%s\n' "$p" | grep -q '^>' && exit 1
+	  printf '%s\n' "$p" | grep -q 'more -- ' || exit 1
+	  # whole, it is listed once, in page order, the same list as any grep card
+	  p=$(ref_panel_text "$Q_ANSWERS" | sed "s/$(printf '\033')\[[0-9;]*m//g")
+	  [ "$(printf '%s\n' "$p" | grep -cE -- '(^|  )-w ')" = 1 ] || exit 1
+	  printf '%s\n' "$p" | grep -q '^>' && exit 1
+	  _l1=$(ref_card grep flags 0 "$(pin_keys grep -w)" | sed "s/$(printf '\033')\[[0-9;]*m//g")
+	  _l2=$(ref_card grep flags 0 "$(pin_keys grep -c)" | sed "s/$(printf '\033')\[[0-9;]*m//g")
+	  [ "$_l1" = "$_l2" ] || exit 1
+	  printf '%s\n' "$p" | sed -n '/examples/,$p' | grep -qE -- 'grep -[a-zA-Z]*w' && exit 1
+	  # a cut keeps every flag the answer needs, wherever the page has it,
+	  # and spends the rest in page order: the last flag grep teaches, on a
+	  # budget that shows only the first few, is still there
+	  _last=$(ref_card grep flags 0 | sed "s/$(printf '\033')\[[0-9;]*m//g" | grep -oE -- '(^|  )-[A-Za-z]' | tail -1 | tr -d ' ')
+	  [ -n "$_last" ] || exit 1
+	  ref_card grep flags 3 | sed "s/$(printf '\033')\[[0-9;]*m//g" | grep -qE -- "(^|  )$_last " && exit 1
+	  ref_card grep flags 3 "$(pin_keys grep "$_last")" | sed "s/$(printf '\033')\[[0-9;]*m//g" \
+		| grep -qE -- "(^|  )$_last " || exit 1
 	  # an answer with no shell syntax spends no row saying so
 	  Q_REF=touch Q_REFS=touch Q_ANSWERS="touch -c gone.txt"
-	  p=$(ref_panel_text "$Q_ANSWERS")
-	  printf '%s\n' "$p" | grep -q '^> -c ' || exit 1
+	  p=$(ref_panel_text "$Q_ANSWERS" | sed "s/$(printf '\033')\[[0-9;]*m//g")
+	  printf '%s\n' "$p" | grep -qE -- '(^|  )-c ' || exit 1
 	  printf '%s\n' "$p" | grep -q 'shell syntax' && exit 1
 	  # bundles and stuck values resolve to rows: -rn is -r and -n, -d: is -d
 	  [ "$(pin_keys sort -rn)" = "-r -n " ] || exit 1
@@ -1848,26 +1859,36 @@ two'; ED_PANEL_ROWS=2
 	  # a one-row gloss keeps its backslashes: awk -v ate the one in \;
 	  explain_syntax 'find . -exec rm {} \;' "" 1 | grep -qF '\; \;' || exit 1
 	  exit 0 ) \
-		|| { echo "FAIL ref_panel_text: the card's own flag is not pinned first" >&2; bad=$((bad+1)); }
+		|| { echo "FAIL ref_panel_text: the panel marks the card's flag, or a cut drops it" >&2; bad=$((bad+1)); }
+
+	# the line in front of a command's first card names the command and what
+	# it does -- never a flag, never an example
+	( Q_TEACH="id -u" Q_EG="id -u root"
+	  _i=$(card_intro | sed "s/$(printf '\033')\[[0-9;]*m//g")
+	  printf '%s\n' "$_i" | grep -q '^  new  id' || exit 1
+	  [ "$(printf '%s\n' "$_i" | grep -c .)" = 1 ] || exit 1
+	  case "$_i" in *-u*|*e.g.*|*root*) exit 1 ;; esac
+	  exit 0 ) \
+		|| { echo "FAIL card_intro: the new-command line gives a flag or an example" >&2; bad=$((bad+1)); }
 
 	# a page documents more than flags: cd's whole page is the ways to run it
-	# (cd .., cd -, cd alone). every one of them is on cd's panel, the one the
-	# answer uses is pinned, and the shell's gloss for a lone - (read stdin)
-	# gives way to the page's own row for cd -
+	# (cd .., cd -, cd alone). every one of them is on cd's panel, none marked,
+	# and the shell's gloss for a lone - (read stdin) gives way to the page's
+	# own row for cd -
 	( COLS=80 TERM_COLS=80; Q_REF=cd Q_REFS=cd Q_SRC=
-	  for a in "cd ..:cd \.\." "cd -:cd -" "cd:cd  "; do
-		Q_ANSWERS=${a%%:*}
-		p=$(ref_panel_text "$Q_ANSWERS" | sed 's/\033\[[0-9;]*m//g')
-		printf '%s\n' "$p" | grep -q "^> ${a#*:}" || exit 1
-		[ "$(printf '%s\n' "$p" | grep -cE '^(>| ) cd (\.\.|-|/)')" -ge 3 ] || exit 1
+	  for a in "cd .." "cd -" "cd"; do
+		Q_ANSWERS=$a
+		p=$(ref_panel_text "$Q_ANSWERS" | sed "s/$(printf '\033')\[[0-9;]*m//g")
+		printf '%s\n' "$p" | grep -q '^>' && exit 1
+		[ "$(printf '%s\n' "$p" | grep -cE '^  cd (\.\.|-|/)')" -ge 3 ] || exit 1
 		printf '%s\n' "$p" | grep -q 'read stdin' && exit 1
 	  done
-	  # a subcommand is a word, not a flag, and pins its rows the same way
+	  # a subcommand is a word, not a flag, and keys its rows the same way
 	  [ "$(printf '%s\n' 'ip link' | answer_words)" = "ip link" ] || exit 1
 	  # an answer of two commands is never shown back as an example: the
 	  # corpus holds this very line, and Tab used to put it under the card
 	  Q_REF=: Q_REFS=: Q_ANSWERS=': > f; wc -c < f'
-	  ref_panel_text "$Q_ANSWERS" | sed 's/\033\[[0-9;]*m//g' | grep -qxF '  : > f; wc -c < f' && exit 1
+	  ref_panel_text "$Q_ANSWERS" | sed "s/$(printf '\033')\[[0-9;]*m//g" | grep -qxF '  : > f; wc -c < f' && exit 1
 	  exit 0 ) \
 		|| { echo "FAIL ref_panel_text: a page's forms (cd .., cd -) are not on its panel" >&2; bad=$((bad+1)); }
 

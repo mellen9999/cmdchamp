@@ -404,37 +404,37 @@ $Q_SEED
 # ref_panel_text ANSWER -- the Tab panel, held to the shell track's contract
 # (learn/lib/explain): a card, not the page. the name and usage of every
 # command the answer runs (the card's ref: first) and its one-line summary;
-# the rows for the flags this answer types, pinned with a `>`; then, as the
-# room allows, two example lines from other cards (lib/panel), the shell
-# syntax the answer uses (lib/panel), and the remaining rows, cut with a count
-# that names the whole page. never the card's own answer: busybox pages list
-# flags, but tools pages list whole command lines, so a row that IS an
-# accepted answer would hand it over -- the panel drops it, and the examples
-# refuse this card's lines the same way. the prose stays on `learn tools ref`.
+# then, as the room allows, two example lines from other cards (lib/panel),
+# the shell syntax the answer uses (lib/panel), and the page's rows in page
+# order, cut with a count that names the whole page. it never says which row
+# the card wants: the rows the answer uses only survive a cut, unmarked, and
+# no example uses one of its flags. never the card's own answer: busybox
+# pages list flags, but tools pages list whole command lines, so a row that IS
+# an accepted answer would hand it over -- the panel drops it, and the
+# examples refuse this card's lines the same way. the prose stays on `learn
+# tools ref`.
 ref_panel_text() {
-	local refs r n each left rows head pinned syn ex budget=${PANEL_ROWS:-0} w=${TERM_COLS:-${COLS:-80}}
+	local refs r n each left rows head syn ex budget=${PANEL_ROWS:-0} w=${TERM_COLS:-${COLS:-80}}
 	[ -n "${Q_REF:-}" ] && [ -f "$REF/$Q_REF" ] || { note "no reference for this one"; return 0; }
 	refs=$(_panel_refs "$1")
 	n=$(printf '%s\n' "$refs" | grep -c .)
 	printf '%s\n' "$1" | answer_flags > "$TMP/panel.flags"
 	printf '%s\n' "${Q_ANSWERS:-}" > "$TMP/panel.ans"
 	printf '%s\n' "$1" > "$TMP/panel.line"
-	head=""; pinned=""
+	head=""
 	for r in $refs; do
 		head="${head:+$head
 }$(_panel_card "$r" head)"
-		pinned="$pinned$(_panel_card "$r" pinned)"
 	done
 	syn=$(explain_syntax "$1" "" 1) || syn=
 	ex=$(ref_examples "$Q_REF" "${Q_ANSWERS:-}" "" "$(_answer_pins "$Q_REF")") || ex=
-	# the shell track's budget, in the shell track's order: the names and pinned rows always
-	# show, a row per page is held for its other rows, then the syntax and the
+	# the shell track's budget, in the shell track's order: the names always
+	# show, a row per page is held for its rows, then the syntax and the
 	# examples each fit whole or not at all, and what is left of the rows is
 	# split evenly between the pages.
 	each=0
 	if [ "$budget" -gt 0 ]; then
 		left=$(( budget - $(printf '%s\n' "$head" | _prows "$w") - n ))
-		[ -z "$pinned" ] || left=$(( left - $(printf '%s' "$pinned" | _prows "$w") ))
 		rows=0; [ -z "$syn" ] || rows=$(( 1 + $(printf '%s\n' "$syn" | _prows "$w") ))
 		if [ "$rows" -le "$left" ]; then left=$(( left - rows )); else syn=; fi
 		if [ -n "$ex" ]; then
@@ -445,7 +445,6 @@ ref_panel_text() {
 	fi
 	printf '%s\n' "$head"
 	for r in $refs; do
-		_panel_card "$r" pinned
 		_panel_card "$r" "$each"
 	done
 	[ -n "$ex" ] && printf '%s\n' "$ex"
@@ -454,7 +453,7 @@ ref_panel_text() {
 }
 
 # _answer_pins CMD -- the flags the answer passes CMD, space-separated: what
-# ref_examples puts first, as the shell track's pin_keys does for a busybox page.
+# ref_examples keeps out, as the shell track's pin_keys does for a busybox page.
 _answer_pins() { awk -v c="$1" '$1 == c { printf "%s ", $2 }' "$TMP/panel.flags" 2>/dev/null; }
 
 # _panel_refs ANSWER -- the pages the panel opens: the card's ref:, then the
@@ -464,11 +463,12 @@ _panel_refs() {
 		awk -v r="$REF" 'NF && !seen[$1]++ { f = r "/" $1; if ((getline j < f) >= 0) { close(f); print $1 } }'
 }
 
-# _panel_card CMD head|pinned|MAX -- one part of a command's card: the name
-# line and summary, the pinned rows, or up to MAX of the other rows (0 all),
-# the last row spent saying how many were cut. a row's keys are its dashed
-# words, as the shell track keys them; a key matches an answer's flag with any
-# `=value` taken off both, so --format=raw-md5 pins the --format=TYPE row. an
+# _panel_card CMD head|MAX -- one part of a command's card: the name line and
+# summary, or up to MAX of the rows in page order (0 all), the last row spent
+# saying how many were cut, and a row the answer uses never among them. a
+# row's keys are its dashed words, as the shell track keys them; a key matches
+# an answer's flag with any `=value` taken off both, so --format=raw-md5 keeps
+# the --format=TYPE row. an
 # tools row can be a whole usage (gobuster `dir -u URL -w LIST` beside
 # `vhost -u URL -w LIST`), so it pins only when the answer passes EVERY flag
 # in it, types its subcommand word if it leads with one, and uses its && or |
@@ -506,6 +506,7 @@ _panel_card() {
 			else printf "%s%s%s%s%s\n", p, C, pad(f, w), N, clip(d, cols - w - 4)
 		}
 		BEGIN {
+			AL = "-abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 			while ((getline l < fl) > 0) { split(l, t, " "); if (t[1] == c) pin[bare(t[2])] = 1 }
 			while ((getline l < an) > 0) if (norm(l) != "") ans[norm(l)] = 1
 			while ((getline l < al) > 0) { aline = aline " " l; k = split(l, t, " "); for (i = 1; i <= k; i++) aw[t[i]] = 1 }
@@ -524,8 +525,7 @@ _panel_card() {
 				if (match(l, /\t+/)) { f = substr(l, 1, RSTART - 1); d = substr(l, RSTART + RLENGTH) }
 				gsub(/`/, "", f); gsub(/`/, "", d)
 				if (norm(f) in ans) continue          # the answer itself
-				if (pinned(f)) { np++; PF[np] = f; PD[np] = d }
-				else { n++; F[n] = f; Dd[n] = d }
+				n++; F[n] = f; Dd[n] = d; K[n] = pinned(f); nk += K[n]
 				if (length(f) > fw && length(f) <= 16) fw = length(f)
 			}
 			summary = para
@@ -540,10 +540,24 @@ _panel_card() {
 				if (summary != "") print "  " clip(summary, cols - 4)
 				exit
 			}
-			if (max == "pinned") { for (i = 1; i <= np; i++) row("> ", PF[i], PD[i]); exit }
 			max += 0
-			shown = (max == 0 || n <= max ? n : max - 1)
-			for (i = 1; i <= shown; i++) row("  ", F[i], Dd[i])
+			# short of room the last row says so and the rows the answer
+			# uses stay: a run of the page that holds the first of them,
+			# where in the run it sits set by the answer itself, so the row
+			# needed is not always the last one shown (lib/explain ref_card)
+			if (max == 0 || n <= max) for (i = 1; i <= n; i++) S[i] = 1
+			else {
+				cap = max - 1 - (nk > 0 ? nk - 1 : 0); if (cap < 1) cap = 1
+				for (i = 1; i <= n; i++) if (K[i]) { p0 = i; break }
+				if (!p0) p0 = 1
+				h = 0
+				for (i = 1; i <= length(aline); i++) h = (h * 31 + index(AL, substr(aline, i, 1))) % 9973
+				st = p0 - h % cap; if (st + cap - 1 > n) st = n - cap + 1; if (st < 1) st = 1
+				for (i = st; i < st + cap && i <= n; i++) S[i] = 1
+				for (i = 1; i <= n; i++) if (K[i]) S[i] = 1
+			}
+			shown = 0
+			for (i = 1; i <= n; i++) if (S[i]) { row("  ", F[i], Dd[i]); shown++ }
 			if (n > shown) printf "  %s+%d more -- %s %s%s\n", D, n - shown, rc, c, N
 		}'
 }
