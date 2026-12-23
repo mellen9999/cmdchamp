@@ -219,15 +219,18 @@ sandbox_build() {
 		rm -rf "$SANDBOX" 2>/dev/null
 		POOLS="$POOLS" SANDBOX="$SANDBOX" FX_SEED="${FX_SEED:-0}" \
 			$DROP "$SHELLBIN" -c 'umask 077; mkdir -p "${SANDBOX%/*}" || exit 1; umask 022; _sb=$SANDBOX; DROP=""; WALL_KIND=none; . "$1"; SANDBOX=$_sb; _sandbox_fill' _ "$ROOT/lib/fixtures" || return 1
+	elif _sandbox_keep; then
+		_sandbox_restore || return 1
 	else
-		# the tree is built 022 whatever this login's umask (walled: the same)
-		local _um _rc; _um=$(umask); umask 022
-		_sandbox_fill; _rc=$?; umask "$_um"
-		[ "$_rc" -eq 0 ] || return 1
+		# a tree that cannot be kept is built in place, every time
+		( umask 022; _sandbox_fill ) || return 1
 	fi
 	SANDBOX_OK=1
 	SANDBOX_DIRTY=0
 	FX_BUILT="${FX_SEED:-0}"
+	printf '%s\n' "$FX_BUILT" > "$TMP/.sb.seed" 2>/dev/null
+	printf '0\n' > "$TMP/.sb.dirty" 2>/dev/null
+	return 0
 }
 
 _sandbox_fill() {
@@ -434,13 +437,90 @@ _sandbox_fill() {
 	[ -z "$missing" ] || { echo "learn: sandbox missing:$missing" >&2; return 1; }
 }
 
+# the kept tree. building one is a few dozen programs (a tarball, a zip laid
+# out byte by byte, generated logs) and every answer dirties it, so the
+# pristine tree for each seed is kept beside it and a reset is a copy. a seed
+# always builds the same bytes, so a kept tree is named by its seed and is
+# right for anyone who finds it whole (its ok file is written last). the files
+# the build dated "now" are listed and dated now again on each copy, so -mmin
+# cards see what a fresh build would show them. a roll starts the next tree
+# building in the background (sandbox_prebuild) while the question is read.
+# under the nobody wall the tree is nobody's to build: that one is built in
+# place as before.
+FX_PRE_PID= FX_PRE_SEED= FX_PRE_N=0
+_sbt() { _SBT="$TMP/sbt.s${FX_SEED:-0}"; }
+
+# _sandbox_mktpl DIR -- the tree for FX_SEED built into DIR/tree, the paths it
+# dated itself in DIR/now, and DIR/ok once all of it is there
+_sandbox_mktpl() {
+	rm -rf "$1" 2>/dev/null; mkdir -p "$1" || return 1
+	: > "$1/stamp"
+	( SANDBOX=$1/tree; umask 022; _sandbox_fill ) || return 1
+	( cd "$1/tree" && find . -newer "$1/stamp" ) > "$1/now" || return 1
+	# a name with a space in it could not be carried to touch by xargs
+	! grep -q '[[:space:]]' "$1/now" || return 1
+	: > "$1/ok"
+}
+
+# _sandbox_take -- true when the kept tree for FX_SEED is whole: already, or
+# once the background build for it has finished. a shell that did not start
+# that build cannot wait for it, and leaves it alone.
+_sandbox_take() {
+	_sbt; [ -f "$_SBT/ok" ] && return 0
+	[ -n "$FX_PRE_PID" ] && [ "$FX_PRE_SEED" = "${FX_SEED:-0}" ] || return 1
+	wait "$FX_PRE_PID" 2>/dev/null || { FX_PRE_PID=; return 1; }
+	FX_PRE_PID=
+	[ -f "$TMP/sbt.$FX_PRE_N/ok" ] || return 1
+	rm -rf "$_SBT" 2>/dev/null; mv "$TMP/sbt.$FX_PRE_N" "$_SBT" 2>/dev/null
+	[ -f "$_SBT/ok" ]
+}
+
+# _sandbox_keep -- the kept tree for FX_SEED, made here when no one has one;
+# the trees kept for other seeds go
+_sandbox_keep() {
+	_sandbox_take || { _sbt; _sandbox_mktpl "$_SBT"; } || return 1
+	for _d in "$TMP"/sbt.s*; do [ "$_d" = "$_SBT" ] || [ ! -e "$_d" ] || rm -rf "$_d"; done
+	return 0
+}
+
+_sandbox_restore() {
+	rm -rf "$SANDBOX" 2>/dev/null
+	cp -a "$_SBT/tree" "$SANDBOX" || return 1
+	[ ! -s "$_SBT/now" ] || ( cd "$SANDBOX" && xargs touch -ch < "$_SBT/now" ) || return 1
+}
+
+# sandbox_prebuild -- start building the tree for the seed just rolled. one
+# at a time, each in its own dir, so one still running from the last roll
+# never writes into this one's
+sandbox_prebuild() {
+	[ "$WALL_KIND" != nobody ] || return 0
+	_sbt; [ ! -f "$_SBT/ok" ] || return 0
+	if [ -n "$FX_PRE_PID" ]; then
+		kill "$FX_PRE_PID" 2>/dev/null; wait "$FX_PRE_PID" 2>/dev/null
+		rm -rf "$TMP/sbt.$FX_PRE_N" 2>/dev/null
+	fi
+	FX_PRE_N=$((FX_PRE_N + 1)) FX_PRE_SEED=${FX_SEED:-0}
+	_sandbox_mktpl "$TMP/sbt.$FX_PRE_N" </dev/null >/dev/null 2>&1 &
+	FX_PRE_PID=$!
+}
+
 # rebuild after any executed answer, and when the roll moved on and the tree
 # holds the previous question's content. whether an answer wrote is not
 # knowable cheaply (a chmod leaves mtime alone), so every run marks it dirty:
 # a stale tree grades the next question against the wrong bytes.
+# what the tree holds is kept in files beside it, not only in variables: an
+# answer runs in a subshell, and what a subshell learns dies with it, so a
+# loop running two answers in a row ran the second in the first one's tree.
+# .sb.seed is the seed the tree was built from, .sb.dirty is 1 once an
+# answer has run in it. both are written by the shell itself, no fork.
 SANDBOX_DIRTY=0
 sandbox_reset() {
-	[ "$SANDBOX_OK" = 1 ] || { sandbox_build || return 1; return 0; }
-	[ "$SANDBOX_DIRTY" = 1 ] || [ "$FX_BUILT" != "${FX_SEED:-0}" ] || return 0
+	local _b= _d=
+	[ ! -f "$TMP/.sb.seed" ] || read -r _b < "$TMP/.sb.seed"
+	[ ! -f "$TMP/.sb.dirty" ] || read -r _d < "$TMP/.sb.dirty"
+	[ "$SANDBOX_DIRTY" != 1 ] && [ "$_d" = 0 ] && [ -n "$_b" ] && [ "$_b" = "${FX_SEED:-0}" ] \
+		&& [ -d "$SANDBOX" ] && return 0
 	sandbox_build
 }
+# sandbox_used -- an answer is about to run in the tree
+sandbox_used() { printf '1\n' > "$TMP/.sb.dirty" 2>/dev/null; }

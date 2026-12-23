@@ -30,10 +30,12 @@ fi
 # started this ignored that signal: a shell cannot hand it back to its
 # children, so `sort | head` says "Broken pipe" and a right answer reads wrong.
 # start again with it restored, where env can.
-case "${LEARN_PIPE:-}:$(sed -n 's/^SigIgn:[[:space:]]*//p' /proc/self/status 2>/dev/null)" in
+_sig=; while IFS=: read -r _k _sig; do [ "$_k" = SigIgn ] && break; _sig=; done < /proc/self/status 2>/dev/null
+case "${LEARN_PIPE:-}:$_sig" in
 	:*[13579bdf]???) env --default-signal=PIPE true 2>/dev/null \
 		&& exec env --default-signal=PIPE LEARN_PIPE=1 "${BASH:-sh}" "$0" "$@" ;;
 esac
+unset _sig _k
 # the name a person types to reach this: what every "try: ..." line says.
 ME=${LEARN_NAME:-learn}
 
@@ -82,9 +84,18 @@ trap 'cleanup; trap - EXIT; exit 143' TERM
 # serial line pulled. it ended learn past its EXIT trap and left the tree.
 trap 'cleanup; trap - EXIT; exit 129' HUP
 
-for _l in host wall ui ctx grade fixtures cards skillmap coach chal edit scenarios projects ctrack autopsy fumble panel explain lint corpus fight selftest; do
+# who this is, asked once: the libs below each wanted it, a fork apiece
+LEARN_UID=${LEARN_UID:-${EUID:-$(id -u 2>/dev/null)}}
+for _l in host wall ui ctx grade fixtures cards skillmap coach chal edit scenarios projects ctrack fumble panel explain lint corpus fight; do
 	[ -f "$ROOT/lib/$_l" ] || die "missing lib/$_l"
 	. "$ROOT/lib/$_l"
+done
+# the build's own checks and the history audit are read when first asked
+# for, not on every start: the self-test alone is a fifth of the code, and
+# parsing it was most of what a phone spent before the menu showed
+for _l in selftest:selftest autopsy:autopsy; do
+	[ -f "$ROOT/lib/${_l%%:*}" ] || die "missing lib/${_l%%:*}"
+	eval "${_l#*:}() { . \"\$ROOT/lib/${_l%%:*}\"; ${_l#*:} \"\$@\"; }"
 done
 
 # ---- reference ------------------------------------------------------------
@@ -162,12 +173,21 @@ level_ids_all() { ls -1 "$LEVELS" 2>/dev/null | sort; }
 # own checks (LEARN_ALL=1) see every level, runnable here or not.
 level_ids() {
 	[ -n "${LEARN_ALL:-}" ] && { level_ids_all; return; }
-	if [ ! -f "$TMP/level_ids" ]; then
-		level_ids_all | while IFS= read -r _id; do
-			[ -n "$(q_avail "$_id" | head -1)" ] && printf '%s\n' "$_id"
-		done > "$TMP/level_ids"
+	# kept in the shell and in a file: a $(level_ids) is a subshell, and what it
+	# learns dies with it, but reading the file back is a builtin, not a fork
+	if [ -z "${LEVEL_IDS+x}" ]; then
+		if [ -f "$TMP/level_ids" ]; then
+			LEVEL_IDS=; while IFS= read -r _id; do LEVEL_IDS="$LEVEL_IDS$_id$NL"; done < "$TMP/level_ids"
+		else
+			_avail_build
+			LEVEL_IDS=$(level_ids_all | while IFS= read -r _id; do
+				_avail_path "$LEVELS/$_id"; [ ! -s "$_AK" ] || printf '%s\n' "$_id"
+			done)$NL
+			[ "$LEVEL_IDS" != "$NL" ] || LEVEL_IDS=
+			printf '%s' "$LEVEL_IDS" > "$TMP/level_ids"
+		fi
 	fi
-	cat "$TMP/level_ids"
+	printf '%s' "$LEVEL_IDS"
 }
 level_path()  { echo "$LEVELS/$1"; }
 
@@ -192,7 +212,8 @@ level_field() { blk_field "$(level_path "$1")" "$2"; }
 # each distinct command looked up once: the menu asks for all of them, and a
 # fork per file is a second on a slow machine. the corpus does not change
 # while learn runs, so the answers are kept for the session.
-_avail_key() { _ak=${1%/*}; _ak=${_ak##*/}; printf '%s/avail.%s.%s' "$TMP" "$_ak" "${1##*/}"; }
+_avail_path() { _ak=${1%/*}; _ak=${_ak##*/}; _AK="$TMP/avail.$_ak.${1##*/}"; }
+_avail_key() { _avail_path "$1"; printf '%s' "$_AK"; }
 _avail_build() {
 	[ -f "$TMP/avail.done" ] && return 0
 	local c
@@ -358,7 +379,12 @@ gate_open() { # GATE SET -- an ungated item is open; otherwise its level must ha
 	case "$1" in ''|-) return 0 ;; esac
 	case "$2" in *" $1 "*) return 0 ;; esac
 	# a gate level this machine cannot run is not on its climb: nothing waits on it
-	[ -d "$LEVELS" ] && [ -f "$LEVELS/$1" ] && ! level_ids | grep -qxF -- "$1" && return 0
+	[ -f "$LEVELS/$1" ] || return 1
+	# the build's own checks climb every level, so every one there is
+	[ -z "${LEARN_ALL:-}" ] || return 1
+	level_ids >/dev/null
+	case "$NL${LEVEL_IDS:-}$NL" in *"$NL$1$NL"*) return 1 ;; esac
+	return 0
 	return 1
 }
 
@@ -519,6 +545,8 @@ state_wipe() {
 # share one parser. the roll happens here, once, and the SAME rolled script
 # renders the prompt and every answer. rolling twice would ask about app.log
 # and accept an answer about server.log.
+# the fields a card block can carry, as blk_load reads them
+_BLK_KEYS="q a out state status pre post lab vifile vibefore viafter vitype ref cmp mask needs hint teach eg setup predict spec file prog start need lesson case"
 blk_load() {
 	local blk seed
 	roll
@@ -526,12 +554,25 @@ blk_load() {
 
 	blk="$TMP/blk"
 	awk -v n="$2" 'BEGIN { c = 0 } /^---$/ { c++; next } c == n' "$1" > "$blk"
+	# every field of the block in one read, by the shell: a sed apiece was
+	# thirty programs a question, most of them for fields the card has not got.
+	# F_<key> holds each "key: value" line's value, one per line, as
+	# `sed -n 's/^key: \{0,1\}//p'` would print them.
+	local _l _k _v _fk
+	for _fk in $_BLK_KEYS; do eval "F_$_fk="; done
+	while IFS= read -r _l || [ -n "$_l" ]; do
+		case $_l in [a-z]*:*) ;; *) continue ;; esac
+		_k=${_l%%:*}
+		case " $_BLK_KEYS " in *" $_k "*) ;; *) continue ;; esac
+		_v=${_l#*:}; _v=${_v# }
+		eval "F_$_k=\${F_$_k:+\$F_$_k\$NL}\$_v"
+	done < "$blk"
 
 	Q_ID="$2"
 	# which block this is, in the same shape the example index uses: a card
 	# must never offer the answer on screen as an "example" of the command
 	Q_SRC="${1##*/}:$2"
-	Q_TPL=$(sed -n 's/^q: \{0,1\}//p' "$blk")
+	Q_TPL="$F_q"
 	# what the learner reads is rendered once, fenced, and the plain copy is
 	# taken from it by stripping -- not rendered a second time. two renders
 	# would be two rolls of the same alternations and the prompt on screen
@@ -545,39 +586,39 @@ blk_load() {
 	# roll, so a pool value can never be read as markup.
 	Q_PROMPT_HI=$(printf '%s\n' "$Q_TPL" | fence | render_named "$seed")
 	Q_PROMPT=$(printf '%s\n' "$Q_PROMPT_HI" | hi_strip | lit_strip)
-	Q_ANSWERS=$(sed -n 's/^a: \{0,1\}//p' "$blk" | render "$seed")
-	Q_OUT=$(sed -n 's/^out: \{0,1\}//p' "$blk" | render "$seed" | head -1)
-	Q_STATE=$(sed -n 's/^state: \{0,1\}//p' "$blk" | render "$seed")
-	Q_STATUS=$(sed -n 's/^status: \{0,1\}//p' "$blk" | head -1)
-	Q_PRE=$(sed -n 's/^pre: \{0,1\}//p' "$blk" | render "$seed" | head -1)
+	Q_ANSWERS=; [ -z "$F_a" ] || Q_ANSWERS=$(printf '%s\n' "$F_a" | render "$seed")
+	Q_OUT=; [ -z "$F_out" ] || Q_OUT=$(printf '%s\n' "$F_out" | render "$seed"); Q_OUT=${Q_OUT%%"$NL"*}
+	Q_STATE=; [ -z "$F_state" ] || Q_STATE=$(printf '%s\n' "$F_state" | render "$seed")
+	Q_STATUS="${F_status%%"$NL"*}"
+	Q_PRE=; [ -z "$F_pre" ] || Q_PRE=$(printf '%s\n' "$F_pre" | render "$seed"); Q_PRE=${Q_PRE%%"$NL"*}
 	# post: runs after the answer in the same shell, to show what it did to
 	# something state: cannot read (a mount table, a header)
-	Q_POST=$(sed -n 's/^post: \{0,1\}//p' "$blk" | render "$seed" | head -1)
+	Q_POST=; [ -z "$F_post" ] || Q_POST=$(printf '%s\n' "$F_post" | render "$seed"); Q_POST=${Q_POST%%"$NL"*}
 	# lab: -- the card runs on the practice network (lib/wall, lab/net)
-	Q_LAB=$(sed -n 's/^lab: \{0,1\}//p' "$blk" | render "$seed" | head -1)
+	Q_LAB=; [ -z "$F_lab" ] || Q_LAB=$(printf '%s\n' "$F_lab" | render "$seed"); Q_LAB=${Q_LAB%%"$NL"*}
 	# vifile: -- the card's answer is keystrokes, replayed in a real vim on
 	# that file. vibefore:/viafter: are ex lines run around the answer, and
 	# vitype: keys typed right behind it (lib/grade vi_line)
-	Q_VIFILE=$(sed -n 's/^vifile: \{0,1\}//p' "$blk" | render "$seed" | head -1)
-	Q_VIBEFORE=$(sed -n 's/^vibefore: \{0,1\}//p' "$blk" | render "$seed")
-	Q_VIAFTER=$(sed -n 's/^viafter: \{0,1\}//p' "$blk" | render "$seed")
-	Q_VITYPE=$(sed -n 's/^vitype: \{0,1\}//p' "$blk" | render "$seed" | head -1)
+	Q_VIFILE=; [ -z "$F_vifile" ] || Q_VIFILE=$(printf '%s\n' "$F_vifile" | render "$seed"); Q_VIFILE=${Q_VIFILE%%"$NL"*}
+	Q_VIBEFORE=; [ -z "$F_vibefore" ] || Q_VIBEFORE=$(printf '%s\n' "$F_vibefore" | render "$seed")
+	Q_VIAFTER=; [ -z "$F_viafter" ] || Q_VIAFTER=$(printf '%s\n' "$F_viafter" | render "$seed")
+	Q_VITYPE=; [ -z "$F_vitype" ] || Q_VITYPE=$(printf '%s\n' "$F_vitype" | render "$seed"); Q_VITYPE=${Q_VITYPE%%"$NL"*}
 	# Q_REF is the ONE command the grader demands (tier 2 checks the typed
 	# line names it) and stays the first. Q_REFS is every page the card
 	# wants open: a chain that answers `sort -u f | wc -l` used to show
 	# sort's flags and nothing at all for wc, which is half the line.
-	Q_REF=$(sed -n 's/^ref: \{0,1\}//p' "$blk" | head -1)
-	Q_REFS=$(sed -n 's/^ref: \{0,1\}//p' "$blk")
-	Q_CMP=$(sed -n 's/^cmp: \{0,1\}//p' "$blk" | head -1)
+	Q_REF="${F_ref%%"$NL"*}"
+	Q_REFS="$F_ref"
+	Q_CMP="${F_cmp%%"$NL"*}"
 	# mask: pids -- a cmp: ref card whose output holds process ids (cmp_view)
-	Q_MASK=$(sed -n 's/^mask: \{0,1\}//p' "$blk" | head -1)
+	Q_MASK="${F_mask%%"$NL"*}"
 	# needs: wall -- a card graded live only behind bwrap (runs_here)
-	Q_NEEDS=$(sed -n 's/^needs: \{0,1\}//p' "$blk" | head -1)
-	Q_HINT=$(sed -n 's/^hint: \{0,1\}//p' "$blk" | render_named "$seed" | head -1)
+	Q_NEEDS="${F_needs%%"$NL"*}"
+	Q_HINT=; [ -z "$F_hint" ] || Q_HINT=$(printf '%s\n' "$F_hint" | render_named "$seed"); Q_HINT=${Q_HINT%%"$NL"*}
 	# what the card teaches and one worked example, for the first time it is met
-	Q_TEACH=$(sed -n 's/^teach: \{0,1\}//p' "$blk" | head -1)
-	Q_EG=$(sed -n 's/^eg: \{0,1\}//p' "$blk" | head -1)
-	Q_SETUP=$(sed -n 's/^setup: \{0,1\}//p' "$blk" | render_named "$seed")
+	Q_TEACH="${F_teach%%"$NL"*}"
+	Q_EG="${F_eg%%"$NL"*}"
+	Q_SETUP=; [ -z "$F_setup" ] || Q_SETUP=$(printf '%s\n' "$F_setup" | render_named "$seed")
 	# predict: a line the learner READS instead of writes. the card asks what
 	# it prints, and the answer is that output -- the one card kind that
 	# cannot be passed by finding another route to the same result, because
@@ -585,7 +626,7 @@ blk_load() {
 	# against "$*", and > f 2>&1 against 2>&1 > f become testable at all:
 	# produce-the-command cannot tell those pairs apart, which is exactly why
 	# 04-redirection graded its own lesson wrong for so long.
-	Q_PREDICT=$(sed -n 's/^predict: \{0,1\}//p' "$blk" | render "$seed" | head -1)
+	Q_PREDICT=; [ -z "$F_predict" ] || Q_PREDICT=$(printf '%s\n' "$F_predict" | render "$seed"); Q_PREDICT=${Q_PREDICT%%"$NL"*}
 	# a project block: the spec you read, the file you write, the reference
 	# program and the cases both are run against. read only for a file under
 	# projects/ -- every other card would pay four sed passes a question for
@@ -595,17 +636,17 @@ blk_load() {
 	Q_SPEC= Q_FILE= Q_PROG= Q_CASES= Q_START= Q_NEED= Q_LESSON=
 	case "$1" in
 		"$PROJECTS"/*)
-			Q_SPEC=$(sed -n 's/^spec: \{0,1\}//p' "$blk" | render_named "$seed")
-			Q_FILE=$(sed -n 's/^file: \{0,1\}//p' "$blk" | head -1)
-			Q_PROG=$(sed -n 's/^prog: \{0,1\}//p' "$blk" | render_tokens)
-			Q_START=$(sed -n 's/^start: \{0,1\}//p' "$blk" | render_tokens)
+			Q_SPEC=; [ -z "$F_spec" ] || Q_SPEC=$(printf '%s\n' "$F_spec" | render_named "$seed")
+			Q_FILE="${F_file%%"$NL"*}"
+			Q_PROG=; [ -z "$F_prog" ] || Q_PROG=$(printf '%s\n' "$F_prog" | render_tokens)
+			Q_START=; [ -z "$F_start" ] || Q_START=$(printf '%s\n' "$F_start" | render_tokens)
 			# need: the few lesson facts this one program leans on, said again
 			# beside the task -- the intro is pages back by the time you write.
-			Q_NEED=$(sed -n 's/^need: \{0,1\}//p' "$blk" | render_tokens)
+			Q_NEED=; [ -z "$F_need" ] || Q_NEED=$(printf '%s\n' "$F_need" | render_tokens)
 			# lesson: the slice of the unit's teaching this one program needs,
 			# read on its own page right before the task -- a page, not a wall.
-			Q_LESSON=$(sed -n 's/^lesson: \{0,1\}//p' "$blk")
-			Q_CASES=$(sed -n 's/^case: \{0,1\}//p' "$blk" | render_tokens) ;;
+			Q_LESSON="$F_lesson"
+			Q_CASES=; [ -z "$F_case" ] || Q_CASES=$(printf '%s\n' "$F_case" | render_tokens) ;;
 	esac
 	[ -n "$Q_PROMPT" ]
 }
@@ -1372,18 +1413,21 @@ c_open() {
 c_locked_note() { no "the c bonus opens when the last boss falls -- $ME continues the climb."; }
 
 # tools_count -- "passed total" for the tools school, or nothing when it is
-# not set up here. the tools track is the authority on its own missions, so ask it
-# to list them; its ledger lives under its own state dir, beside its tools. it is a
-# subprocess, so a caller in a redraw loop asks once, not per keypress.
+# not set up here. its missions are the files in its levels dir (what
+# `tools/learn list` prints) and its ledger lives under its own state dir.
+# read with a glob and a read loop: asking the school itself started a whole
+# second engine, the slowest thing between launch and the menu.
 tools_count() {
-	local list an am
+	local f an=0 am=0 l set=
 	[ -f "$TOOLS_DIR/learn" ] || return 1
-	list=$("$SHELLBIN" "$TOOLS_DIR/learn" list 2>/dev/null); [ -n "$list" ] || return 1
-	an=$(printf '%s\n' "$list" | grep -c .); [ "${an:-0}" -gt 0 ] || return 1
-	am=$(printf '%s\n' "$list" | awk 'NR == FNR { m[$0] = 1; next }
-		($0 in m) { c++ } END { print c + 0 }' \
-		- "$TOOLS_PASSED" 2>/dev/null)
-	printf '%s %s\n' "${am:-0}" "$an"
+	for f in "$TOOLS_DIR"/levels/*; do [ -f "$f" ] && an=$((an + 1)) && set="$set ${f##*/} "; done
+	[ "$an" -gt 0 ] || return 1
+	if [ -f "$TOOLS_PASSED" ]; then
+		while IFS= read -r l; do
+			case "$set" in *" $l "*) am=$((am + 1)); set=${set%%" $l "*}${set#*" $l "} ;; esac
+		done < "$TOOLS_PASSED"
+	fi
+	printf '%s %s\n' "$am" "$an"
 }
 
 # journey_also ARS -- the other two ladders on one line, for the shell menu

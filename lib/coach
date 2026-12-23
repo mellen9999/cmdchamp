@@ -47,22 +47,22 @@ fi
 # exception -- there is no $'...' row in learn/syntax to find, and keeping the
 # span would hand an awk body back to the rows below it.
 bashism_scan() {
-	local work label ere probe gloss tab
+	local work
 	[ -f "${BASHISMS:-}" ] || return 0
-	tab=$(printf '\t')
 	work=$(printf '%s' "$1" | sed -E "s/(^|[^\$])'[^']*'/\\1 '' /g")
-	# probe is read and not used here: it is field 3 and the gloss is
-	# field 4. selftest and G62 are what run it.
-	# shellcheck disable=SC2034
-	while IFS="$tab" read -r label ere probe gloss; do
-		case "$label" in ''|'#'*) continue ;; esac
-		if printf '%s' "$work" | grep -qE -- "$ere"; then
-			printf '%s\t%s\n' "$label" "$gloss"
-			# TAB delimits the s command, for the reason _syn_scan gives:
-			# it is the one character a row's ERE cannot contain.
-			work=$(printf '%s' "$work" | sed -E "s$tab$ere$tab $tab""g")
-		fi
-	done < "$BASHISMS"
+	# every row in one awk, in order: a row that matched is blanked out of the
+	# line before the next row looks, so one construct is named once. a grep
+	# and a sed per row was two dozen programs on every miss. the probe is
+	# field 3 and is not used here: selftest and G62 are what run it.
+	printf '%s\n' "$work" | awk -F'\t' -v bf="$BASHISMS" '
+		{ w = w (NR > 1 ? "\n" : "") $0 }
+		END {
+			while ((getline r < bf) > 0) {
+				split(r, f, "\t")
+				if (f[1] == "" || f[1] ~ /^#/) continue
+				if (w ~ f[2]) { printf "%s\t%s\n", f[1], f[4]; gsub(f[2], " ", w) }
+			}
+		}'
 }
 
 # lookalike_scan LINE -- a line for each character in LINE that looks like
@@ -166,10 +166,10 @@ coach_miss() {
 	elif ! runs_here; then
 		_c_row "not run" "this machine cannot run it, graded on text alone"
 	elif [ -n "${Q_OUT:-}" ] || [ "${Q_CMP:-}" = ref ]; then
-		_got=$(run_answer "$_ci"); SANDBOX_DIRTY=1
+		sandbox_reset; _got=$(run_answer "$_ci"); SANDBOX_DIRTY=1
 		_c_row yours "$(_c_line "$_got")"
 		if [ "${Q_CMP:-}" = ref ]; then
-			_want=$(run_answer "$(printf '%s\n' "$Q_ANSWERS" | head -1)"); SANDBOX_DIRTY=1
+			sandbox_reset; _want=$(run_answer "$(printf '%s\n' "$Q_ANSWERS" | head -1)"); SANDBOX_DIRTY=1
 			_c_row wanted "$(_c_line "$_want")"
 		else
 			_c_row wanted "matching /$Q_OUT/"
@@ -217,7 +217,7 @@ coach_miss() {
 				while IFS= read -r _st; do
 					[ -n "$(printf '%s' "$_st" | tr -d ' \t')" ] || continue
 					_pfx="${_pfx:+$_pfx | }$_st"
-					_n=$(run_answer "$_pfx" | grep -c .); SANDBOX_DIRTY=1
+					sandbox_reset; _n=$(run_answer "$_pfx" | grep -c .); SANDBOX_DIRTY=1
 					_cmd=$(printf '%s\n' "$_st" | awk '{ print $1 }')
 					_row="${_row:+$_row  }$_cmd:$_n"
 				done < "$TMP/coach.st"

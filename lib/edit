@@ -76,6 +76,14 @@ ED_PANEL= ED_PANEL_ROWS=0 ED_LROWS=0
 # you keep typing; ED_ROWS_USED is how many rows the finished line took, so the
 # caller can wipe a ?/Tab echo instead of letting it walk the prompt downscreen.
 ED_OPEN= ED_ROWS_USED=0
+# the reference takes a dozen small programs to build -- a seventh of a second
+# here, more on a phone -- and Tab must not wait on that. read_line starts it
+# in the background the moment a question is up, while it is being read, and
+# the panel is kept for the question, so Tab and Tab again only draw it. each
+# is keyed on everything it was built from; a key that no longer matches is
+# built again, in the foreground, rather than shown stale.
+ED_REF_KEY= ED_REF_FIT= ED_PF_KEY= ED_PF_PID= ED_PF_N=0
+ED_PF_CACHES="taught.all examples.all examples.sed skip.all"
 
 # redraw: reprint the line after the prompt, clear to end, park the cursor. the
 # whole repaint is wrapped in one synchronised-output frame so a remote terminal
@@ -182,6 +190,87 @@ _ed_panel_fit() {   # $1 width  $2 max rows  $3 marker prefix  $4 marker suffix
 		}'
 }
 
+# _ed_panel_rows LINE_CELLS -- the rows the panel may fill (_max) and whether
+# it is framed (_frame), for an answer line that many cells long
+_ed_panel_rows() {
+	local lrows w=${TERM_COLS:-80}
+	lrows=$(( (2 + $1) / w + 1 ))
+	# what is left of the screen under the answer line, once the block above it
+	# has taken its own. ask() counts those rows as it prints them (Q_ROWS) --
+	# guessing at a flat number let a question with a long setup push the panel
+	# off the bottom. two rows of slack are held back so the panel never sits
+	# flush against the bottom edge. getting this wrong costs the question its
+	# place on the screen, never the redraw its footing.
+	_max=$(( ${TERM_LINES:-24} - lrows - ${Q_ROWS:-6} - 2 ))
+	[ "$_max" -ge 3 ] || _max=3
+	# the frame: a rule directly under the answer line and another under the
+	# last row, so the panel is a bounded thing rather than text that starts
+	# where the line happens to stop. the two rules come out of the page's own
+	# budget -- below five rows there is not enough left to frame anything, so
+	# the panel goes bare rather than spending two of its three rows on edges.
+	if [ "$_max" -ge 5 ]; then _frame=1; _max=$(( _max - 2 )); else _frame=; fi
+}
+
+# _ed_ref_key MAX -- what a built reference panel depends on, in _r
+_ed_ref_key() { _r="$1|${TERM_COLS:-80}|${Q_REF:-}|${Q_REFS:-}|${Q_ANSWERS:-}"; }
+
+# _ed_ref_build MAX -- the fitted reference panel on stdout: its row count,
+# then its rows
+_ed_ref_build() {
+	PANEL_ROWS=$1 ref_panel_text "$(printf '%s\n' "${Q_ANSWERS:-}" | head -1)" \
+		| _ed_panel_fit "${TERM_COLS:-80}" "$1" "  $D" "${Q_REF:-}$N"
+}
+
+# _ed_ref_prefetch -- start building the panel this question's Tab will show,
+# in its own scratch dir, so a build still running from the last question
+# can never write into this one's files
+_ed_ref_prefetch() {
+	local _max _frame
+	[ "${MODE:-}" = learn ] && [ -n "${Q_REF:-}" ] && command -v ref_panel_text >/dev/null || return 0
+	_ed_panel_rows $(( ${#L} + ${#R} )); _ed_ref_key "$_max"
+	[ "$_r" = "$ED_REF_KEY" ] || [ "$_r" = "$ED_PF_KEY" ] && return 0
+	_ed_pf_stop
+	ED_PF_N=$(( ED_PF_N + 1 ))
+	mkdir -p "$TMP/pf.$ED_PF_N" 2>/dev/null || return 0
+	ED_PF_KEY=$_r
+	# the corpus-wide caches are copied in, never shared: two writers on one
+	# cache file is a half-written file read back. one this build makes for
+	# itself is adopted when it is taken (_ed_ref_fit)
+	( _o=$TMP; TMP="$TMP/pf.$ED_PF_N"
+	  for _f in $ED_PF_CACHES; do [ ! -s "$_o/$_f" ] || cp "$_o/$_f" "$TMP/$_f"; done
+	  _ed_ref_build "$_max" > "$TMP/fit" ) </dev/null >/dev/null 2>&1 &
+	ED_PF_PID=$!
+}
+
+_ed_pf_stop() {
+	[ -z "$ED_PF_PID" ] || { kill "$ED_PF_PID" 2>/dev/null; wait "$ED_PF_PID" 2>/dev/null; }
+	[ "$ED_PF_N" = 0 ] || rm -rf "$TMP/pf.$ED_PF_N"
+	ED_PF_PID= ED_PF_KEY=
+}
+
+# _ed_ref_fit MAX -- the fitted panel for MAX rows, in _r: kept, else the
+# background build when it was for these rows (waited for, if Tab beat it),
+# else built here
+_ed_ref_fit() {
+	_ed_ref_key "$1"; local _k=$_r _f
+	if [ "$_k" != "$ED_REF_KEY" ]; then
+		# a build that was waited for is reaped: its pid is not ours to signal
+		if [ "$_k" = "$ED_PF_KEY" ] && wait "$ED_PF_PID" 2>/dev/null \
+		   && ED_PF_PID= && [ -s "$TMP/pf.$ED_PF_N/fit" ]; then
+			ED_REF_FIT=$(cat "$TMP/pf.$ED_PF_N/fit")
+			for _f in $ED_PF_CACHES; do
+				[ -s "$TMP/$_f" ] || mv "$TMP/pf.$ED_PF_N/$_f" "$TMP/$_f" 2>/dev/null
+			done
+		else
+			[ "$_k" != "$ED_PF_KEY" ] || ED_PF_PID=
+			ED_REF_FIT=$(_ed_ref_build "$1")
+		fi
+		_ed_pf_stop
+		ED_REF_KEY=$_k
+	fi
+	_r=$ED_REF_FIT
+}
+
 # Tab: the reference opens under the answer line, and Tab again takes it away.
 # the question, the answer line, what you have typed and the cursor all stay on
 # the row they were on -- nothing moves but what appears below.
@@ -191,27 +280,13 @@ _ed_panel_fit() {   # $1 width  $2 max rows  $3 marker prefix  $4 marker suffix
 # screen takes it off again. one place paints, so the panel and the cursor can
 # never disagree about where the line ends.
 _ed_panel_load() {
-	local fit lrows max w=${TERM_COLS:-80} src suf frame rescue
+	local fit max frame w=${TERM_COLS:-80} src suf rescue _max _frame
 	ED_LROWS=0        # nothing painted yet: the redraw must draw it in full
 	# closed, or a clock mode that has no panel at all: leave the region empty
 	# and the redraw's clear-to-end-of-screen takes whatever was there off.
 	[ -n "$ED_OPEN" ] && [ "${MODE:-}" = learn ] \
 		|| { ED_PANEL= ED_PANEL_ROWS=0 ED_OPEN=; return 0; }
-	lrows=$(( (2 + ${#L} + ${#R}) / w + 1 ))
-	# what is left of the screen under the answer line, once the block above it
-	# has taken its own. ask() counts those rows as it prints them (Q_ROWS) --
-	# guessing at a flat number let a question with a long setup push the panel
-	# off the bottom. two rows of slack are held back so the panel never sits
-	# flush against the bottom edge. getting this wrong costs the question its
-	# place on the screen, never the redraw its footing.
-	max=$(( ${TERM_LINES:-24} - lrows - ${Q_ROWS:-6} - 2 ))
-	[ "$max" -ge 3 ] || max=3
-	# the frame: a rule directly under the answer line and another under the
-	# last row, so the panel is a bounded thing rather than text that starts
-	# where the line happens to stop. the two rules come out of the page's own
-	# budget -- below five rows there is not enough left to frame anything, so
-	# the panel goes bare rather than spending two of its three rows on edges.
-	if [ "$max" -ge 5 ]; then frame=1; max=$(( max - 2 )); else frame=; fi
+	_ed_panel_rows $(( ${#L} + ${#R} )); max=$_max frame=$_frame
 	# one region, two sources: Tab fills it with the reference, ? with the hint.
 	# opening one closes the other, and neither ever scrolls the question off the
 	# top the way a printed note does -- the redraw owns the region absolutely.
@@ -219,8 +294,7 @@ _ed_panel_load() {
 		ref)
 			command -v ref_panel_text >/dev/null \
 				|| { ED_PANEL= ED_PANEL_ROWS=0 ED_OPEN=; return 0; }
-			src=$(PANEL_ROWS=$max ref_panel_text "$(printf '%s\n' "${Q_ANSWERS:-}" | head -1)")
-			suf="${Q_REF:-}$N" ;;
+			_ed_ref_fit "$max"; fit=$_r ;;
 		hint)
 			# expanded before the fit, not after: the fitter measures a row
 			# with the escapes stripped out, so a marked name costs the panel
@@ -244,9 +318,9 @@ _ed_panel_load() {
 			# on top -- it is one row and it is what you asked for; the
 			# diagnosis is the detail, and detail is what the fitter may cut.
 			[ -n "${Q_WHY:-}" ] && src="$src$NL$NL$Q_WHY"
-			suf="hint$N" ;;
+			suf="hint$N"
+			fit=$(printf '%s\n' "$src" | _ed_panel_fit "$w" "$max" "  $D" "$suf") ;;
 	esac
-	fit=$(printf '%s\n' "$src" | _ed_panel_fit "$w" "$max" "  $D" "$suf")
 	# the row count is the first line; the panel is the rest
 	ED_PANEL=${fit#*"$NL"}
 	[ -n "$ED_PANEL" ] || { ED_PANEL_ROWS=0; return 0; }
@@ -396,6 +470,7 @@ read_line() {   # [DEADLINE] -- sets REPLY_LINE. 0 line, 1 EOF/quit, 2 time up
 	# which is the one thing a boss exists to exclude.
 	[ -z "$_dl" ] || hn=0
 	_ED_ROW=0
+	_ed_ref_prefetch
 	# a new question cleared the screen; within a question ED_OPEN carries which
 	# panel (if any) the learner has open across its meta round-trips, so a hint
 	# or reference reopened here is the one they left up, not a blank slate.

@@ -51,15 +51,38 @@ token_pools() {
 # rnd MAX -> REPLY in 0..MAX-1
 rnd() { REPLY=$(( RANDOM % $1 )); }
 
+# _pool NAME -- the pool's non-blank lines (what grep . keeps) in _PV, one per
+# line, and how many in _PN. read once a session into the shell: a pick was
+# three programs, and a roll makes thirty picks for every question asked.
+_pool() {
+	case $1 in *.*) _pk=${1%%.*}_${1#*.} ;; *) _pk=$1 ;; esac
+	case $_pk in *[!A-Za-z0-9_]*|'') return 1 ;; esac
+	[ "${_POOLS_AT:-}" = "$POOLS" ] || { _POOLS_AT=$POOLS _POOLS_READ=" "; }
+	case $_POOLS_READ in *" $_pk "*) eval "_PV=\$POOL_$_pk _PN=\$POOLN_$_pk"; return 0 ;; esac
+	[ -f "$POOLS/$1" ] || return 1
+	_PV= _PN=0
+	while IFS= read -r _l || [ -n "$_l" ]; do
+		[ -n "$_l" ] || continue
+		_PV="$_PV$_l$NL"; _PN=$((_PN + 1))
+	done < "$POOLS/$1"
+	eval "POOL_$_pk=\$_PV POOLN_$_pk=\$_PN"
+	_POOLS_READ="$_POOLS_READ$_pk "
+}
+
+# _pool_line N -- line N of the pool _pool last read, in REPLY
+_pool_line() {
+	local _r=$_PV _i=1
+	while [ "$_i" -lt "$1" ]; do _r=${_r#*"$NL"}; _i=$((_i + 1)); done
+	REPLY=${_r%%"$NL"*}
+}
+
 # pick POOL -> REPLY is a random line, PICKED its number in the pool
 pick() {
-	_p="$POOLS/$1"
-	[ -f "$_p" ] || { echo "learn: no pool '$1'" >&2; REPLY=""; return 1; }
-	_n=$(grep -c . "$_p")
-	[ "$_n" -gt 0 ] 2>/dev/null || { echo "learn: empty pool '$1'" >&2; REPLY=""; return 1; }
-	rnd "$_n"
+	_pool "$1" || { echo "learn: no pool '$1'" >&2; REPLY=""; return 1; }
+	[ "$_PN" -gt 0 ] 2>/dev/null || { echo "learn: empty pool '$1'" >&2; REPLY=""; return 1; }
+	rnd "$_PN"
 	PICKED=$((REPLY + 1))
-	REPLY=$(grep . "$_p" | sed -n "${PICKED}p")
+	_pool_line "$PICKED"
 }
 
 # pick2 POOL -> REPLY and REPLY2 differ whenever the pool has more than one entry
@@ -124,7 +147,7 @@ roll() {
 	# @new@ is the word on @old@'s own line of pools/new: a swap is one edit
 	# a person would make (debug to quiet), never fixme to 10.0.0.1
 	pick  old;    sub old "$REPLY"
-	sub new "$(grep . "$POOLS/new" | sed -n "${PICKED}p")"
+	REPLY=; _pool new && _pool_line "$PICKED"; sub new "$REPLY"
 	pick  words;  sub word "$REPLY"
 
 	pick var.value; sub var "$REPLY"
@@ -134,6 +157,8 @@ roll() {
 
 	rnd 20; sub n  "$((REPLY + 1))"
 	rnd 8;  sub n3 "$((REPLY + 2))"
+	command -v sandbox_prebuild >/dev/null && sandbox_prebuild
+	return 0
 }
 
 # render -- stdin through the rolled script, then collapse {a|b|c} alternations.

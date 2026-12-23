@@ -27,10 +27,12 @@ fi
 # started this ignored that signal: a shell cannot hand it back to its
 # children, so `sort | head` says "Broken pipe" and a right answer reads wrong.
 # start again with it restored, where env can.
-case "${LEARN_PIPE:-}:$(sed -n 's/^SigIgn:[[:space:]]*//p' /proc/self/status 2>/dev/null)" in
+_sig=; while IFS=: read -r _k _sig; do [ "$_k" = SigIgn ] && break; _sig=; done < /proc/self/status 2>/dev/null
+case "${LEARN_PIPE:-}:$_sig" in
 	:*[13579bdf]???) env --default-signal=PIPE true 2>/dev/null \
 		&& exec env --default-signal=PIPE LEARN_PIPE=1 "${BASH:-sh}" "$0" "$@" ;;
 esac
+unset _sig _k
 ME=${LEARN_NAME:-learn}
 
 AROOT="${ARSENAL_ROOT:-$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)}"
@@ -1172,7 +1174,7 @@ selftest_graded() {
 			elif [ -n "${Q_OUT:-}${Q_STATE:-}${Q_STATUS:-}" ] && [ -n "$first" ] && [ -n "$_skip" ]; then
 				echo "note $id/$i: skip run-grade -- '$_skip' $_why"
 			elif [ -n "${Q_OUT:-}${Q_STATE:-}${Q_STATUS:-}" ] && [ -n "$first" ]; then
-				_g=$(run_answer "$first"); _rc=$?
+				sandbox_reset; _g=$(run_answer "$first"); _rc=$?
 				[ -z "${Q_OUT:-}" ]    || printf '%s\n' "$_g" | grep -qE -- "$Q_OUT" \
 					|| { echo "FAIL $id/$i: out:/$Q_OUT/ does not match what '$first' prints"; bad=$((bad + 1)); }
 				[ -z "${Q_STATE:-}" ]  || state_ok "$Q_STATE" "$_g" \
