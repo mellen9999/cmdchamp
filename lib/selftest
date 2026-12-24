@@ -165,6 +165,28 @@ selftest() {
 		|| { echo "FAIL fixtures: a pools/terms word is not in every log" >&2; bad=$((bad+1)); }
 	SANDBOX_DIRTY=1
 
+	# any two pooled .txt files differ inside both: when one is the start of
+	# the other, cmp says "EOF on A", not "differ", and a correct cmp answer
+	# grades wrong. about one tree in ten had such a pair (seed 86 did).
+	( for _fs in 3 86; do
+		FX_SEED=$_fs SANDBOX_DIRTY=1
+		sandbox_build || exit 1
+		cd "$SANDBOX" || exit 1
+		_seen=
+		for _a in $(grep . "$POOLS/txts"); do
+			for _b in $_seen; do
+				case $(cmp "$_b" "$_a" 2>/dev/null) in
+				*differ*) ;;
+				*) echo "  $_b $_a @$_fs" >&2; exit 1 ;;
+				esac
+			done
+			_seen="$_seen $_a"
+		done
+	  done
+	  exit 0 ) \
+		|| { echo "FAIL fixtures: two pooled .txt files differ only in length, so cmp says EOF, not differ" >&2; bad=$((bad+1)); }
+	SANDBOX_DIRTY=1
+
 	# a row's label reaches the panel intact. the label that IS a backslash
 	# printed as nothing: it was handed to awk with -v, and awk processes
 	# escape sequences in a -v assignment, so the gloss arrived nameless.
