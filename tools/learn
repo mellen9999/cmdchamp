@@ -454,6 +454,8 @@ ref_panel_text() {
 		pi=$(( pi + 1 ))
 		cat "$TMP/panel.h$pi"
 		_panel_card "$r" "$each"
+		# the examples are the card's own page's: under its rows, not the last page's
+		[ "$r" = "$Q_REF" ] && [ -n "$ex" ] && { printf '%s\n' "$ex"; ex=; }
 	done
 	[ -n "$ex" ] && printf '%s\n' "$ex"
 	[ -n "$syn" ] && printf '  %sshell syntax%s\n%s\n' "$U" "$N" "$syn"
@@ -1204,6 +1206,16 @@ selftest_graded() {
 					}
 					norm($0) != "" && (norm($0) in row) { print; exit }')
 				[ -z "$_leak" ] || { echo "FAIL $id/$i: the Tab panel shows the answer -- '$_leak'"; bad=$((bad + 1)); }
+				# each page's rows sit under its own name, and the examples under
+				# the card's page: the heads in page order, the examples after
+				# $Q_REF's head and before the next one
+				awk -v hf="$TMP/st.heads" -v me="$(_panel_card "$Q_REF" head | head -1 | sed "s/$(printf '\033')\[[0-9;]*m//g")" '
+					BEGIN { while ((getline l < hf) > 0) want[++nh] = l; h = 1 }
+					h <= nh && $0 == want[h] { at[h] = NR; if ($0 == me) mine = h; h++; next }
+					$0 == "  examples" { x = NR }
+					END { if (h <= nh) exit 1
+						if (x && !(mine && x > at[mine] && (mine == nh || x < at[mine + 1]))) exit 1 }' "$TMP/st.panel" \
+					|| { echo "FAIL $id/$i: the Tab panel's rows or examples are not under their own command"; bad=$((bad + 1)); }
 			fi
 			# tier-2 TRUTH: a listed answer matches tier 1 by text alone, so that
 			# never exercises out:/state:/tools. run the answer for real and hold
@@ -1248,6 +1260,16 @@ selftest_graded() {
 	  cards_decay; [ "$(cut -f2 "$CARDS")" = 1 ] || exit 1
 	  _was=$(cat "$CARDS"); cards_decay; [ "$(cat "$CARDS")" = "$_was" ] || exit 1
 	) || { echo "FAIL srs: grade/decay/ndue"; bad=$((bad + 1)); }
+	# a line of two tools opens both pages: each one's rows under its own
+	# name, and the card's examples under the card's page, not the last one.
+	# no shipped card runs two paged tools yet, so this one is made up
+	( COLS=80 TERM_COLS=80; Q_REF=jq Q_ANSWERS="jq .name scan.json | rg open"
+	  for rows in 0 20; do
+		PANEL_ROWS=$rows ref_panel_text "$Q_ANSWERS" | sed "s/$(printf '\033')\[[0-9;]*m//g" | awk '
+			/^  jq( |$)/ && !a { a = NR } /^  examples$/ && !x { x = NR } /^  rg( |$)/ && !b { b = NR }
+			END { exit !(a && a < x && x < b) }' || exit 1
+	  done
+	) || { echo "FAIL ref_panel_text: a page's rows or the examples are not under their own tool"; bad=$((bad + 1)); }
 
 	# cards_rehome carries a moved card's reviews to its new block/template.
 	( STATE="$TMP/rst"; ROOT="$TMP/rhm"; LEVELS="$ROOT/levels"; KEYS="$TMP/rhm.keys"
