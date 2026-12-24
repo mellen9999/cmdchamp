@@ -23,7 +23,48 @@ step() {
 	else echo FAIL; printf '%s\n' "$out" | grep -v 'awk: warning\|null byte' | grep -E 'FAIL|STALE|lint:|error|not' | head -40 | sed 's/^/    /'; fail=1; fi
 }
 L="$src/learn"
+# calls -- every function a school calls is one the libs it loads define. the
+# tools school keeps its own grade beside the shared libs, and a helper added
+# to one copy only was "command not found" on every tools card (2.0.5): no
+# card fails on that, it only prints. a name counts once it is defined
+# somewhere in the engine; comments, heredoc text and case labels are not calls
+calls() {
+	cd "$src" || return 1
+	defs() { sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)() *{.*/\1/p' "$@" | sort -u; }
+	loads() {   # ENTRY -- the libs ENTRY's for _l lists load (its own lib/ first), then ENTRY
+		d=$(dirname "$1")
+		sed -n 's/^for _l in \(.*\); do$/\1/p' "$1" | tr ' ' '\n' | sed 's/:.*//' | while read -r l; do
+			[ -z "$l" ] || { [ -f "$d/lib/$l" ] && echo "$d/lib/$l"; } || { [ -f "$d/../lib/$l" ] && echo "$d/../lib/$l"; }
+		done
+		echo "$1"
+	}
+	code() {    # FILE... in load order -- FILE:LINE:text of the lines a shell would run.
+		# a function defined again later is the later one: the first body is dropped
+		awk 'function keep(l) { n++; L[n] = l; F[n] = fn }
+			FNR == 1 { doc = ""; fn = "" }
+			doc != "" { t = $0; sub(/^\t+/, "", t); if (t == doc) doc = ""; next }
+			match($0, /<<-?[ \\]*["\047]?[A-Za-z_]+/) { doc = substr($0, RSTART, RLENGTH); gsub(/[<\- \\"\047]/, "", doc) }
+			/^[ \t]*#/ { next }
+			/^[A-Za-z_][A-Za-z0-9_]*\(\) *\{/ { fn = $0; sub(/\(.*/, "", fn); gen[fn]++; fn = fn SUBSEP gen[fn]
+				keep(FILENAME ":" FNR ":" $0); if ($0 ~ /\} *$/) fn = ""; next }
+			/^\}/ { fn = ""; next }
+			{ keep(FILENAME ":" FNR ":" $0) }
+			END { for (i = 1; i <= n; i++) { split(F[i], k, SUBSEP)
+				if (F[i] == "" || k[2] == gen[k[1]]) print L[i] } }' "$@"
+	}
+	all=$(defs learn tools/learn lib/* tools/lib/*); bad=0
+	for e in learn tools/learn; do
+		files=$(loads "$e"); have=$(defs $files)
+		for f in $(printf '%s\n' "$all" | grep -vxF "$have"); do
+			hits=$(code $files | grep -E "(^[^:]*:[0-9]+:[[:space:]]*|[;&|({][[:space:]]*|(then|do|else|!)[[:space:]]+|\\\$\\()$f([[:space:]]|;|\\)|$)" \
+				| grep -vE "^[^:]*:[0-9]+:[[:space:]]*$f\\)|command -v $f")
+			[ -z "$hits" ] || { printf 'FAIL %s calls %s, which nothing it loads defines\n%s\n' "$e" "$f" "$hits"; bad=1; }
+		done
+	done
+	return $bad
+}
 step "shell syntax"      sh -n "$L"
+step "every call defined" calls
 if command -v shellcheck >/dev/null 2>&1; then
 	# the engine at error level (shellcheck has no ash dialect, so `local` and
 	# `read -s` read as warnings there); the small entry scripts at warning

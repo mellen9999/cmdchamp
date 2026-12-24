@@ -1,0 +1,41 @@
+# verdict -- what both schools' graders share around correct(): the listed
+# answers folded once per card, and the clock on every verdict. one copy, so
+# a school with its own grader (tools/lib/grade) cannot fall behind
+
+# grade_clock / grade_slow KEY -- a verdict that took over a second leaves one
+# line in $STATE/slow: when, the card, how long, and how loaded the machine
+# was (load average, the share of time the box stalled on disk and on
+# memory). a slow grade was a guess before -- `cd ..` took ten seconds once
+# and nothing said why. bash's EPOCHREALTIME only, read without a fork, so a
+# fast answer costs nothing; ash and dash have no clock here and skip it.
+# kept short: past 200 lines the oldest go
+_GC0=
+grade_clock() { _GC0=${EPOCHREALTIME:-}; }
+_gc_ms() { local u=${1#*[.,]}; _GM=$(( ${1%[.,]*} * 1000 + 1$u / 1000 - 1000 )); }
+grade_slow() {
+	local t1=${EPOCHREALTIME:-} ms l1 l5 l15 _r io= mem= f
+	[ -n "$_GC0" ] && [ -n "$t1" ] || return 0
+	_gc_ms "$t1"; ms=$_GM; _gc_ms "$_GC0"; ms=$(( ms - _GM )); _GC0=
+	[ "$ms" -ge "${LEARN_SLOW_MS:-1000}" ] || return 0
+	f="$STATE/slow"
+	read -r l1 l5 l15 _r < /proc/loadavg 2>/dev/null || l1=? l5=? l15=?
+	[ ! -r /proc/pressure/io ] || { read -r _r io _r < /proc/pressure/io; io=${io#avg10=}; }
+	[ ! -r /proc/pressure/memory ] || { read -r _r mem _r < /proc/pressure/memory; mem=${mem#avg10=}; }
+	mkdir -p "$STATE" 2>/dev/null
+	printf '%s\t%s\t%sms\tload %s %s %s\tio %s%%\tmem %s%%\n' "$(date '+%F %T' 2>/dev/null)" "$1" "$ms" \
+		"$l1" "$l5" "$l15" "${io:-?}" "${mem:-?}" >> "$f" 2>/dev/null || return 0
+	[ "$(wc -l < "$f" 2>/dev/null)" -le 200 ] || ledger_put "$f" tail -n 200 "$f"
+	return 0
+}
+
+# answer_keys -- the listed answers' tier 1 keys in ANSWER_KEYS, one per line
+# between newlines, folded in one pass and kept for the card. a verdict used
+# to fold every listed answer again, one pipeline apiece, after enter: on a
+# box stalled by other work that was most of a ten-second wait for `cd ..`.
+# both schools call it as a card loads, so enter folds only the typed line
+ANSWER_KEYS= _AK_OF=
+answer_keys() {
+	[ "$_AK_OF" = "$REF$NL$Q_ANSWERS" ] && return 0
+	ANSWER_KEYS="$NL$(printf '%s\n' "$Q_ANSWERS" | norm | flagnorm | grep .)$NL"
+	_AK_OF="$REF$NL$Q_ANSWERS"
+}
