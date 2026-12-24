@@ -93,10 +93,80 @@ fight_edit() {
 }
 fight_won() { state_ok "$F_FIXED" "$F_LAST"; }
 
+# the fight screen is a shell, not a card: the bar and the boss's words stay
+# pinned at the top, and every line you type stays on screen under them with
+# what it printed, scrolling up the way a terminal does -- the screen used to
+# be wiped before every prompt, and the listing you typed two lines ago was
+# gone when you needed it. the pin is a scrolling region (DECSTBM, a vt100
+# sequence): what is above it never moves, so the clock ticking on row 1 and
+# the bar it sits in are never scrolled into the transcript. a screen too short
+# to pin the words as well pins the bar alone and prints the words once into
+# the transcript. a terminal with no CSI pins nothing and simply scrolls.
+#
+# F_LOG keeps the transcript, so a screen drawn again (a resize, ^L, an editor
+# handing the terminal back) shows the recent lines instead of an empty shell.
+F_PIN= F_LOG= F_LOGN=0 F_HDR=0
+
+# _fight_log TEXT -- print lines into the transcript and keep them
+_fight_log() {
+	printf '%s\n' "$1"
+	F_LOG="$F_LOG$1$NL"
+	F_LOGN=$(( F_LOGN + $(printf '%s\n' "$1" | awk 'END { print NR }') ))
+	# a long fight keeps its last screens, not every line of it
+	[ "$F_LOGN" -le 400 ] || { F_LOG=$(printf '%s' "$F_LOG" | tail -n 200)$NL; F_LOGN=200; }
+}
+
+# _fight_bar -- the status bar, with the line count so far
+_fight_bar() {
+	statusbar "BOSS: $F_BNAME" "fix it  ${F_K} line$([ "$F_K" = 1 ] || echo s)" \
+		"$(( F_DL - $(date +%s) ))" "$F_CLOCK" ""
+}
+
+# _fight_paint -- the whole screen from the top: the pinned head, then as much
+# of the transcript as the region holds, the cursor left on a fresh row for
+# the prompt. the first draw, and again whenever the screen is lost.
+_fight_paint() {
+	local _said _rows _room
+	cls
+	F_PIN=
+	_said=$(printf '%s\n' "$F_TEXT" | say | hi_expand | lit_expand)
+	if [ "$_csi" = 1 ] && [ -t 1 ]; then
+		printf '\033[r'
+		_fight_bar
+		_rows=$(printf '%s\n' "$_said" | _prows "${TERM_COLS:-80}")
+		# the words are pinned with the bar when that still leaves a real
+		# shell under them; else only the bar is
+		if [ $(( TERM_LINES - 3 - _rows )) -ge 10 ]; then
+			printf '%s\n' "$_said"; rule; F_HDR=$(( 3 + _rows ))
+		else
+			F_HDR=2
+		fi
+		printf '\033[%d;%dr\033[%d;1H' $(( F_HDR + 1 )) "$TERM_LINES" $(( F_HDR + 1 ))
+		F_PIN=1
+		_room=$(( TERM_LINES - F_HDR - 2 ))
+		[ "$F_HDR" = 2 ] && [ -z "$F_LOG" ] && _fight_log "$_said"
+		[ -z "$F_LOG" ] || printf '%s' "$F_LOG" | tail -n "$_room"
+	else
+		_fight_bar
+		printf '%s\n' "$_said"; rule
+		F_HDR=0
+		[ -z "$F_LOG" ] || printf '%s' "$F_LOG"
+	fi
+	return 0
+}
+
+# _fight_unpin -- give the terminal its whole screen back. resetting the
+# region homes the cursor, so it is saved around the reset and put back
+_fight_unpin() { [ -z "$F_PIN" ] || printf '\0337\033[r\0338'; F_PIN=; }
+
+# _fight_end -- out of the fight, whichever way: the screen whole again
+_fight_end() { MODE=learn; ED_DEADLINE=; ED_REPAINT=; _fight_unpin; }
+
 # fight_round ID -- 0 the boss fell, 1 it held, 2 you left
 fight_round() {
-	local id=$1 bname line out rc dl left k=0 _said _cwd Q_ROWS=6
-	bname=$(level_field "$id" boss)
+	local id=$1 line rc left _cwd _was= _o Q_ROWS=6
+	local F_BNAME F_K=0 F_DL
+	F_BNAME=$(level_field "$id" boss)
 	fight_load "$id"
 	fight_break || { note "the tree would not build"; return 1; }
 	F_LAST=""
@@ -105,8 +175,8 @@ fight_round() {
 	cls
 	echo
 	printf '%s%s%s\n' "$R$B" "$BANNER" "$N"
-	printf '  %sBOSS%s  %s%s%s%s\n' "$R$B" "$N" "$B" "$bname" "$N" \
-		"$(printf '%*s' $(( COLS > 40 ? COLS - 30 - ${#bname} : 1 )) '')${D}${F_CLOCK}s to fix it${N}"
+	printf '  %sBOSS%s  %s%s%s%s\n' "$R$B" "$N" "$B" "$F_BNAME" "$N" \
+		"$(printf '%*s' $(( COLS > 40 ? COLS - 30 - ${#F_BNAME} : 1 )) '')${D}${F_CLOCK}s to fix it${N}"
 	level_field "$id" flavor | say
 	printf '%s%s%s\n' "$R" "$BANNER" "$N"
 	printf '%s\n' "$F_TEXT" | say | hi_expand | lit_expand
@@ -116,72 +186,77 @@ fight_round() {
 	pause_card || return 2
 
 	MODE=boss
-	dl=$(( $(date +%s) + F_CLOCK ))
-	out=""
+	F_DL=$(( $(date +%s) + F_CLOCK ))
+	F_LOG= F_LOGN=0
+	ED_REPAINT=_fight_paint
+	_fight_paint
 	while :; do
-		left=$(( dl - $(date +%s) ))
+		left=$(( F_DL - $(date +%s) ))
 		[ "$left" -gt 0 ] || break
-		cls
-		# the bar is the time that is left, emptying as it goes
-		statusbar "BOSS: $bname" "fix it  ${k} line$([ "$k" = 1 ] || echo s)" "$left" "$F_CLOCK" ""
-		_said=$(printf '%s\n' "$F_TEXT" | say | hi_expand | lit_expand)
-		printf '%s\n' "$_said"
-		rule
-		[ -n "$out" ] && printf '%s\n' "$out"
-		# where you stand, the way a prompt would say it: the tree is ~
+		# the bar's line count, drawn again where it is pinned
+		# (no clock is running yet: it starts inside clock_read)
+		[ -z "$F_PIN" ] || { printf '\0337\033[1;1H'; _fight_bar; printf '\0338'; }
+		# where you stand, the way a prompt would say it: the tree is ~ --
+		# said when it changes, as a prompt that shows the directory would
 		_cwd=$(cat "$TMP/fight.cwd" 2>/dev/null)
 		case "$_cwd" in "$SANDBOX"/*) ;; *) _cwd=$SANDBOX ;; esac
-		printf '  %s~%s%s\n' "$D" "${_cwd#"$SANDBOX"}" "$N"
-		ED_DEADLINE=$dl
-		# Tab finishes names from where you stand, in the tree only
+		[ "$_cwd" = "$_was" ] || _fight_log "  $D~${_cwd#"$SANDBOX"}$N"
+		_was=$_cwd
+		ED_DEADLINE=$F_DL
+		# Tab finishes names from where you stand, in the tree only, and a
+		# list of them fits in what is under the pinned head
 		ED_COMP_ROOT=$SANDBOX ED_COMP_CWD=$_cwd
-		# the rows above the line, so a list of names fits under it
-		Q_ROWS=$(( $(printf '%s\n' "$_said" "$out" | awk 'END { print NR }') + 3 ))
+		Q_ROWS=$(( F_HDR + 2 ))
 		clock_read "$left"; rc=$?
 		ED_COMP_ROOT= ED_COMP_CWD=
-		[ "$rc" = 3 ] && { MODE=learn; ED_DEADLINE=; return 2; }
+		# the line the editor left on screen is part of the transcript now
+		[ "$rc" = 2 ] || F_LOG="$F_LOG\$ $CLOCK_LINE$NL" F_LOGN=$(( F_LOGN + 1 ))
+		[ "$rc" = 3 ] && { _fight_end; return 2; }
 		[ "$rc" = 0 ] || break
 		line=$(printf '%s' "$CLOCK_LINE" | tr -d '\t')
 		case "$line" in
-			quit) MODE=learn; ED_DEADLINE=; return 2 ;;
+			quit) _fight_end; return 2 ;;
 			'') continue ;;
-			'?'|hint|help) out="  ${D}no hints in a fight.${N}"; continue ;;
+			'?'|hint|help) _fight_log "  ${D}no hints in a fight.${N}"; continue ;;
 		esac
-		k=$((k + 1))
+		F_K=$((F_K + 1))
 		if printf '%s\n' "$line" | unsafe; then
-			out="  ${W}\$ $line${N}
-  ${R}that reaches outside the tree -- not run.${N}"
+			_fight_log "  ${R}that reaches outside the tree -- not run.${N}"
 			continue
 		fi
 		# an editor gets the terminal: fixing a file in vi is a fix. the clock
 		# keeps running -- the deadline is a time, not a counter
 		case "$line" in vi|vi\ *|vim\ *|nvi\ *|nano\ *|"${EDIT_CMD%% *} "*)
 			clock_stop
+			_fight_unpin
 			fight_edit "$line"
 			F_LAST=""
-			fight_won && { MODE=learn; ED_DEADLINE=
-				cls; statusbar "BOSS: $bname" "defeated" "$(( dl - $(date +%s) ))" "$F_CLOCK" ""
-				printf '\n  %s%s falls.%s  fixed in %ss.\n' "$G$B" "$bname" "$N" "$(( F_CLOCK - (dl - $(date +%s)) ))"
+			fight_won && { _fight_end
+				cls; statusbar "BOSS: $F_BNAME" "defeated" "$(( F_DL - $(date +%s) ))" "$F_CLOCK" ""
+				printf '\n  %s%s falls.%s  fixed in %ss.\n' "$G$B" "$F_BNAME" "$N" "$(( F_CLOCK - (F_DL - $(date +%s)) ))"
 				boss_fall "$id"
 				return 0; }
-			out="  ${W}\$ $line${N}"
+			_fight_paint
 			continue ;;
 		esac
 		F_LAST=$(fight_run "$line")
-		out="  ${W}\$ $line${N}
-$(printf '%s\n' "$F_LAST" | scrub | head -n $(( ${LINES:-24} > 24 ? LINES - 14 : 8 )) | cut -c1-$(( ${TERM_COLS:-80} - 3 )) | sed 's/^/  /')"
-		fight_won && { MODE=learn; ED_DEADLINE=
-			cls; statusbar "BOSS: $bname" "defeated" "$(( dl - $(date +%s) ))" "$F_CLOCK" ""
-			printf '\n  %s%s falls.%s  fixed in %ss, %s line%s.\n' "$G$B" "$bname" "$N" \
-				"$(( F_CLOCK - (dl - $(date +%s)) ))" "$k" "$([ "$k" = 1 ] || echo s)"
+		# all of it, as a shell would print it: the screen scrolls. only a
+		# flood is cut, and says so
+		_o=$(printf '%s\n' "$F_LAST" | scrub | cut -c1-$(( ${TERM_COLS:-80} - 3 )) | sed 's/^/  /' \
+			| awk -v d="$D" -v n="$N" 'NR <= 200 { print } END { if (NR > 200) printf "  %s(%d more lines)%s\n", d, NR - 200, n }')
+		[ -z "$F_LAST" ] || _fight_log "$_o"
+		fight_won && { _fight_end
+			cls; statusbar "BOSS: $F_BNAME" "defeated" "$(( F_DL - $(date +%s) ))" "$F_CLOCK" ""
+			printf '\n  %s%s falls.%s  fixed in %ss, %s line%s.\n' "$G$B" "$F_BNAME" "$N" \
+				"$(( F_CLOCK - (F_DL - $(date +%s)) ))" "$F_K" "$([ "$F_K" = 1 ] || echo s)"
 			boss_fall "$id"
 			return 0; }
 	done
-	MODE=learn; ED_DEADLINE=
+	_fight_end
 	cls
-	statusbar "BOSS: $bname" "held" 0 "$F_CLOCK" ""
+	statusbar "BOSS: $F_BNAME" "held" 0 "$F_CLOCK" ""
 	printf '\n'
-	no "$bname holds. the clock ran out with the tree still broken."
+	no "$F_BNAME holds. the clock ran out with the tree still broken."
 	note "one way through: $(printf '%s\n' "$F_SOLVE" | awk 'NF { printf "%s%s", s, $0; s = "; " }')"
 	return 1
 }
