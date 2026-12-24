@@ -417,7 +417,7 @@ $Q_SEED
 # tools ref`.
 ref_panel_text() {
 	local refs r n each left rows head syn ex budget=${PANEL_ROWS:-0} w=${TERM_COLS:-${COLS:-80}}
-	[ -n "${Q_REF:-}" ] && [ -f "$REF/$Q_REF" ] || { note "no reference for this one"; return 0; }
+	[ -n "${Q_REF:-}" ] && [ -f "$REF/$Q_REF" ] || { note "no reference for this one${ASK_BRIEF:+ -- brief shows the lesson}"; return 0; }
 	refs=$(_panel_refs "$1")
 	n=$(printf '%s\n' "$refs" | grep -c .)
 	printf '%s\n' "$1" | answer_flags > "$TMP/panel.flags"
@@ -889,16 +889,19 @@ run_level() {
 	# the brief teaches once, on its own screen; after that the header alone, so
 	# a resume is the questions, not the lecture. `learn tools brief N`
 	# reprints it.
-	if ! level_is_briefed "$id"; then
-		cls
-		hdr "$lname" "$lsub  ${nq} questions"
-		level_field "$id" brief | say
-		echo
-		base_note "$id"
-		if fight_has "$id"; then note "next: $nq cards, then a boss -- it breaks something, you fix it against the clock"
-		else note "next: $nq cards, then a boss -- 4 of 5 under a $(boss_limit "$id")s clock"; fi
+	# taller than the screen it goes through page, as the shell track's does:
+	# printed straight, level 1's first lines scrolled off an 80x24
+	if brief_owed "$id"; then
+		{ hdr "$lname" "$lsub  ${nq} questions"
+		  level_field "$id" brief | say
+		  echo
+		  base_note "$id"
+		  if fight_has "$id"; then note "next: $nq cards, then a boss -- it breaks something, you fix it against the clock"
+		  else note "next: $nq cards, then a boss -- 4 of 5 under a $(boss_limit "$id")s clock"; fi
+		} > "$TMP/brief"
+		cls; page "$TMP/brief"
 		level_briefed "$id"
-		pause_card || return 2
+		[ "$PAGED" = 1 ] || pause_card || return 2
 	fi
 	# a resumed mission keeps its order and its score and goes straight to the
 	# cards still owed. the first time through they come as written, easy to
@@ -1137,7 +1140,7 @@ selftest_graded() {
 			fi
 			[ -n "$Q_ANSWERS" ] || { echo "FAIL $id/$i: no answer"; bad=$((bad + 1)); }
 			case "$Q_REF" in
-				''|sh|ash) ;;
+				''|sh|ash|command) ;;
 				*) _in=""
 				   for _m in $_lt; do
 				   	[ "$_m" = "$Q_REF" ] && _in=1
@@ -1166,6 +1169,10 @@ selftest_graded() {
 			# the Tab panel is the shell track's card: it opens on the card's ref, its
 			# rows are aligned (no raw tab), and no row is an accepted answer --
 			# a reference that prints the line the card asks for is a cheat sheet.
+			# a ref: with no page of its own opened a blank Tab: the first card's
+			# ref: sh had none in this school
+			[ -z "${Q_REF:-}" ] || [ -f "$REF/$Q_REF" ] \
+				|| { echo "FAIL $id/$i: ref: $Q_REF has no page in $REF -- Tab would show nothing"; bad=$((bad + 1)); }
 			if [ -f "$REF/${Q_REF:-}" ]; then
 				ref_panel_text "$first" | sed "s/$(printf '\033')\[[0-9;]*m//g" > "$TMP/st.panel"
 				! grep -q "$(printf '\t')" "$TMP/st.panel" \
@@ -1301,6 +1308,20 @@ selftest_graded() {
 		  printf '%s\n' "$_o" | grep -qF "$(level_field "$_first" brief | head -1 | tr -d '`' | cut -c1-24)" || exit 1
 		  level_is_briefed "$_first" || exit 1
 		) || { echo "FAIL brief: a saved place skipped the level brief"; bad=$((bad + 1)); }
+		# a brief marked read long ago, with nothing of the level held or
+		# answered, is owed again; one held card or one answer and it is not
+		( STATE="$TMP/brow"; PASSED="$STATE/passed"; INPROG="$STATE/inprogress"
+		  BRIEFED="$STATE/briefed"; CARDS="$STATE/cards"; mkdir -p "$STATE"
+		  level_briefed "$_first"; : > "$CARDS"
+		  brief_owed "$_first" || exit 1
+		  # shellcheck disable=SC2046
+		  inprog_save "$_first" "$_fp" 0 0 $(seq 1 "$_nq"); brief_owed "$_first" || exit 1
+		  inprog_save "$_first" "$_fp" 1 1 2; brief_owed "$_first" && exit 1
+		  inprog_clear "$_first"; printf '%s/1#x\t1\t0\t0\t1\t1\t0\n' "$_first" > "$CARDS"
+		  brief_owed "$_first" && exit 1
+		  : > "$CARDS"; level_passed "$_first"; brief_owed "$_first" && exit 1
+		  exit 0
+		) || { echo "FAIL brief: an old read mark skipped the brief, or a started level re-showed it"; bad=$((bad + 1)); }
 		# stats reads the ledger and the level files -- prove it runs clean on a
 		# seeded row (a broken held_scan join or leech format would error here).
 		( CARDS="$TMP/stc"; printf '%s/1#x\t2\t%s\t%s\t7\t2\t3\n' "$_first" "$(now)" "$(now)" > "$CARDS"
