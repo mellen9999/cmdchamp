@@ -1927,6 +1927,20 @@ two'; ED_PANEL_ROWS=2
 	  exit 0 ) \
 		|| { echo "FAIL ref_panel_text: the panel marks the card's flag, or a cut drops it" >&2; bad=$((bad+1)); }
 
+	# a card of several commands shows each one's flags under its own name:
+	# trap's lines and kill's -15 once sat in one run after echo's head,
+	# read as echo's own. whole and cut, the order is trap, kill, -15, echo, -n
+	( COLS=80 TERM_COLS=80; Q_REF=trap Q_REFS=trap Q_SRC=
+	  Q_ANSWERS="trap 'echo caught' TERM; kill -15 \$\$; echo after"
+	  for rows in 0 14; do
+		PANEL_ROWS=$rows ref_panel_text "$Q_ANSWERS" | sed "s/$(printf '\033')\[[0-9;]*m//g" | awk '
+			/^  trap( |$)/ && !t { t = NR } /^  kill( |$)/ && !k { k = NR } /^  echo( |$)/ && !e { e = NR }
+			/^  -15( |$)/ && !f { f = NR } /^  -n( |$)/ && !n { n = NR }
+			END { exit !(t && t < k && k < f && f < e && e < n) }' || exit 1
+	  done
+	  exit 0 ) \
+		|| { echo "FAIL ref_panel_text: a chain's flags are not under their own command" >&2; bad=$((bad+1)); }
+
 	# the line in front of a command's first card names the command and what
 	# it does -- never a flag, never an example
 	( Q_TEACH="id -u" Q_EG="id -u root"

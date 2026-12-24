@@ -282,7 +282,7 @@ ref_card() {
 # flags -- a row per page held back for them come what may, so a cut list can
 # always say so. unset or 0 is no limit: a piped `tab` prints the whole card.
 ref_panel_text() {
-	local head syn ex left budget=${PANEL_ROWS:-0} w=${TERM_COLS:-${COLS:-80}}
+	local pi head syn ex left budget=${PANEL_ROWS:-0} w=${TERM_COLS:-${COLS:-80}}
 	local refs r n each rows novs synall need keys k
 	if [ -z "${Q_REF:-}" ]; then
 		note "no reference for this one"
@@ -309,10 +309,14 @@ ref_panel_text() {
 		printf '%s\t%s %s\n' "$r" "$(pin_keys "$r" $(awk -v c="$r" '$1 == c { print $2 }' "$TMP/panel.flags"))" \
 			"$(awk -v c="$r" '$1 == c { n++; printf "%s ", $2 } END { if (!n) print c }' "$TMP/panel.words")"
 	done > "$TMP/panel.pins"
-	head=""; novs=""; keys=""
+	# each page's head is kept apart (panel.hN): its flags print right under
+	# it, so a chain's second command never reads as more rows of the first
+	head=""; novs=""; keys=""; pi=0
 	for r in $refs; do
+		pi=$(( pi + 1 ))
+		ref_card "$r" head "$novs" > "$TMP/panel.h$pi" || { note "no entry for $r"; return 0; }
 		head="${head:+$head
-}$(ref_card "$r" head "$novs")" || { note "no entry for $r"; return 0; }
+}$(cat "$TMP/panel.h$pi")"
 		novs=1
 		# the answer's words the page has a row for: those rows say what
 		# the word means here, and the shell's own gloss of it is not shown
@@ -354,8 +358,10 @@ ref_panel_text() {
 		syn=$synall
 		each=0
 	fi
-	printf '%s\n' "$head"
+	pi=0
 	for r in $refs; do
+		pi=$(( pi + 1 ))
+		cat "$TMP/panel.h$pi"
 		ref_card "$r" flags "$each" "$(_pins "$r")"
 	done
 	[ -n "$ex" ] && printf '%s\n' "$ex"
