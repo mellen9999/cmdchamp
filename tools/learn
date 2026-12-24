@@ -1087,8 +1087,22 @@ daily() {
 # a root machine, as the current user on a dev host (JAIL_DROP=""); either way
 # the output/state is judged, so a card that cannot pass itself fails the build.
 # runs nothing interactive.
+# _st_first -- the card's first answer, run against its grading: a FAIL line
+# per check it misses (selftest_graded)
+_st_first() {
+	local _g _rc
+	sandbox_reset; _g=$(run_answer "$first"); _rc=$?
+	[ -z "${Q_OUT:-}" ]    || printf '%s\n' "$_g" | grep -qE -- "$Q_OUT" \
+		|| echo "FAIL $id/$i: out:/$Q_OUT/ does not match what '$first' prints"
+	[ -z "${Q_STATE:-}" ]  || state_ok "$Q_STATE" "$_g" \
+		|| echo "FAIL $id/$i: state:$Q_STATE not true after '$first'"
+	[ -z "${Q_STATUS:-}" ] || [ "$_rc" = "$Q_STATUS" ] \
+		|| echo "FAIL $id/$i: status:$Q_STATUS but '$first' exited $_rc"
+	return 0
+}
+
 selftest_graded() {
-	local id nq i first bad=0 b bosses="" total _skip _m _lt _in _n
+	local id nq i first bad=0 b bosses="" total _skip _m _lt _in _n _f
 	for id in $(level_ids); do
 		nq=$(level_nq "$id")
 		[ "$nq" -gt 0 ] || { echo "FAIL $id: no questions"; bad=$((bad + 1)); continue; }
@@ -1190,13 +1204,12 @@ selftest_graded() {
 			elif [ -n "${Q_OUT:-}${Q_STATE:-}${Q_STATUS:-}" ] && [ -n "$first" ] && [ -n "$_skip" ]; then
 				echo "note $id/$i: skip run-grade -- '$_skip' $_why"
 			elif [ -n "${Q_OUT:-}${Q_STATE:-}${Q_STATUS:-}" ] && [ -n "$first" ]; then
-				sandbox_reset; _g=$(run_answer "$first"); _rc=$?
-				[ -z "${Q_OUT:-}" ]    || printf '%s\n' "$_g" | grep -qE -- "$Q_OUT" \
-					|| { echo "FAIL $id/$i: out:/$Q_OUT/ does not match what '$first' prints"; bad=$((bad + 1)); }
-				[ -z "${Q_STATE:-}" ]  || state_ok "$Q_STATE" "$_g" \
-					|| { echo "FAIL $id/$i: state:$Q_STATE not true after '$first'"; bad=$((bad + 1)); }
-				[ -z "${Q_STATUS:-}" ] || [ "$_rc" = "$Q_STATUS" ] \
-					|| { echo "FAIL $id/$i: status:$Q_STATUS but '$first' exited $_rc"; bad=$((bad + 1)); }
+				# a miss is run once more with four times the time: the build
+				# shares its box, and a scan in the wall can pass a player's
+				# limit under load. a wrong answer is wrong twice
+				_f=$(_st_first)
+				[ -z "$_f" ] || _f=$(LEARN_RUN_SECS=$(( ${LEARN_RUN_SECS:-5} * 4 )) _st_first)
+				[ -z "$_f" ] || { printf '%s\n' "$_f"; bad=$((bad + $(printf '%s\n' "$_f" | grep -c .))); }
 			fi
 			i=$((i + 1))
 		done
