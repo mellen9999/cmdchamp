@@ -26,6 +26,8 @@ $ ls
 git clone --depth 1 https://github.com/mellen9999/cmdchamp.git && cmdchamp/install.sh
 ```
 
+on arch: `paru -S cmdchamp`
+
 then run `cmdchamp`. the installer says if anything is missing and prints the exact line for your distro. tested on arch, debian 12 and fedora. linux only (see below).
 
 update with `git pull && ./install.sh` from the clone. progress lives in `~/.local/state/learn` and is never touched.
@@ -36,7 +38,7 @@ update with `git pull && ./install.sh` from the clone. progress lives in `~/.loc
 - **shell**: 35 levels, ~1000 cards, from `echo` to signals, hold space and root. every new command is shown before it is asked. each level ends in a boss that breaks something in the sandbox, and you fix it, for real, against the clock. plus missions, programs to write, a timed gauntlet
 - **c**: 30 units. read a lesson, write the program in vi, it compiles and runs against hidden cases when you save
 - **tools**: scanners, crackers, debuggers and file carvers, aimed at a lab on the sandbox's own loopback
-- spaced repetition, placement, a daily card, `Tab` for the reference page of every command the answer uses
+- spaced repetition, placement, a daily card, `Tab` for the reference page of every command the answer uses; in a boss fight, `Tab` finishes file and folder names instead
 
 ## use
 
