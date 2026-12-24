@@ -1057,6 +1057,44 @@ c' 20)" = 3 ] || exit 1
 	  exit 0 ) \
 		|| { echo "FAIL ui palette: the doctrine block and the colours disagree" >&2; bad=$((bad+1)); }
 
+	# a right answer is graded by the programs it takes, never by a clock: a
+	# box stalled by other work makes every program slow, so the count is
+	# what decides how long enter waits. the listed answers are folded when
+	# the card loads; enter folds only the typed line, however many are
+	# listed. every program on PATH is a shim that counts itself
+	( _sh="$TMP/shim"; rm -rf "$_sh"; mkdir -p "$_sh/bin" || exit 1
+	  printf '#!/bin/sh\nprintf "%%s\\n" "${0##*/}" >> "%s"\nn=${0##*/}; IFS=:\nfor d in $SHIM_PATH; do [ -x "$d/$n" ] && exec "$d/$n" "$@"; done\nexit 127\n' \
+		"$_sh/log" > "$_sh/w" && chmod +x "$_sh/w" || exit 1
+	  # the tools the engine leans on; any other program the grade starts is
+	  # not found here, so it fails this check out loud rather than escape it
+	  for _p in tr sed awk grep cat head tail cut sort uniq wc date mv cp rm expand md5sum; do
+		ln -s ../w "$_sh/bin/$_p" || exit 1
+	  done
+	  q_load 00-hello 3 >/dev/null 2>&1 || exit 2
+	  _last=$(printf '%s\n' "$Q_ANSWERS" | tail -1)
+	  [ "$(printf '%s\n' "$Q_ANSWERS" | grep -c .)" -ge 3 ] || exit 3   # the card still lists several
+	  SHIM_PATH=$PATH; export SHIM_PATH; PATH="$_sh/bin"; hash -r 2>/dev/null
+	  : > "$_sh/log"
+	  correct "$_last" 2>"$_sh/err" || { cat "$_sh/err" >&2; exit 4; }
+	  PATH=$SHIM_PATH; hash -r 2>/dev/null
+	  _n=$(grep -c . < "$_sh/log")
+	  [ "$_n" -le 6 ] || { echo "$_n programs" >&2; exit 5; }
+	  exit 0 ) \
+		|| { echo "FAIL grade speed: a listed answer took more programs to grade than the typed line's one fold" >&2; bad=$((bad+1)); }
+
+	# a slow verdict leaves its line in $STATE/slow, a fast one leaves none;
+	# only where the shell has a clock (bash)
+	if [ -n "${EPOCHREALTIME:-}" ]; then
+		( STATE="$TMP/slowst"; rm -rf "$STATE"
+		  LEARN_SLOW_MS=99999; grade_clock; grade_slow "k/1#fast"
+		  [ ! -s "$STATE/slow" ] || exit 1
+		  LEARN_SLOW_MS=0; grade_clock; grade_slow "k/1#slow"
+		  grep -q "k/1#slow	[0-9]*ms	load " "$STATE/slow" || exit 1
+		  # once read, the clock is spent: a second call with no start says nothing
+		  grade_slow "k/1#again"; ! grep -q again "$STATE/slow" ) \
+			|| { echo "FAIL grade speed: the slow-grade log wrote the wrong lines" >&2; bad=$((bad+1)); }
+	fi
+
 	# the mono tier's alphabet. this is the whole vt320 claim in one assertion:
 	# a vt100 and everything after it implements SGR 1, 4, 5 and 7 and nothing
 	# else -- terminfo gives vt100..vt520 exactly bold, smul, blink, rev and
@@ -1624,7 +1662,7 @@ two'; ED_PANEL_ROWS=2
 	# a field nothing reads is a check that never runs: `omits: X` on a line
 	# of its own looked like grading and graded nothing. the list is every
 	# field some part of the engine parses
-	_unk=$(awk -v k='^(a|ref|q|hint|teach|setup|brief|eg|out|cmp|mask|needs|state|pre|post|status|predict|lab|why|syntax|fight|fixed|break|solve|clock|boss|flavor|fall|name|intro|after|spec|prog|case|file|seed|tools|base|vifile|vibefore|viafter|vitype)$' \
+	_unk=$(awk -v k='^(a|ref|q|hint|teach|setup|brief|eg|out|cmp|mask|needs|state|pre|post|status|predict|lab|why|syntax|fight|fixed|break|solve|clock|boss|flavor|fall|name|intro|after|spec|prog|case|file|seed|tools|base|vifile|vibefore|viafter|vitype|secs)$' \
 		'/^[a-z_]+:/ { f = $0; sub(/:.*/, "", f); if (f !~ k) print "  " FILENAME ":" FNR ": " f ": is no field" }' \
 		"$LEVELS"/* "$ROOT"/scenarios/* "$ROOT"/projects/* "$TOOLS_DIR"/levels/* 2>/dev/null)
 	[ -z "$_unk" ] || { printf '%s\n' "$_unk" >&2

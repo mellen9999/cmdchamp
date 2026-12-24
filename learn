@@ -548,7 +548,7 @@ state_wipe() {
 # renders the prompt and every answer. rolling twice would ask about app.log
 # and accept an answer about server.log.
 # the fields a card block can carry, as blk_load reads them
-_BLK_KEYS="q a out state status pre post lab vifile vibefore viafter vitype ref cmp mask needs hint teach setup predict spec file prog start need lesson case"
+_BLK_KEYS="q a out state status pre post lab secs vifile vibefore viafter vitype ref cmp mask needs hint teach setup predict spec file prog start need lesson case"
 blk_load() {
 	local blk seed
 	roll
@@ -589,9 +589,13 @@ blk_load() {
 	Q_PROMPT_HI=$(printf '%s\n' "$Q_TPL" | fence | render_named "$seed")
 	Q_PROMPT=$(printf '%s\n' "$Q_PROMPT_HI" | hi_strip | lit_strip)
 	Q_ANSWERS=; [ -z "$F_a" ] || Q_ANSWERS=$(printf '%s\n' "$F_a" | render "$seed")
+	answer_keys   # folded now, while the card is read, not after enter
 	Q_OUT=; [ -z "$F_out" ] || Q_OUT=$(printf '%s\n' "$F_out" | render "$seed"); Q_OUT=${Q_OUT%%"$NL"*}
 	Q_STATE=; [ -z "$F_state" ] || Q_STATE=$(printf '%s\n' "$F_state" | render "$seed")
 	Q_STATUS="${F_status%%"$NL"*}"
+	# secs: -- a card whose answer never ends by itself (tail -f) is cut at
+	# this many seconds instead of five, so its verdict does not sit waiting
+	Q_SECS="${F_secs%%"$NL"*}"
 	Q_PRE=; [ -z "$F_pre" ] || Q_PRE=$(printf '%s\n' "$F_pre" | render "$seed"); Q_PRE=${Q_PRE%%"$NL"*}
 	# post: runs after the answer in the same shell, to show what it did to
 	# something state: cannot read (a mount table, a header)
@@ -864,12 +868,13 @@ ask() {                      # ask LEVEL INDEX ; returns 0 right, 1 wrong, 2 qui
 				continue ;;
 		esac
 
+		grade_clock
 		if correct "$input"; then
 			# the miss is already banked; getting there afterwards still counts
 			# as the miss it was, however many tries it took -- but it is still
 			# the right line, and a card that answers a correct line with silence
 			# reads as one more miss to whoever just typed it.
-			[ "$tries" -gt 0 ] && { ok "correct${SEP}${D}counted as a miss${N}"; return 1; }
+			[ "$tries" -gt 0 ] && { ok "correct${SEP}${D}counted as a miss${N}"; grade_slow "$key"; return 1; }
 			card_grade "$key" 1
 			tier=$(card_tier "$key")
 			S_RIGHT=$((S_RIGHT + 1)); S_STREAK=$((S_STREAK + 1))
@@ -878,6 +883,7 @@ ask() {                      # ask LEVEL INDEX ; returns 0 right, 1 wrong, 2 qui
 			[ "$S_STREAK" -ge 3 ] && _stk="  ${G}${S_STREAK} in a row${N}"
 			case $tier in 1) tier=learning ;; 2) tier=mastered ;; *) tier= ;; esac
 			ok "correct${tier:+  ${D}$tier${N}}$_stk"
+			grade_slow "$key"
 			[ "$MODE" = learn ] && ran_show "$input"
 			# five straight lights the banner; it burns until a miss
 			[ "$S_STREAK" -eq 5 ] && printf '  %s on fire -- five straight %s\n' "$V$G" "$N"
@@ -894,6 +900,7 @@ ask() {                      # ask LEVEL INDEX ; returns 0 right, 1 wrong, 2 qui
 		tries=$((tries + 1)); Q_MISSES=$tries
 		if [ "$MODE" != learn ]; then
 			no "wrong"
+			grade_slow "$key"
 			reveal "$(printf '%s\n' "$Q_ANSWERS" | head -1)"
 			return 1
 		fi
@@ -913,6 +920,7 @@ ask() {                      # ask LEVEL INDEX ; returns 0 right, 1 wrong, 2 qui
 			note "$_said"
 			Q_ROWS=$(( Q_ROWS + 1 ))
 		fi
+		grade_slow "$key"
 	done
 }
 

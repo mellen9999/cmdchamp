@@ -326,7 +326,9 @@ run_answer() {
 	sandbox_used
 	# LEARN_RUN_SECS: a slower limit for a loaded build host, where a real
 	# mkfs inside the wall can pass five seconds; a player keeps the five
+	# secs: -- the card's own limit, for an answer that never ends by itself
 	local _drop=$DROP _to=${LEARN_RUN_SECS:-5}
+	case ${Q_SECS:-} in [1-5]) _to=$(( ${LEARN_RUN_SECS:-5} * Q_SECS / 5 )); [ "$_to" -ge 1 ] || _to=1 ;; esac
 	[ -z "${Q_VIFILE:-}" ] || set -- "$(vi_line "$1")"
 	set -- "$(pre_wrap "$1")"
 	# a lab card: the network comes up first, in the same shell, and a lab
@@ -539,6 +541,44 @@ check_state() {
 # returns depends on whose timeout it is (137 from GNU and busybox, 124 from
 # the uutils one ubuntu ships), and the card is about the flag, not the build.
 status_is() { case " ${Q_STATUS:-} " in *" $1 "*) return 0 ;; esac; return 1; }
+# grade_clock / grade_slow KEY -- a verdict that took over a second leaves one
+# line in $STATE/slow: when, the card, how long, and how loaded the machine
+# was (load average, the share of time the box stalled on disk and on
+# memory). a slow grade was a guess before -- `cd ..` took ten seconds once
+# and nothing said why. bash's EPOCHREALTIME only, read without a fork, so a
+# fast answer costs nothing; ash and dash have no clock here and skip it.
+# kept short: past 200 lines the oldest go
+_GC0=
+grade_clock() { _GC0=${EPOCHREALTIME:-}; }
+_gc_ms() { local u=${1#*[.,]}; _GM=$(( ${1%[.,]*} * 1000 + 1$u / 1000 - 1000 )); }
+grade_slow() {
+	local t1=${EPOCHREALTIME:-} ms l1 l5 l15 _r io= mem= f
+	[ -n "$_GC0" ] && [ -n "$t1" ] || return 0
+	_gc_ms "$t1"; ms=$_GM; _gc_ms "$_GC0"; ms=$(( ms - _GM )); _GC0=
+	[ "$ms" -ge "${LEARN_SLOW_MS:-1000}" ] || return 0
+	f="$STATE/slow"
+	read -r l1 l5 l15 _r < /proc/loadavg 2>/dev/null || l1=? l5=? l15=?
+	[ ! -r /proc/pressure/io ] || { read -r _r io _r < /proc/pressure/io; io=${io#avg10=}; }
+	[ ! -r /proc/pressure/memory ] || { read -r _r mem _r < /proc/pressure/memory; mem=${mem#avg10=}; }
+	mkdir -p "$STATE" 2>/dev/null
+	printf '%s\t%s\t%sms\tload %s %s %s\tio %s%%\tmem %s%%\n' "$(date '+%F %T' 2>/dev/null)" "$1" "$ms" \
+		"$l1" "$l5" "$l15" "${io:-?}" "${mem:-?}" >> "$f" 2>/dev/null || return 0
+	[ "$(wc -l < "$f" 2>/dev/null)" -le 200 ] || ledger_put "$f" tail -n 200 "$f"
+	return 0
+}
+
+# answer_keys -- the listed answers' tier 1 keys in ANSWER_KEYS, one per line
+# between newlines, folded in one pass and kept for the card. a verdict used
+# to fold every listed answer again, one pipeline apiece, after enter: on a
+# box stalled by other work that was most of a ten-second wait for `cd ..`.
+# both schools call it as a card loads, so enter folds only the typed line
+ANSWER_KEYS= _AK_OF=
+answer_keys() {
+	[ "$_AK_OF" = "$REF$NL$Q_ANSWERS" ] && return 0
+	ANSWER_KEYS="$NL$(printf '%s\n' "$Q_ANSWERS" | norm | flagnorm | grep .)$NL"
+	_AK_OF="$REF$NL$Q_ANSWERS"
+}
+
 correct() {
 	RAN_HAVE=0
 	_given=$(printf '%s\n' "$1" | spaced)
@@ -546,14 +586,12 @@ correct() {
 	# the spelling-insensitive key. only tier 1 compares it -- what tier 2
 	# RUNS is $_given, the answer as typed, so a fold can never change the
 	# meaning of a command, only decide whether two texts are the same one.
-	_key=$(printf '%s\n' "$_given" | norm | flagnorm)
+	# _given is already spaced: norm's first pass would be a no-op
+	_key=$(printf '%s\n' "$_given" | uncat | spaced | flagnorm)
 
 	# tier 1: does it match something we listed?
-	printf '%s\n' "$Q_ANSWERS" | while IFS= read -r _a; do
-		[ -n "$_a" ] || continue
-		[ "$(printf '%s\n' "$_a" | norm | flagnorm)" = "$_key" ] && exit 9
-	done
-	[ $? -eq 9 ] && return 0
+	answer_keys
+	[ -n "$_key" ] && case $ANSWER_KEYS in *"$NL$_key$NL"*) return 0 ;; esac
 
 	# tier 2: it is not one we listed. run it and see if it is right anyway --
 	# but do not accept an answer that produces the right output by a route that
