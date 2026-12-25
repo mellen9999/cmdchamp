@@ -717,29 +717,94 @@ reflow() {
 	'
 }
 
+# AWK_FIT -- awk functions for text that has to fit a width, shared by every
+# panel that draws a ref page (lib/explain ref_card, the tools panel) and by
+# fit below. a cut must never read as the whole: a gloss stops at the end of
+# a sentence that fits, or at a word with ".." after it -- "catchable, so it
+# can" read as finished. a usage line wraps between its groups instead, since
+# half a group (-f..) is a flag nobody can type.
+AWK_FIT='
+function clip(s, w,   t, i, p) {
+	if (length(s) <= w) return s
+	if (w < 4) return substr(s, 1, w < 1 ? 0 : w)
+	t = substr(s, 1, w + 1); p = 0
+	for (i = w; i > w / 3; i--) if (substr(t, i, 2) ~ /^[.!?] $/) { p = i; break }
+	if (p) return substr(s, 1, p)
+	s = substr(s, 1, w - 2); sub(/[ ,][^ ,]*$/, "", s)
+	sub(/[ .,;:|-]+$/, "", s); return s ".."
+}
+# S broken into UW[1..n] at most W wide, only at a space outside every
+# bracket: [-m N] and { PATTERN | -e PATTERN... } stay whole
+function uwrap(s, w,   n, i, ch, d, tok, cur) {
+	n = 0; cur = ""; tok = ""; d = 0; s = s " "
+	for (i = 1; i <= length(s); i++) {
+		ch = substr(s, i, 1)
+		if (ch ~ /[[{(]/) d++
+		else if (ch ~ /[]})]/ && d > 0) d--
+		if (ch != " " || d > 0) { tok = tok ch; continue }
+		if (tok == "") continue
+		if (cur != "" && length(cur) + 1 + length(tok) > w) { UW[++n] = cur; cur = "" }
+		cur = cur (cur == "" ? "" : " ") tok; tok = ""
+	}
+	if (cur != "") UW[++n] = cur
+	return n
+}
+# a usage line in the typed colour, its placeholders (FILE, URL) dim. a
+# capital run inside a flag cluster is flags when the page has a row for
+# every letter of it: grep [-...FE] is -F and -E, kill [-SIG] is a name
+function typed(s, rows,   o, r, i, fl) {
+	o = ""
+	while (match(s, /[A-Z][A-Z_0-9]+/)) {
+		r = substr(s, RSTART, RLENGTH); fl = 0
+		if (RSTART > 1 && substr(s, RSTART - 1, 1) ~ /[-A-Za-z0-9]/) {
+			fl = 1
+			for (i = 1; i <= length(r); i++) if (!index(rows, " -" substr(r, i, 1) " ")) fl = 0
+		}
+		o = o substr(s, 1, RSTART - 1) (fl ? r : D r C)
+		s = substr(s, RSTART + RLENGTH)
+	}
+	return C o s N
+}
+'
+
+# fit W -- each line on stdin cut to W columns the way a panel cuts a gloss
+fit() { awk -v w="$1" "$AWK_FIT"'{ print clip($0, w + 0) }'; }
+
 # _ref_rows FILE -- the page with every flag row tab-separated. busybox writes
 # most of them as "\t-n N\tdescription", but a dozen use a plain space instead
 # ("-k N[,M] Sort by Nth field"), and a renderer that trusts the tab prints
 # those as one long flag and lands the next column ragged. a row hand-aligned
 # with a run of spaces ("abduco -n NAME CMD   start ...", every tools-track page)
-# splits at the first such run: the author drew that gap as the column. else
-# the split: the flag, then any following word carrying no lowercase letter
-# (CMD, ARG, N[,M], +, ;) belongs to it -- the description starts at the first
-# real word. lives here, not in explain, because the tools track draws the same page.
+# splits at the first such run: the author drew that gap as the column. else a
+# flag row splits after the flag and any following word carrying no lowercase
+# letter (CMD, ARG, N[,M], +, ;) -- the description starts at the first real
+# word. a row that is no flag (an example, `git log -n 3`, a line of a script)
+# is a whole line with no description: split at its first space it read as
+# "git" glossed "log -n 3". a gloss that wraps (kill's -15, ddrescue's -q)
+# goes on under it, indented past the tab or a tab deeper, and joins its row
+# here, so a panel or page never takes the first half for the whole.
+# lives here, not in explain, because the tools track draws the same page.
 _ref_rows() {
 	awk '
+		function out(s) { o[++n] = s }
+		# the tail of the gloss above it: indented, its row has a gloss
+		/^\t(\t+| {2,})[^ \t]/ && $0 !~ /^\t[^\t]*\t.*\t/ && n && gl[n] {
+			l = $0; sub(/^[\t ]+/, "", l); o[n] = o[n] " " l; next
+		}
 		/^\t/ && $0 !~ /\t.*\t/ {
 			l = $0; sub(/^\t+/, "", l)
 			if (match(l, /[^ ]   */)) {
-				print "\t" substr(l, 1, RSTART) "\t" substr(l, RSTART + RLENGTH); next
+				out("\t" substr(l, 1, RSTART) "\t" substr(l, RSTART + RLENGTH)); gl[n] = 1; next
 			}
-			n = split(l, t, " "); f = t[1]; i = 2
-			while (i <= n && t[i] !~ /[a-z]/) { f = f " " t[i]; i++ }
+			if (l !~ /^[-[+]/) { out("\t" l); next }
+			k = split(l, t, " "); f = t[1]; i = 2
+			while (i <= k && t[i] !~ /[a-z]/) { f = f " " t[i]; i++ }
 			d = ""
-			for (; i <= n; i++) d = d (d == "" ? "" : " ") t[i]
-			print "\t" f (d == "" ? "" : "\t" d); next
+			for (; i <= k; i++) d = d (d == "" ? "" : " ") t[i]
+			out("\t" f (d == "" ? "" : "\t" d)); gl[n] = (d != ""); next
 		}
-		{ print }' "$1"
+		{ out($0); gl[n] = ($0 ~ /^\t[^\t]+\t+[^\t]/) }
+		END { for (i = 1; i <= n; i++) print o[i] }' "$1"
 }
 
 # ref_page FILE [VS] -- a reference page, framed and tab-aligned: `learn ref`
@@ -791,12 +856,12 @@ ref_page() {
 			for (k = 2; k <= n; k++) printf "%s%s\n", pad("", i), lit(SEG[k])
 		}
 		# a flag with its gloss under it, or none: the row alone, kept as
-		# written where it fits, else wrapped at its own indent
+		# written where it fits, else wrapped, the lines after the first two in
 		function flag(f,   k, n, j) {
 			if (dlen(f) <= W - 2) { printf "  %s%s%s\n", C, f, N; return }
 			match(f, /^ */); k = RLENGTH
-			n = segs(substr(f, k + 1), W - 2 - k, W - 2 - k)
-			for (j = 1; j <= n; j++) printf "  %s%s%s%s\n", pad("", k), C, SEG[j], N
+			n = segs(substr(f, k + 1), W - 2 - k, W - 4 - k)
+			for (j = 1; j <= n; j++) printf "  %s%s%s%s\n", pad("", k + (j > 1) * 2), C, SEG[j], N
 		}
 		{ line[NR]=$0 }
 		END {
@@ -805,7 +870,10 @@ ref_page() {
 			for(i=2;i<=NR;i++){
 				l=line[i]; if(l !~ /^\t/) continue
 				sub(/^\t+/,"",l)
+				# a whole line -- an example, a line of a script -- has no
+				# column to set: only a row with a gloss or a flag does
 				if(match(l,/\t+/)) l=substr(l,1,RSTART-1)
+				else if(l !~ /^[-[+]/) continue
 				if(length(l)>maxw) maxw=length(l)
 			}
 			if(maxw>18) maxw=18

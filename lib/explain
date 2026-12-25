@@ -53,18 +53,13 @@ ref_card() {
 	awk -v c="$1" -v mode="$2" -v max="${3:-0}" -v pin=" $pin " -v taught="$taught " -v me="$ME" \
 	    -v cols="${COLS:-80}" -v novs="$([ "$2" = head ] && printf '%s' "${3:-}")" \
 	    -v vs="$(vs_of "$1")" -v summary="$(summary_of "$1")" \
-	    -v B="$B" -v N="$N" -v D="$D" -v C="$C" -v M="$M" '
+	    -v B="$B" -v N="$N" -v D="$D" -v C="$C" -v M="$M" "$AWK_FIT"'
 		function pad(s, w,   r) { r = s; while (length(r) < w) r = r " "; return r }
 		# a panel that ran out of room says so. it used to just stop: flags
 		# past the budget vanished with nothing on screen to say a page had
 		# been cut, which is the one failure a reference cannot have.
 		function more(k) {
 			if (k > 0) printf "  %s+%d more -- %s ref %s%s\n", D, k, me, c, N
-		}
-		function clip(s, w) {
-			if (w < 4 || length(s) <= w) return substr(s, 1, w < 1 ? 0 : w)
-			s = substr(s, 1, w - 2); sub(/[ ,][^ ,]*$/, "", s)
-			sub(/[ .,|]+$/, "", s); return s ".."
 		}
 		# one full-width row: a name past the column is printed whole and its
 		# gloss starts after it
@@ -127,13 +122,6 @@ ref_card() {
 			gsub(/  +/, " ", out); sub(/^ +| +$/, "", out)
 			return out
 		}
-		# the usage line is syntax you type, so it wears the typed colour;
-		# the placeholders in it -- FILE, DATE, URL -- are what you fill in,
-		# and go dim so the flags stand out from them
-		function typed(s) {
-			gsub(/[A-Z][A-Z_0-9]+/, D "&" C, s)
-			return C s N
-		}
 		{ line[NR] = $0 }
 		END {
 			n = 0; fw = 0
@@ -154,6 +142,9 @@ ref_card() {
 				if (l !~ /^\t[^\t]/) continue
 				sub(/^\t/, "", l); f = l; d = ""
 				if (match(l, /\t+/)) { f = substr(l, 1, RSTART - 1); d = substr(l, RSTART + RLENGTH) }
+				# an example, a line of a script: the page shows it, the
+				# panel draws its own examples (ref_examples) and no others
+				if (d == "" && f !~ /^[-[+]/) continue
 				k = keys(f)
 				# a form is the page showing what the command does, written by
 				# hand for the purpose. on a page with no drilled flags it is
@@ -189,8 +180,16 @@ ref_card() {
 				# bold, the one title style: hdr(), statusbar() and the full
 				# ref page all draw their subject this way, and a card is the
 				# same page in a panel.
+				# the usage line is syntax you type, so it wears the typed
+				# colour; its placeholders are what you fill in, and go dim
+				# (typed). too long for the line, it goes on under itself
 				if (usage == "") printf "  %s%s%s\n", B, c, N
-				else printf "  %s%s%s  %s\n", B, c, N, typed(clip(usage, cols - length(c) - 6))
+				else {
+					for (i = 1; i <= m; i++) rows = rows keys(AF[i])
+					u = uwrap(usage, cols - length(c) - 6)
+					printf "  %s%s%s  %s\n", B, c, N, typed(UW[1], rows)
+					for (i = 2; i <= u; i++) printf "  %s  %s\n", pad("", length(c)), typed(UW[i], rows)
+				}
 				if (summary != "") print "  " clip(summary, cols - 4)
 				# magenta: the row exists to hold this command against the
 				# one you might have reached for instead, and dim said the
