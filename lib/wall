@@ -176,6 +176,18 @@ _netlab_make() {
 # network (or no program one of its servers runs on), or an unshare/nsenter
 # card where no namespace can be made (ns_ok). such a card is still asked, and
 # graded on the line typed (lib/grade correct).
+# wg_ok -- a wireguard link can be made in the root wall (needs: wg): the
+# kernel has the module loaded, which nothing in a wall can do for it, and ip
+# and wg are here. asked once a session
+wg_ok() {
+	[ -f "$TMP/.wg.ok" ] && return 0
+	[ -f "$TMP/.wg.no" ] && return 1
+	if has_cmd wg && has_cmd ip && netlab_ok \
+	   && ( cd "$TMP" && walled "$DROP_NET" 5 'ip link add w0 type wireguard' ) </dev/null >/dev/null 2>&1; then
+		: > "$TMP/.wg.ok"; return 0
+	fi
+	: > "$TMP/.wg.no"; return 1
+}
 runs_here() {
 	case "${Q_REF:-}" in unshare|nsenter) ns_ok || return 1 ;; esac
 	# needs: wall -- a card whose answer reads what only bwrap makes the same
@@ -185,6 +197,7 @@ runs_here() {
 	# with no wall at all it would list every process the player has running
 	case "${Q_NEEDS:-}" in *wall*) [ "$WALL_KIND" = bwrap ] || return 1 ;; esac
 	case "${Q_NEEDS:-}" in *exec*) tree_exec || return 1 ;; esac
+	case "${Q_NEEDS:-}" in *wg*) wg_ok || return 1 ;; esac
 	case "${Q_MASK:-}" in *pids*) [ "$WALL_KIND" != none ] || return 1 ;; esac
 	[ -n "${Q_LAB:-}" ] || return 0
 	netlab_ok || return 1
