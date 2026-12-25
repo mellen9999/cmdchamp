@@ -18,7 +18,7 @@
 # (ulimit -u counts nobody's threads, kill -1 as nobody) test for it, never
 # for a non-empty DROP.
 
-DROP="" WALL_KIND=none WALL_I=""
+DROP="" WALL_KIND=none WALL_I="" WALL_CARRY=""
 
 # _wall_write FILE EXTRA -- one small script per mode, so every caller keeps its
 # plain `$DROP cmd` shape and no path is ever word-split: the binds are fixed
@@ -39,6 +39,12 @@ _wall_write() {
 	  local _d _ifs=$IFS; IFS=:
 	  for _d in $PATH ${LEARN_SH:+${LEARN_SH%/*}}; do
 		case "$_d" in /tmp/*[!/]*) case "$_d" in *"'"*) ;; *) printf " --ro-bind-try '%s' '%s'" "$_d" "$_d" ;; esac ;; esac
+	  done
+	  # a tool installed under your home (go install, a link in ~/.local/bin)
+	  # would vanish under the empty one: that one file is carried across,
+	  # read-only, at its own path, and nothing else of the home with it
+	  for _d in $WALL_CARRY; do
+		case "$_d" in /*[!/]*) case "$_d" in *"'"*) ;; *) printf " --ro-bind-try '%s' '%s'" "$_d" "$_d" ;; esac ;; esac
 	  done; IFS=$_ifs
 	  # a made-up identity: inside, you are `sandbox` on host `sandbox`, and the
 	  # kernel line is a stock one. nothing an answer prints can show your real
@@ -84,6 +90,14 @@ if [ "$WALL_KIND" != bwrap ] && [ "${LEARN_WALL:-auto}" != none ] \
 	[ -n "$DROP" ] && WALL_I=$DROP WALL_KIND=nobody
 fi
 [ -n "$DROP" ] || WALL_KIND=none
+
+# wall_carry FILE... -- these files (and only these) reach into the wall's
+# empty home, read-only. replaces the last list; the walls are written again.
+wall_carry() {
+	local _ifs=$IFS; IFS=:; WALL_CARRY="$*"; IFS=$_ifs
+	[ "$WALL_KIND" = bwrap ] || return 0
+	_wall_write "$TMP/.wall" "--new-session" && _wall_write "$TMP/.wall-i" ""
+}
 
 # walled DROP SECS SCRIPT [ARG0 ARGS...] -- `$SHELLBIN -c SCRIPT ARG0 ARGS`
 # behind DROP, cut off after SECS; the caller sets cwd, env and redirections.

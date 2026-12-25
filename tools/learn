@@ -175,6 +175,34 @@ need_tools() {
 	return 0
 }
 
+# host_tools T... -- on a machine whose own tools run the cards (JAIL_HOST),
+# each as the wall can run it, by the name its cards type. the wall's home is
+# an empty one, so a tool installed under yours (go install puts them in
+# ~/go/bin; a link in ~/.local/bin) would be "not found" in there: that one
+# file is carried in. a tool this distro ships under another name (arch's
+# httpx is httpx-toolkit) gets its own name as well. both are links in
+# $TMP/.tools, first on PATH, remade per level.
+host_tools() {
+	local _t _n _p _r _c="" _h=${HOME%/}
+	[ -n "$_h" ] || _h=/nonexistent   # no home: nothing is under it
+	rm -rf "$TMP/.tools"; mkdir -p "$TMP/.tools" || return 1
+	case ":$PATH:" in *":$TMP/.tools:"*) ;; *) PATH="$TMP/.tools:$PATH"; export PATH ;; esac
+	for _t in "$@"; do
+		[ -z "$(tree_spec "$_t")" ] || continue   # a tree tool answers by its shim names
+		for _n in "$_t" $(tool_alts "$_t"); do
+			_p=$(PATH=${PATH#"$TMP/.tools:"} command -v "$_n" 2>/dev/null) || continue
+			case $_p in /*) ;; *) continue ;; esac   # a builtin or function: nothing to carry
+			_r=$(readlink -f "$_p" 2>/dev/null) || _r=$_p
+			case $_r in "$_h"/*) _c="$_c $_r" ;; esac
+			case $_p in "$_h"/*) ;; *) [ "$_n" = "$_t" ] && break ;; esac
+			ln -sf "$_r" "$TMP/.tools/$_t"
+			break
+		done
+	done
+	# shellcheck disable=SC2086
+	wall_carry $_c
+}
+
 # level_jail ID -- (re)build the jail for a level: tear the previous one down,
 # resolve the level's `tools:` names to binaries, stage them onto the read-only
 # exec tmpfs, and rebind SANDBOX to the fresh scratch. a level with no tools:
@@ -195,6 +223,7 @@ level_jail() {
 	# against them: a host upgrade (minisign 0.12 -> 2.0 began writing
 	# .minisig2) turned a correct card red on the one machine that upgraded.
 	JAIL_MISSING="" JAIL_NAMESAKE=""
+	[ "$JAIL_HOST" = 1 ] && host_tools $(level_field "$1" tools)
 	for t in $(level_field "$1" tools); do
 		spec=$(tree_spec "$t")
 		# a tree tool (python, cc) only runs from its staged tree -- a DIRECTORY.
@@ -1270,6 +1299,23 @@ selftest_graded() {
 			END { exit !(a && a < x && x < b) }' || exit 1
 	  done
 	) || { echo "FAIL ref_panel_text: a page's rows or the examples are not under their own tool"; bad=$((bad + 1)); }
+	# a tool installed under the home, or shipped under another name, reaches
+	# the wall by the name its cards type (host_tools): the home one is carried
+	# in, the renamed one gets its name. made-up tools in a made-up home
+	( HOME="$TMP/hh"; mkdir -p "$HOME/bin" "$TMP/hsys" || exit 1
+	  printf '#!/bin/sh\necho home\n' > "$HOME/bin/zzhome"
+	  printf '#!/bin/sh\necho renamed\n' > "$TMP/hsys/zzold-name"
+	  chmod 755 "$HOME/bin/zzhome" "$TMP/hsys/zzold-name"
+	  PATH="$HOME/bin:$TMP/hsys:$PATH"
+	  tool_alts() { [ "$1" = zznew ] && echo zzold-name; }
+	  wall_carry() { WALL_CARRY="$*"; }
+	  host_tools zzhome zznew
+	  _hr=$(readlink -f "$HOME/bin/zzhome")
+	  [ "$(readlink "$TMP/.tools/zzhome")" = "$_hr" ] || exit 1
+	  [ "$(readlink "$TMP/.tools/zznew")" = "$(readlink -f "$TMP/hsys/zzold-name")" ] || exit 1
+	  [ "$("$TMP/.tools/zznew")" = renamed ] || exit 1
+	  [ "$WALL_CARRY" = "$_hr" ] || exit 1   # the home file alone: nothing renamed, nothing else
+	) || { echo "FAIL host_tools: a tool under the home or under another name does not reach the wall by its own name"; bad=$((bad + 1)); }
 
 	# cards_rehome carries a moved card's reviews to its new block/template.
 	( STATE="$TMP/rst"; ROOT="$TMP/rhm"; LEVELS="$ROOT/levels"; KEYS="$TMP/rhm.keys"
