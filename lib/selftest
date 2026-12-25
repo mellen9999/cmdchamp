@@ -813,7 +813,20 @@ c	1	0	0	1	1	3
 			echo "FAIL scenario: $(basename "$_s") unlocks after $_a, which is not a level" >&2
 			bad=$((bad + 1))
 		fi
+		# who did this: a boss, its line (BOSS + both fit 76 columns) and its
+		# last words, as a level and a c unit have them
+		_b=$(sed -n '/^---$/q; s/^boss: //p' "$_s"); _fl=$(sed -n '/^---$/q; s/^flavor: //p' "$_s")
+		_fa=$(sed -n '/^---$/q; s/^fall: //p' "$_s")
+		if [ -z "$_b" ] || [ -z "$_fl" ] || [ -z "$_fa" ]; then
+			echo "FAIL scenario: $(basename "$_s") needs a boss:, flavor: and fall:" >&2; bad=$((bad + 1))
+		elif [ $(( 9 + ${#_b} + ${#_fl} )) -gt 76 ] || [ ${#_fa} -gt 76 ]; then
+			echo "FAIL scenario: $(basename "$_s") boss + flavor or fall: is over 76 columns" >&2; bad=$((bad + 1))
+		fi
 	done
+	# a boss is its one name across the whole climb: levels, missions, tools, c
+	_dup=$(awk 'FNR == 1 { h = 1 } /^---$/ { h = 0 } h && sub(/^boss: /, "")' "$LEVELS"/* "$SCENARIOS"/* \
+		$( [ -d "$TOOLS_DIR/levels" ] && echo "$TOOLS_DIR"/levels/*) $( [ -d "$ROOT/c" ] && echo "$ROOT"/c/*) 2>/dev/null | sort | uniq -d)
+	[ -z "$_dup" ] || { echo "FAIL boss name used twice in the climb: $_dup" >&2; bad=$((bad + 1)); }
 
 	# and the ledger itself has to name levels that exist. rows apply in order,
 	# so a row's new id is judged where the later rows carry it: 17 -> 18 in
