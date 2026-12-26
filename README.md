@@ -28,7 +28,7 @@ git clone --depth 1 https://github.com/mellen9999/cmdchamp.git && cmdchamp/insta
 
 on arch: `paru -S cmdchamp`
 
-then run `cmdchamp`. the installer says if anything is missing and prints the exact line for your distro. tested on arch, debian 12 and fedora. linux only (see below).
+then run `cmdchamp`. the installer says if anything is missing and prints the exact line for your distro. tested on arch, debian 12 and fedora, and every card passes on ubuntu 26.04. linux only (see below).
 
 update with `git pull && ./install.sh` from the clone. progress lives in `~/.local/state/learn` and is never touched.
 
@@ -57,6 +57,7 @@ cmdchamp help         # everything else
 
 ## notes
 
+- comes with [xos](https://github.com/mellen9999/xos), with xos's own cards in
 - needs `bash` 4+ (or busybox), `awk`, `sed`, `tar`, `cmp`. a stock arch, debian or fedora desktop has them
 - recommended: `bubblewrap` (answers run behind a wall: read-only system, your home hidden, no network but the lab, a made-up user so nothing on screen is yours; without it shell answers run as you behind a text fence and the tools track grades on text only), a c compiler for the c track, and `vi` (or set `EDITOR`). a card whose tool is not installed is skipped and the level names the package
 - macos is not supported: its bash 3.2 breaks the keyboard layer and it has no `timeout`, which every graded answer runs under. a linux container works
