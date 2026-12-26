@@ -28,7 +28,7 @@ git clone --depth 1 https://github.com/mellen9999/cmdchamp.git && cmdchamp/insta
 
 on arch: `paru -S cmdchamp`
 
-then run `cmdchamp`. the installer says if anything is missing and prints the exact line for your distro. tested on arch, debian 12 and fedora, and every card passes on ubuntu 26.04. linux only (see below).
+then run `cmdchamp`. the installer says if anything is missing and prints the exact line for your distro. tested on arch, debian 12 and fedora, and the test suite passes on ubuntu 26.04. linux only (see below).
 
 update with `git pull && ./install.sh` from the clone. progress lives in `~/.local/state/learn` and is never touched.
 
