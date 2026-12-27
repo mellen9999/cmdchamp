@@ -1261,29 +1261,31 @@ review() {
 
 # ---- placement ------------------------------------------------------------
 
-# ten rungs up the curriculum, one question each. two misses in a row stops
-# the climb; every level below the last rung cleared is marked placed, so a
-# bare `learn` then starts where your knowledge actually stops. placed is NOT
-# passed -- a ten-question guess is not a boss fought, and must never be able
-# to unlock the gauntlet the way one actually beaten does.
+# every level from level 0 up, one question each: it opens on the easiest
+# card there is and climbs, so nobody bails on question one and lands low.
+# two misses in a row stops the climb; every level up to the last one cleared
+# is marked placed, so a bare `learn` then starts at the first one you missed.
+# placed is NOT passed -- a one-question guess is not a boss fought, and must
+# never be able to unlock the gauntlet the way one actually beaten does.
 place() {
-	local rung rung_i lvl last=0 misses=0 nq idx rc
+	local lvl last= misses=0 n=0 total nq idx rc
 	cls
-	hdr "placement" "one question per rung  no hints"
-	note "two misses in a row stops the climb."
-	note "levels below where you stop are skipped. type the command, enter checks it."
+	hdr "placement" "one question per level  no hints"
+	note "it starts easy and climbs. two misses in a row stops it."
+	note "levels you clear are skipped. type the command, enter checks it."
 	pause_card || return 0
 	MODE=daily   # the editor, no hints -- placement measures, it does not teach
-	rung_i=0
-	for rung in 03 06 09 12 15 18 21 24 27 30; do
-		lvl=$(level_ids | grep "^$rung-" | head -1)
-		[ -n "$lvl" ] || continue
+	total=$(level_ids | grep -c .)
+	for lvl in $(level_ids); do
 		nq=$(level_nq "$lvl")
 		[ "$nq" -gt 0 ] || continue
-		rung_i=$((rung_i + 1))
-		rnd "$nq"; idx=$(q_avail "$lvl" | sed -n "$((REPLY + 1))p")
+		n=$((n + 1))
+		# level 0 opens on its first card, the easiest one there is; past it,
+		# any card of the level will do
+		if [ "$n" = 1 ]; then idx=$(q_avail "$lvl" | head -1)
+		else rnd "$nq"; idx=$(q_avail "$lvl" | sed -n "$((REPLY + 1))p"); fi
 		cls
-		statusbar "placement" "rung $(level_num "$lvl")" "$rung_i" "10" ""
+		statusbar "placement" "level $(level_num "$lvl")" "$n" "$total" ""
 		ask "$lvl" "$idx"; rc=$?
 		[ "$rc" = 2 ] && { MODE=learn; return 0; }
 		pause_card || { MODE=learn; return 0; }
@@ -1296,11 +1298,11 @@ place() {
 	done
 	MODE=learn
 	rule
-	if [ "$last" -gt 0 ]; then
+	if [ -n "$last" ]; then
 		for lvl in $(level_ids); do
-			[ "$(level_num "$lvl")" -lt "$last" ] && level_placed "$lvl"
+			[ "$(level_num "$lvl")" -le "$last" ] && level_placed "$lvl"
 		done
-		ok "placed. everything below level $last is marked placed -- '$ME' picks up there."
+		ok "placed through level $last -- '$ME' picks up after it."
 	else
 		note "starting from the top. that is where everyone starts."
 	fi

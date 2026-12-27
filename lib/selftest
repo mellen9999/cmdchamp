@@ -417,6 +417,32 @@ selftest() {
 	  exit 0 ) \
 		|| { echo "FAIL run_level: the boss decides the pass, not the place" >&2; bad=$((bad+1)); }
 
+	# placement opens on level 0's first card -- the easiest there is -- and
+	# climbs one level a question. two misses in a row stop it, and every level
+	# up to the last one cleared is placed, none past it. a climb that opened
+	# higher had people bail on question one and land too low.
+	( STATE="$TMP/pl"; PASSED="$STATE/passed"; PLACED="$STATE/placed"; INPROG="$STATE/inprogress"; mkdir -p "$STATE"
+	  cls() { :; }; statusbar() { :; }; hdr() { :; }; note() { :; }; ok() { :; }; rule() { :; }
+	  pause_card() { return 0; }
+	  _first=$(level_ids | head -1); _q0=$(q_avail "$_first" | head -1)
+	  set -- $(level_ids | while read -r _l; do [ "$(level_nq "$_l")" -gt 0 ] && echo "$_l"; done | head -3)
+	  _asked=0
+	  ask() {   # right, right, right, then wrong from there on
+		_asked=$((_asked + 1))
+		[ "$_asked" = 1 ] && printf '%s %s\n' "$1" "$2" > "$STATE/first"
+		[ "$_asked" -le 3 ]
+	  }
+	  place >/dev/null 2>&1 </dev/null
+	  [ "$(cat "$STATE/first")" = "$_first $_q0" ] || exit 1   # opens on level 0, card one
+	  [ "$_asked" = 5 ] || exit 1                               # two misses stop it
+	  [ "$(cat "$PLACED")" = "$(printf '%s\n' "$1" "$2" "$3")" ] || exit 1
+	  level_is_passed "$1" && exit 1                            # placed is not passed
+	  : > "$PLACED"; ask() { return 1; }
+	  place >/dev/null 2>&1 </dev/null
+	  [ -s "$PLACED" ] && exit 1                                # a miss from the start places nothing
+	  exit 0 ) \
+		|| { echo "FAIL place: the climb opens on level 0 and places up to the last cleared" >&2; bad=$((bad+1)); }
+
 	# continue's confirm names a level before opening it, and a name that is
 	# not the level resume walks to is worse than no name at all. both must
 	# skip a beaten level and a placed one, and agree on the first survivor.
