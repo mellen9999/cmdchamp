@@ -185,7 +185,7 @@ norm() { spaced | uncat | spaced; }
 # its own pid namespace (bwrap) or its own uid (nobody: it can signal nothing
 # it did not start). UNSAFE_SIG=1 asks as if one of those were up.
 unsafe() {
-	awk -v lab="${Q_LAB:-}" -v pidns="$(case "${UNSAFE_SIG:-}${WALL_KIND:-}" in 1*|bwrap|nobody) echo 1 ;; esac)" '
+	{ awk -v depth="${UNSAFE_DEPTH:-0}" -v lab="${Q_LAB:-}" -v pidns="$(case "${UNSAFE_SIG:-}${WALL_KIND:-}" in 1*|bwrap|nobody) echo 1 ;; esac)" "$UNSAFE_PATHS"'
 		BEGIN {
 			split("rm mv cp ln chmod chown tee touch mkdir rmdir dd shred truncate", w, " ")
 			for (i in w) writer[w[i]] = 1
@@ -214,27 +214,16 @@ unsafe() {
 				for (i in s) sig[s[i]] = 1
 			}
 		}
-		# a path that LOOKS like it leaves the sandbox: absolute, home-relative,
-		# or a variable that expands to home. this is a text scan run before the
-		# answer executes, so it cannot see that run_answer sets HOME into the
-		# sandbox -- at run time $HOME and ~ both land inside it. so it is a fast,
-		# conservative "no" for a write that reads as an escape, not the
-		# containment itself: the wall is the privilege drop (fixtures / jail).
-		function esc(t) {
-			sub(/^["\047]/, "", t)
-			if (t ~ /^[\/~]/)           return 1
-			if (t ~ /^\$HOME(\/|"|$)/)  return 1
-			if (t ~ /^\$\{HOME\}/)      return 1
-			return 0
-		}
 		{
-			cmd = ""; n = split($0, t, /[ \t]+/)
+			cmd = ""; n = words($0, t)
 			for (i = 1; i <= n; i++) {
 				tok = t[i]
 				if (tok == "|" || tok == ";" || tok == "&&" || tok == "||") { cmd = ""; dev = 0; continue }
 				if (cmd == "") {
 					cmd = tok
 					if (banned[cmd])                    { print "y"; exit }
+					cd_start(cmd, t[i+1])
+					sede = seds = sedn = 0; sedq = ""
 					dev = (devtool[cmd] || cmd ~ /^mkfs/)
 					# umount only on a lab card, where the mount table belongs
 					# to the answer; a bare sync flushes the whole machine
@@ -252,13 +241,14 @@ unsafe() {
 					continue
 				}
 
+				if (cmd == "sed" && sed_script(tok)) continue
 				# a wrapped command becomes the command
 				if (wrapper[cmd]) { w2 = tok; sub(/^["\047]/, "", w2)
 				                    if (writer[w2] || banned[w2] || sig[w2] || devtool[w2] || w2 ~ /^mkfs/) { cmd = w2; dev = (devtool[w2] || w2 ~ /^mkfs/); if (banned[cmd]) { print "y"; exit } ; continue } }
 				# a disk tool is handed only paths inside the tree
 				if (dev && (esc(tok) || tok ~ /^\/dev/ || tok ~ /^(of|if)=\//)) { print "y"; exit }
 				# cd out of the tree, and everything after it is out too
-				if (cmd == "cd" && esc(tok))        { print "y"; exit }
+				if (cmd ~ /^(cd|pushd|popd)$/) { if (cd_tok(cmd, tok)) { print "y"; exit } ; continue }
 
 				# ip reads freely (addr, route, -o link); its mutating verbs
 				# reconfigure the live machine and must never run -- except on
@@ -278,10 +268,10 @@ unsafe() {
 
 				# an escaping path handed to something that writes
 				if (writer[cmd] && esc(tok))  { print "y"; exit }
-				if (tok ~ /(^|\/)\.\.(\/|$)/) { print "y"; exit }
+				if (climbs(tok))               { print "y"; exit }
 			}
 		}
-	' | grep -q y
+	' || echo y; } | grep -q y
 }
 
 # run ANSWER -- stdout+stderr of the answer, executed in a fresh sandbox.

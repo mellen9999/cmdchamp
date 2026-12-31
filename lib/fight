@@ -167,6 +167,13 @@ _fight_end() { MODE=learn; ED_DEADLINE=; ED_REPAINT=; _fight_unpin; }
 # the level has no fall: field (no tools level has one yet)
 boss_fall() { level_field "$1" fall | say; }
 
+# tree_depth DIR -- how many dirs below the tree root DIR is; 0 for the root
+# or for anything not under it, which only ever asks a .. to climb less
+tree_depth() {
+	case "$1" in "$SANDBOX"/*) ;; *) echo 0; return ;; esac
+	printf '%s\n' "${1#"$SANDBOX"}" | awk -F/ '{ for (i = 1; i <= NF; i++) if ($i != "" && $i != ".") n++ } END { print n + 0 }'
+}
+
 # fight_round ID -- 0 the boss fell, 1 it held, 2 you left
 fight_round() {
 	local id=$1 line rc left _cwd _was= _o Q_ROWS=6
@@ -225,7 +232,8 @@ fight_round() {
 			'?'|hint|help) _fight_log "  ${D}no hints in a fight.${N}"; continue ;;
 		esac
 		F_K=$((F_K + 1))
-		if printf '%s\n' "$line" | unsafe; then
+		# a .. is judged from where you stand: from ~/a/b, cd .. stays in
+		if printf '%s\n' "$line" | UNSAFE_DEPTH=$(tree_depth "$_cwd") unsafe; then
 			_fight_log "  ${R}that reaches outside the tree -- not run.${N}"
 			continue
 		fi
@@ -278,8 +286,12 @@ fight_check() {
 	F_LAST=""
 	fight_won && echo "FAIL $id: fight already fixed before anyone types -- the break breaks nothing"
 	F_LAST=""
+	# typed the way a player types it: through the fence, from where it stands
 	while IFS= read -r l; do
-		[ -n "$l" ] && F_LAST=$(fight_run "$l")
+		[ -n "$l" ] || continue
+		printf '%s\n' "$l" | UNSAFE_DEPTH=$(tree_depth "$(cat "$TMP/fight.cwd" 2>/dev/null)") unsafe \
+			&& echo "FAIL $id: fight's solve: line is refused as reaching outside the tree: $l"
+		F_LAST=$(fight_run "$l")
 	done <<-EOF
 	$F_SOLVE
 	EOF

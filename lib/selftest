@@ -340,6 +340,51 @@ selftest() {
 	printf '%s\n' 'unshare -r rm /etc/hosts' | ( WALL_KIND=bwrap; unsafe ) \
 		|| { echo "FAIL unsafe: a wrapped rm outside the tree would run" >&2; bad=$((bad+1)); }
 
+	# a fence that cannot run refuses: an awk that will not parse said
+	# nothing, and nothing read as "run it"
+	printf '%s\n' 'ls' | ( UNSAFE_PATHS='function {'; unsafe 2>/dev/null ) \
+		|| { echo "FAIL unsafe: a fence that does not parse lets the line run" >&2; bad=$((bad+1)); }
+
+	# a .. is judged from where the line stands (a fight's place in the tree):
+	# from four down, cd .. stays in and five climbs out. this fence used to
+	# refuse every .., and the first boss's own way out could not be typed
+	while IFS='	' read -r want d a; do
+		printf '%s\n' "$a" | ( WALL_KIND=none; UNSAFE_DEPTH=$d unsafe ); r=$?
+		[ "$want" = y ] && [ "$r" != 0 ] && { echo "FAIL unsafe: would run from depth $d: $a" >&2; bad=$((bad+1)); }
+		[ "$want" = n ] && [ "$r" = 0 ] && { echo "FAIL unsafe: refuses to run from depth $d: $a" >&2; bad=$((bad+1)); }
+	done <<-EOF
+	n	4	cd ..
+	n	4	cd ../../../../home/n00b
+	n	4	cd ../../../.. && ls home
+	n	4	ls ..|wc -l
+	n	4	rm -rf ..
+	n	0	cat a/../b
+	n	0	cd a/b/../..
+	y	4	cd ../../../../..
+	y	4	cd ..; cd ..; cd ..; cd ..; cd ..
+	y	4	cd ../..&&cd ../..&&cd ..
+	y	4	cd -;cd ..
+	y	4	(cd a); cat ../../../../../x
+	y	4	cd; cd ..
+	y	4	cd \$X/..
+	y	4	cd "../../../../.."
+	y	4	cd ../../../..;ls ..
+	y	4	cat ../../../../../../etc/passwd
+	y	4	pwd;rm /x
+	y	0	cd ..
+	y	0	ls ..
+	y	0	cd a; cd ..; cd ..
+	y	0	cd \.\.
+	n	0	sed -i -e 's/^port=.*/port=8080/' -e '/^debug=/d' server.conf
+	n	0	sed -i '/^box /d' known_hosts
+	n	0	sed -n '/a/p' f > out
+	y	0	sed -i 's/a/b/;s/x/y/' /etc/passwd
+	y	0	sed -i '/^box /d' /etc/hosts
+	y	0	sed -i -f s.sed /etc/x
+	y	0	echo 'x|y'; rm /x
+	y	0	echo "a;b" > /tmp/x
+	EOF
+
 	# the grader must build its own sandbox: it used to test a flag only this
 	# selftest ever set, so in play tier 2 never ran. a fresh process with no
 	# build behind it must accept an unlisted-but-correct answer.
