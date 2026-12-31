@@ -23,6 +23,68 @@ solve: dd if=disk.img of=a.tmp bs=1 count=510 2>/dev/null
 solve: dd if=disk.img of=b.tmp bs=1 skip=512 2>/dev/null
 solve: { cat a.tmp; printf '\125\252'; cat b.tmp; } > disk.new && mv disk.new disk.img && rm a.tmp b.tmp
 clock: 270
+round: du -sh
+fight: Phantom won't say what eats the disk. ``sizes.txt`` must list each folder
+fight: directly under ``store`` with its whole size in human units (like ``684K``),
+fight: biggest first, one line per folder and nothing nested.
+break: mkdir -p store/big/sub store/mid store/small
+break: head -c 400000 /dev/zero > store/big/a.bin; head -c 300000 /dev/zero > store/big/sub/b.bin
+break: head -c 300000 /dev/zero > store/mid/m.bin; head -c 20000 /dev/zero > store/small/s.bin
+fixed: prints:awk '{printf "%s,", $2}' sizes.txt:store/big,store/mid,store/small,
+fixed: match:sizes.txt:^[0-9.]+[KMG][[:space:]]+store/big$
+fixed: match:sizes.txt:^[0-9.]+[KMG][[:space:]]+store/mid$
+fixed: match:sizes.txt:^[0-9.]+[KMG][[:space:]]+store/small$
+fixed: lacks:sizes.txt:store/big/
+solve: du -sh store/* | sort -rn > sizes.txt
+clock: 170
+round: mkfs.ext4 -F -L -m
+fight: Phantom stripped ``disk.img`` bare. It is only a file, so no root is needed:
+fight: give it an ext4 filesystem labelled ``vault``, with no blocks held back for
+fight: root, and leave ``disk.img`` the size it is.
+break: truncate -s 8M disk.img
+fixed: size:disk.img:8388608
+fixed: prints:dumpe2fs -h disk.img 2>/dev/null | awk '/^Filesystem volume name/ {print $4}':vault
+fixed: prints:dumpe2fs -h disk.img 2>/dev/null | awk '/^Reserved block count/ {print $4}':0
+solve: mkfs.ext4 -q -F -L vault -m 0 disk.img
+clock: 150
+round: mkfs.vfat -n
+fight: Phantom blanked two sticks. Both ``stick.img`` and ``card.img`` must be fat
+fight: filesystems; ``stick.img`` carries the volume label ``BACKUP`` and ``card.img``
+fight: keeps whatever name the maker gives it. Neither file changes size.
+break: truncate -s 2M stick.img; truncate -s 2M card.img
+fixed: size:stick.img:2097152
+fixed: size:card.img:2097152
+fixed: prints:head -c 128 stick.img | strings | grep -o BACKUP:BACKUP
+fixed: prints:head -c 128 stick.img | strings | grep -o FAT | head -1:FAT
+fixed: prints:head -c 128 card.img | strings | grep -o FAT | head -1:FAT
+fixed: prints:head -c 128 card.img | strings | grep -o BACKUP | wc -l | tr -d ' ':0
+solve: mkfs.vfat -n BACKUP stick.img
+solve: mkfs.vfat card.img
+clock: 150
+round: du -c -d
+fight: Phantom buried junk in nested folders. ``report.txt`` must list each folder
+fight: directly under ``store`` with its size, one level deep and no deeper, and end
+fight: on a ``total`` line for the lot.
+break: mkdir -p store/a/x/y store/b/z store/c
+break: head -c 90000 /dev/zero > store/a/x/y/deep.bin; head -c 30000 /dev/zero > store/b/z/w.bin; head -c 10000 /dev/zero > store/c/c.bin
+fixed: match:report.txt:^[0-9]+[[:space:]]+store/a$
+fixed: match:report.txt:^[0-9]+[[:space:]]+store/b$
+fixed: match:report.txt:^[0-9]+[[:space:]]+store/c$
+fixed: lacks:report.txt:store/[abc]/
+fixed: prints:tail -n 1 report.txt | awk '{print $2}':total
+solve: du -c -d 1 store > report.txt
+clock: 180
+round: du -a
+fight: Phantom hid one huge file somewhere under ``store``. Put its path in
+fight: ``big.txt``, alone on the line: the biggest single file, not a folder that
+fight: merely holds it.
+break: mkdir -p store/x/y store/z/q/w
+break: head -c 500000 /dev/zero > store/x/y/huge.bin; head -c 100000 /dev/zero > store/x/mid.bin
+break: head -c 300000 /dev/zero > store/z/other.bin; head -c 50000 /dev/zero > store/z/q/w/small.bin
+fixed: match:big.txt:^store/x/y/huge\.bin$
+fixed: prints:wc -l < big.txt | tr -d ' ':1
+solve: du -a store | sort -rn | while read s p; do [ -f "$p" ] && echo "$p" && break; done > big.txt
+clock: 180
 brief: A disk is a blank notebook; a filesystem is the ruled pages and index you
 brief: write onto it; mounting opens it at a folder so its files show up there.
 brief: Every /dev name here is an example -- yours is likely /dev/sda or

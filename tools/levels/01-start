@@ -31,6 +31,49 @@ break: printf 'name=lab\ntarget=127.0.0.1\nports=22,80\n' > ../.fw-want
 fixed: same:scan.cfg:../.fw-want
 solve: sed -i 's/^target=.*/target=127.0.0.1/' scan.cfg
 clock: 60
+round: tmux ls
+fight: Tripwire says every session is gone. Ask tmux what sessions it has, and
+fight: keep its exact answer, whatever it is, in ``sessions.txt``.
+break: printf 'no sessions up\n' > sessions.txt
+fixed: match:sessions.txt:no server running|error connecting|no sessions
+fixed: lacks:sessions.txt:no sessions up
+solve: tmux ls > sessions.txt 2>&1
+round: 127.0.0.1
+fight: Tripwire pointed every line of ``targets.txt`` at a stranger. Aim each one
+fight: at this machine's own address instead, and keep every port as it was.
+break: printf '203.0.113.9:22\n198.51.100.4:80\n192.0.2.7:443\n' > targets.txt
+break: printf '127.0.0.1:22\n127.0.0.1:80\n127.0.0.1:443\n' > ../.fw-want
+fixed: same:targets.txt:../.fw-want
+solve: sed -i 's/^[0-9.]*:/127.0.0.1:/' targets.txt
+round: command -v
+fight: Tripwire will not say which tools are really here. ``want.txt`` names some,
+fight: one per line. Write the ones installed into ``found.txt`` and the ones not
+fight: into ``missing.txt``, one name a line, nothing else in either.
+break: printf 'ls\nnosuch-scanner\nsh\nghost-probe\ncat\n' > want.txt
+fixed: match:found.txt:^ls$
+fixed: match:found.txt:^sh$
+fixed: match:found.txt:^cat$
+fixed: lacks:found.txt:nosuch|ghost|/
+fixed: match:missing.txt:^nosuch-scanner$
+fixed: match:missing.txt:^ghost-probe$
+fixed: lacks:missing.txt:^(ls|sh|cat)$
+solve: while read -r t; do if [ -n "$(command -v "$t")" ]; then echo "$t" >> found.txt; else echo "$t" >> missing.txt; fi; done < want.txt
+round: tmux list-sessions
+fight: Tripwire swears a ``tmux`` session is still up. Check: if tmux lists none,
+fight: write ``down`` into ``state.txt``, and keep tmux's own complaint in
+fight: ``err.txt``. Nothing else lands in either file.
+break: printf 'up\n' > state.txt
+fixed: match:state.txt:^down$
+fixed: lacks:state.txt:up
+fixed: match:err.txt:no server running|error connecting
+solve: tmux list-sessions 2> err.txt || echo down > state.txt
+round: localhost
+fight: Tripwire pointed ``hosts.cfg`` at strangers. Make every ``host=`` line aim
+fight: at this machine, spelled by name rather than by number; keep ``port=``.
+break: printf 'host=203.0.113.9\nport=22\nhost=198.51.100.4\nport=80\n' > hosts.cfg
+break: printf 'host=localhost\nport=22\nhost=localhost\nport=80\n' > ../.fw-want
+fixed: same:hosts.cfg:../.fw-want
+solve: sed -i 's/^host=.*/host=localhost/' hosts.cfg
 ---
 setup: you are about to point a tool at something -- the one address that is always safe, because it means you
 q: {the one safe address to aim every tool at, in this school|what address means "only this machine"|the loopback address the school uses for every target}

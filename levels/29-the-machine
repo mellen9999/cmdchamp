@@ -33,6 +33,60 @@ fixed: match:status.sh:uname|osrelease
 solve: printf '#!/bin/sh\necho "host: $(hostname)"\necho "kernel: $(uname -r)"\necho "cpus: $(grep -c ^processor /proc/cpuinfo)"\necho "year: $(date +%%Y)"\necho "tty: $(tty 2>&1)"\n' > status.sh
 solve: sh status.sh > status.txt
 clock: 150
+round: script -a -c -t
+fight: Spectrum wiped the trail in ``audit.log``: its ``old entry`` line must stay.
+fight: Record one fresh run of ``sh check.sh`` onto the END of it as a real
+fight: terminal recording, with the pace in ``pace``, and no banner on screen.
+break: printf 'old entry\n' > audit.log
+break: printf 'echo checked ok\n' > check.sh
+fixed: match:audit.log:^old entry
+fixed: match:audit.log:checked ok[[:cntrl:]]$
+fixed: match:pace:^[0-9.]+ [0-9]+$
+fixed: omits:^Script (started|done)
+solve: script -q -a -c 'sh check.sh' -tpace audit.log
+clock: 120
+round: date -r -I
+fight: Spectrum scrubbed the dates off ``a.tar`` and ``b.tar``. Write ``when.txt``,
+fight: one line each, the file name then the day it was last changed as
+fight: ``YYYY-MM-DD`` -- read from the files, not from the clock.
+break: touch -t 202003140000 a.tar; touch -t 202111020000 b.tar
+break: printf 'a.tar 1970-01-01\nb.tar 1970-01-01\n' > when.txt
+fixed: match:when.txt:^a\.tar 2020-03-14$
+fixed: match:when.txt:^b\.tar 2021-11-02$
+fixed: exists:a.tar
+fixed: exists:b.tar
+solve: for f in a.tar b.tar; do echo "$f $(date -r $f -I)"; done > when.txt
+clock: 120
+round: date -u -d +%s
+fight: Spectrum lost the cut-off times. Write ``cutoff.txt``: ``start`` and ``end``
+fight: lines, each with a unix time (seconds since the epoch, numbers only) for
+fight: midnight UTC on ``2024-03-01`` and on ``2024-03-08``. Not the clock's now.
+break: printf 'start 0\nend 0\n' > cutoff.txt
+fixed: match:cutoff.txt:^start 1709251200$
+fixed: match:cutoff.txt:^end 1709856000$
+solve: echo "start $(date -u -d 2024-03-01 +%s)" > cutoff.txt
+solve: echo "end $(date -u -d 2024-03-08 +%s)" >> cutoff.txt
+clock: 120
+round: /proc/meminfo /proc/mounts /proc/uptime
+fight: Spectrum emptied ``snap.txt``. It needs three lines as this machine says
+fight: them right now, straight from the kernel: ``mem`` and the MemTotal number,
+fight: ``mounts`` and how many mounts there are, ``up`` and whole seconds up.
+break: : > snap.txt
+fixed: prints:grep -c "^mem $(awk '/^MemTotal/ {print $2}' /proc/meminfo)$" snap.txt:1
+fixed: prints:grep -c "^mounts $(wc -l < /proc/mounts | tr -d ' ')$" snap.txt:1
+fixed: match:snap.txt:^up [0-9]+$
+solve: echo "mem $(awk '/^MemTotal/ {print $2}' /proc/meminfo)" > snap.txt
+solve: echo "mounts $(wc -l < /proc/mounts | tr -d ' ')" >> snap.txt
+solve: echo "up $(cut -d. -f1 /proc/uptime)" >> snap.txt
+clock: 120
+round: uname -m uname -a
+fight: Spectrum garbled ``inv.txt``. It must hold exactly two lines: ``arch`` and
+fight: this machine's hardware architecture, then ``sys`` and the whole one-line
+fight: summary `uname` gives about it. Nothing else in the file.
+break: printf 'arch i386\nsys stale\nextra junk\n' > inv.txt
+fixed: prints:[ "$(sed -n 1p inv.txt)" = "arch $(uname -m)" ] && [ "$(sed -n 2p inv.txt)" = "sys $(uname -a)" ] && [ "$(wc -l < inv.txt | tr -d ' ')" = 2 ] && echo ok:ok
+solve: { echo "arch $(uname -m)"; echo "sys $(uname -a)"; } > inv.txt
+clock: 90
 ---
 q: {unfamiliar machine -- get everything `uname` knows, in one line|dump every field `uname` knows about, on one line|report the full `uname` summary in a single line}
 a: uname -a

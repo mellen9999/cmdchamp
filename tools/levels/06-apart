@@ -18,6 +18,47 @@ solve: sed -i 's/")/");/' hello.c
 solve: cc hello.c -o hello.out
 solve: ./hello.out > run.txt
 clock: 120
+round: binwalk
+fight: Opcode hid a payload inside ``mystery.bin`` and will not say where. Scan it
+fight: and write the byte offset it reports, decimal, alone, into ``offset.txt``.
+break: printf 'plain header padding, nothing to see here' > mystery.bin
+break: printf 'a hidden payload' | gzip >> mystery.bin
+fixed: match:offset.txt:^41$
+solve: binwalk mystery.bin | awk '/gzip/ { print $1 }' > offset.txt
+round: binwalk -e
+fight: Opcode packed a payload inside ``mystery.bin``. Carve out every piece it
+fight: finds, then copy whatever got unpacked, byte for byte, into ``found.txt``.
+break: printf 'plain header padding, nothing to see here' > mystery.bin
+break: printf 'a hidden payload' | gzip >> mystery.bin
+fixed: match:found.txt:^a hidden payload$
+solve: binwalk -e mystery.bin >/dev/null 2>&1; cp extractions/mystery.bin.extracted/29/decompressed.bin found.txt
+round: radare2 -qc iI
+fight: Opcode stripped every label off ``riddle`` -- no extension, no name to go
+fight: on. Find out what kind of binary it really is, without running it, and
+fight: write just that word into ``kind.txt``.
+break: cp /bin/true riddle
+fixed: match:kind.txt:[Ee][Ll][Ff]
+solve: radare2 -qc iI riddle | awk '/^class/ { print $2 }' > kind.txt
+round: cc -o
+fight: Opcode broke ``trap.c`` in two places and booby-trapped it: running the
+fight: built program deletes ``ledger.txt``. Fix the source and build it into
+fight: ``trap.out`` -- but never run it. ``ledger.txt`` must still be there after.
+break: printf '#include <stdio.h>\n#include <stdlib.h>\nint main(void) { remove("ledger.txt")\n  printf("sprung\\n")\n  return 0; }\n' > trap.c
+break: printf 'keep me\n' > ledger.txt
+fixed: exists:trap.out
+fixed: exists:ledger.txt
+fixed: match:ledger.txt:^keep me$
+solve: sed -i 's/^\(.*ledger\.txt")\)$/\1;/; s/^\(  printf.*)\)$/\1;/' trap.c
+solve: cc trap.c -o trap.out
+round: binwalk -e radare2 -qc iI
+fight: Opcode buried a second program inside ``bundle.bin``, no label on it
+fight: either. Carve it out, find out what kind of binary it turned out to be,
+fight: and write just that word into ``kind.txt``.
+break: printf 'junk junk junk' > bundle.bin
+break: cp /bin/true inner.tmp; gzip -c inner.tmp >> bundle.bin; rm -f inner.tmp
+fixed: match:kind.txt:[Ee][Ll][Ff]
+solve: binwalk -e bundle.bin >/dev/null 2>&1
+solve: radare2 -qc iI extractions/bundle.bin.extracted/E/decompressed.bin | awk '/^class/ { print $2 }' > kind.txt
 ---
 setup: firmware you pulled off a device often has more than one file glued inside it
 q: {take a first pass at|run an initial check on|look closely at} ``mystery.bin`` for what is packed inside it, with `binwalk`

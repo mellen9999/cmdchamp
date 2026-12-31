@@ -17,6 +17,71 @@ fixed: prints:sh netinfo.sh 10.200.3.4/16:10.200.0.0 65536
 solve: printf '{ ip = (($1*256+$2)*256+$3)*256+$4; n = 2^(32-$5); v = int(ip/n)*n\nprintf "%%d.%%d.%%d.%%d %%d\\n", int(v/16777216), int(v/65536)%%256, int(v/256)%%256, v%%256, n }\n' > calc.awk
 solve: printf '#!/bin/sh\necho "$1" | awk -F "[./]" -f calc.awk\n' > netinfo.sh
 clock: 240
+round: -4 -o
+fight: Netcat's ``report.sh`` lists this machine for the morning report, and
+fight: drowns it: ``ip addr`` prints ipv6 too, several lines to an interface, and
+fight: ``ip link`` prints whole blocks. It must print the ipv4 addresses only,
+fight: one per line, then just the interface names, one per line.
+break: printf '#!/bin/sh\nip addr\nip link\n' > report.sh
+fixed: match:report.sh:^ip .*-[a-z0-9]*4[a-z0-9]* .*addr
+fixed: match:report.sh:^ip .*-[a-z0-9]*o[a-z0-9]* .*addr
+fixed: match:report.sh:^ip .*-[a-z0-9]*o[a-z0-9]* .*link .*\| *(cut|awk)
+fixed: lacks:report.sh:^ip (addr|link)$
+solve: printf '#!/bin/sh\nip -4 -o addr\nip -o link | cut -d: -f2\n' > report.sh
+clock: 120
+round: set up add dev default via
+fight: Netcat's ``netup.sh`` was meant to bring ``eth1`` online and does the
+fight: opposite. Make it bring ``eth1`` up, give it ``192.168.7.5`` with a 24 bit
+fight: netmask, and send everything else out through the gateway ``192.168.7.1``.
+break: printf '#!/bin/sh\nip link set eth1 down\n' > netup.sh
+fixed: match:netup.sh:^ip link set (dev )?eth1 up$
+fixed: lacks:netup.sh:eth1 down
+fixed: match:netup.sh:^ip (-[a-z0-9]+ )*(a|addr|address) add 192\.168\.7\.5/24 dev eth1$
+fixed: match:netup.sh:^ip (-[a-z0-9]+ )*(r|route) add default via 192\.168\.7\.1( dev eth1)?$
+fixed: match:netup.sh:^#!/bin/sh$
+solve: printf '#!/bin/sh\nip link set eth1 up\nip addr add 192.168.7.5/24 dev eth1\nip route add default via 192.168.7.1\n' > netup.sh
+clock: 150
+round: lladdr nud
+fight: ``pin.sh`` must pin the gateway ``192.168.7.1`` to the mac
+fight: ``aa:bb:cc:dd:ee:01`` on ``eth1`` so the entry stays until someone removes
+fight: it, then show only the neighbours seen through ``eth1``.
+break: printf '#!/bin/sh\nip neigh show\n' > pin.sh
+fixed: match:pin.sh:^ip neigh (add|replace|change) 192\.168\.7\.1 .*lladdr aa:bb:cc:dd:ee:01
+fixed: match:pin.sh:^ip neigh (add|replace|change) 192\.168\.7\.1 .*nud permanent
+fixed: match:pin.sh:^ip neigh (add|replace|change) 192\.168\.7\.1 .*dev eth1
+fixed: match:pin.sh:^ip neigh (show|list) dev eth1$
+fixed: lacks:pin.sh:^ip neigh (show|list)$
+solve: printf '#!/bin/sh\nip neigh add 192.168.7.1 lladdr aa:bb:cc:dd:ee:01 dev eth1 nud permanent\nip neigh show dev eth1\n' > pin.sh
+clock: 120
+round: 256- -2 awk
+fight: Netcat's ``mask.sh PREFIX`` should print the netmask and the usable host
+fight: count for a prefix from /25 to /30, as ``MASK HOSTS``: ``26`` is
+fight: ``255.255.255.192 62`` (network and broadcast are not hosts). Right now it
+fight: prints the /24 answer for everything.
+break: printf '#!/bin/sh\necho 255.255.255.0 254\n' > mask.sh
+fixed: prints:sh mask.sh 26:255.255.255.192 62
+fixed: prints:sh mask.sh 25:255.255.255.128 126
+fixed: prints:sh mask.sh 27:255.255.255.224 30
+fixed: prints:sh mask.sh 28:255.255.255.240 14
+fixed: prints:sh mask.sh 29:255.255.255.248 6
+fixed: prints:sh mask.sh 30:255.255.255.252 2
+solve: printf '{ b = 2^(32-$1); printf "255.255.255.%%d %%d\\n", 256-b, b-2 }\n' > mask.awk
+solve: printf '#!/bin/sh\necho "$1" | awk -f mask.awk\n' > mask.sh
+clock: 120
+round: del -n show default
+fight: ``down.sh`` should undo the setup of ``eth1`` and it repeats it: take the
+fight: address ``192.168.7.5/24`` off ``eth1``, remove the default route, show the
+fight: routing table the old way with no dns lookups, then print only the default
+fight: route, to prove it is gone.
+break: printf '#!/bin/sh\nip addr add 192.168.7.5/24 dev eth1\nip route add default via 192.168.7.1\nroute\n' > down.sh
+fixed: match:down.sh:^ip (-[a-z0-9]+ )*(a|addr|address) (del|delete) 192\.168\.7\.5/24 dev eth1$
+fixed: match:down.sh:^ip (-[a-z0-9]+ )*(r|route) (del|delete) default( via 192\.168\.7\.1)?( dev eth1)?$
+fixed: match:down.sh:^route -n$
+fixed: match:down.sh:^ip (-[a-z0-9]+ )*(r|route) (show|list) default$
+fixed: lacks:down.sh: add 
+fixed: lacks:down.sh:^route *$
+solve: printf '#!/bin/sh\nip addr del 192.168.7.5/24 dev eth1\nip route del default\nroute -n\nip route show default\n' > down.sh
+clock: 150
 brief: An interface is a way onto a network. `ip` is the modern tool for all of
 brief: it -- addresses, links, routes, neighbours -- and `ifconfig` and `route` are
 brief: the older ones you will still meet on machines that have not moved on.

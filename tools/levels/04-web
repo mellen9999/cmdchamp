@@ -18,6 +18,52 @@ break: printf 'admin\nbackup\nsecret\nlogin\nhello\ndemo\n' > words.txt
 fixed: match:found.txt:you found the hidden page
 solve: for w in $(cat words.txt); do curl -sf http://127.0.0.1:8000/$w; done > found.txt
 clock: 120
+round: httpx -sc -title
+fight: Crawler took down the sign at the practice site, ``http://127.0.0.1:8000``.
+fight: Ask it two things at once -- what status code it answers with, and what
+fight: its page title says -- and save both answers into ``probe.txt``.
+break: printf 'old\n' > probe.txt
+fixed: match:probe.txt:200
+fixed: match:probe.txt:practice site
+fixed: lacks:probe.txt:^old$
+solve: httpx -u http://127.0.0.1:8000 -sc -title -silent -nc > probe.txt
+round: gobuster dir -w -o
+fight: Crawler hid pages on ``http://127.0.0.1:8000``. ``names.lst`` holds guesses.
+fight: Keep every hit, with its status, in ``hits.txt`` -- the guesses that lead
+fight: nowhere stay out of it.
+break: printf 'private\nsecret\nstaging\nindex.html\n' > names.lst
+fixed: match:hits.txt:secret
+fixed: match:hits.txt:index\.html
+fixed: lacks:hits.txt:private|staging
+fixed: match:hits.txt:200
+solve: gobuster dir -u http://127.0.0.1:8000 -w names.lst -q -o hits.txt
+round: ffuf FUZZ -mc
+fight: Crawler hid pages on ``http://127.0.0.1:8000``. ``guess.lst`` holds guesses.
+fight: Save just the names that really answer 200, one per line and nothing
+fight: more, into ``hits.txt``.
+break: mkdir -p .config/ffuf
+break: printf 'vault\nsecret\nbackup\nindex.html\n' > guess.lst
+fixed: match:hits.txt:^secret$
+fixed: match:hits.txt:^index\.html$
+fixed: lacks:hits.txt:vault|backup
+solve: ffuf -u http://127.0.0.1:8000/FUZZ -w guess.lst -mc 200 -s > hits.txt
+round: nmap -sT -p
+fight: Crawler left doors ajar around the practice site on ``127.0.0.1``. Check
+fight: ports 7998 to 8003 there without special privileges, and keep only the
+fight: lines about open ports in ``open.txt``.
+break: printf 'stale\n' > open.txt
+fixed: match:open.txt:^8000/tcp +open
+fixed: lacks:open.txt:closed|stale|799[89]|800[1-3]
+solve: nmap -sT -p 7998-8003 127.0.0.1 | grep open > open.txt
+round: httpx -sc -server
+fight: Crawler says some pages on ``http://127.0.0.1:8000`` are gone. ``paths.txt``
+fight: names three. For each, write its address, status code and the web server
+fight: software behind it, one line a page, into ``report.txt``.
+break: printf 'secret\nnowhere\nindex.html\n' > paths.txt
+fixed: match:report.txt:secret.*200.*[Pp]ython
+fixed: match:report.txt:nowhere.*404.*[Pp]ython
+fixed: match:report.txt:index\.html.*200.*[Pp]ython
+solve: for p in $(cat paths.txt); do httpx -u http://127.0.0.1:8000/$p -sc -server -silent -nc; done > report.txt
 ---
 setup: before you dig into a site, a quick status code tells you if it's even worth looking at
 q: probe @weburl@ and {show its status code|report what status code it returns|find out what status code comes back}, with `httpx`

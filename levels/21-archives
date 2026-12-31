@@ -49,6 +49,84 @@ solve: rm -rf site/run.sh site/README site/lib
 solve: tar xjf site-backup.tar.bz2 site/config.ini
 solve: tar tzf release.tgz | sort > release.list
 clock: 240
+round: --strip-components
+fight: Clobber wrapped ``lib.tgz`` and ``docs.tgz`` each in a folder of its own.
+fight: Put their files straight into ``app/lib`` and ``app/docs``, with no
+fight: ``lib-2.4`` or ``docs-2.4`` folder anywhere, and ``app/local.cfg`` left be.
+break: mkdir -p pkg/lib-2.4/inc pkg/docs-2.4 app
+break: echo main > pkg/lib-2.4/main.c; echo api > pkg/lib-2.4/inc/api.h; echo guide > pkg/docs-2.4/guide.txt
+break: ( cd pkg && tar czf ../lib.tgz lib-2.4 && tar czf ../docs.tgz docs-2.4 )
+break: rm -rf pkg; echo keep > app/local.cfg
+fixed: match:app/lib/main.c:^main$
+fixed: match:app/lib/inc/api.h:^api$
+fixed: match:app/docs/guide.txt:^guide$
+fixed: match:app/local.cfg:^keep$
+fixed: prints:find . -name lib-2.4 -o -name docs-2.4:
+fixed: exists:lib.tgz
+fixed: exists:docs.tgz
+solve: mkdir app/lib app/docs
+solve: tar xzf lib.tgz -C app/lib --strip-components 1
+solve: tar xzf docs.tgz -C app/docs --strip-components 1
+clock: 150
+round: --exclude
+fight: Clobber is shipping ``proj``. Pack it into ``ship.tgz`` (gzip) with every
+fight: ``.log`` and ``.tmp`` file and the whole ``.cache`` folder left out, at any
+fight: depth. ``ship.list`` names what went in: files only, sorted, one per line.
+break: mkdir -p proj/src/deep proj/.cache/x
+break: echo main > proj/src/main.c; echo deep > proj/src/deep/lib.c; echo readme > proj/README
+break: echo noise > proj/run.log; echo noise > proj/src/debug.log; echo noise > proj/src/deep/scratch.tmp
+break: echo noise > proj/.cache/x/blob
+fixed: gz:ship.tgz
+fixed: prints:tar tzf ship.tgz | grep -v '/$' | sort | tr '\n' ',':proj/README,proj/src/deep/lib.c,proj/src/main.c,
+fixed: prints:cat ship.list | tr '\n' ',':proj/README,proj/src/deep/lib.c,proj/src/main.c,
+fixed: exists:proj/run.log
+fixed: exists:proj/src/deep/scratch.tmp
+fixed: exists:proj/.cache/x/blob
+solve: tar czf ship.tgz --exclude '*.log' --exclude '*.tmp' --exclude .cache proj
+solve: tar tzf ship.tgz | grep -v '/$' | sort > ship.list
+clock: 150
+round: -O
+fight: Clobber sealed the live config inside ``bundle.tgz``, and nothing may be
+fight: unpacked onto disk. ``port.txt`` gets just the ``port=`` line of
+fight: ``conf/app.conf`` from it; ``motd.txt`` gets a copy of ``conf/motd``.
+break: mkdir -p pk/conf; printf 'name=prod\nport=8443\ndebug=off\n' > pk/conf/app.conf; echo 'welcome home' > pk/conf/motd
+break: ( cd pk && tar czf ../bundle.tgz conf ); rm -rf pk
+fixed: match:port.txt:^port=8443$
+fixed: lacks:port.txt:^(name|debug)=
+fixed: match:motd.txt:^welcome home$
+fixed: gone:conf
+fixed: exists:bundle.tgz
+solve: tar xzf bundle.tgz -O conf/app.conf | grep '^port=' > port.txt
+solve: tar xzf bundle.tgz -O conf/motd > motd.txt
+clock: 120
+round: -kf bzip2 -1 -c
+fight: Clobber left a stale ``cron.log.gz`` beside ``cron.log``: recompress so it
+fight: holds today's ``cron.log``, which stays. And make ``db.dump.bz2`` a bzip2
+fight: copy of ``db.dump`` at its lightest memory level; ``db.dump`` stays too.
+break: echo yesterday > cron.log; gzip -c cron.log > cron.log.gz; echo today > cron.log
+break: printf 'line 1\nline 2\nline 3\n' > db.dump
+fixed: gz:cron.log.gz
+fixed: prints:zcat cron.log.gz:today
+fixed: match:cron.log:^today$
+fixed: bz:db.dump.bz2
+fixed: match:db.dump.bz2:^BZh1
+fixed: match:db.dump:^line 3$
+solve: gzip -kf cron.log
+solve: bzip2 -1 -c db.dump > db.dump.bz2
+clock: 150
+round: -o -d zip -r
+fight: ``archive.zip`` holds a fresh ``hello.txt``; ``site/hello.txt`` is the stale
+fight: one. Put the fresh one over it, not here. Then ``site.zip`` must pack all
+fight: of ``site``, ``site/sub`` and what is in it included.
+break: mkdir -p site/sub; echo stale > site/hello.txt; echo deep > site/sub/deep.txt
+fixed: match:site/hello.txt:^hello from the archive$
+fixed: gone:hello.txt
+fixed: exists:site/sub/deep.txt
+fixed: prints:unzip -p site.zip site/sub/deep.txt:deep
+fixed: prints:unzip -p site.zip site/hello.txt:hello from the archive
+solve: unzip -o archive.zip -d site
+solve: zip -r site.zip site
+clock: 120
 ---
 setup: you just downloaded @archive@ and don't trust it yet
 q: %list% @archive@'s contents with `tar`, not extracting

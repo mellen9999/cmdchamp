@@ -21,6 +21,69 @@ solve: dd if=blob.bin of=payload.tmp bs=1 skip=4 count=60 2>/dev/null
 solve: printf 'CMDC' | cat - payload.tmp > new.bin && mv new.bin blob.bin && rm payload.tmp
 solve: find . -name '*secret*' -type f -delete
 clock: 240
+round: dd seek= conv=notrunc
+fight: Void flipped two things inside ``config.bin``, a 32-byte record. Make the
+fight: ``mode`` digit a ``1`` and the ``crc`` pair ``cd``, in place: the file stays
+fight: 32 bytes and every other byte of it is untouched.
+break: printf 'ver=1;mode=0;speed=9;crc=ab;pad.' > config.bin
+fixed: size:config.bin:32
+fixed: prints:cat config.bin:ver=1;mode=1;speed=9;crc=cd;pad.
+solve: printf 1 | dd of=config.bin bs=1 seek=11 count=1 conv=notrunc 2>/dev/null
+solve: printf cd | dd of=config.bin bs=1 seek=25 count=2 conv=notrunc 2>/dev/null
+clock: 180
+round: split -b
+fight: Void glued ``dump.txt`` into one 250-byte slab. Cut it into pieces no bigger
+fight: than 100 bytes, named the way ``split`` names them, in order, ``dump.txt``
+fight: itself left whole -- and ``count.txt`` says how many pieces there are.
+break: head -c 250 /dev/zero | tr '\0' 'v' > dump.txt
+fixed: size:xaa:100
+fixed: size:xab:100
+fixed: size:xac:50
+fixed: gone:xad
+fixed: prints:cat xaa xab xac | cmp - dump.txt && echo ok:ok
+fixed: match:count.txt:^3$
+fixed: size:dump.txt:250
+solve: split -b 100 dump.txt
+solve: ls x?? | wc -l | tr -d ' ' > count.txt
+clock: 180
+round: shred -z -u
+fight: Void will read what you delete. ``key.bin`` must stay as a file, but with
+fight: nothing of the key left in it: every byte zero. ``old.key`` is overwritten
+fight: first and then removed. ``keep.key`` is left exactly alone.
+break: head -c 64 /dev/urandom > key.bin; echo secret > old.key; echo fine > keep.key
+fixed: zeros:key.bin
+fixed: gone:old.key
+fixed: match:keep.key:^fine$
+solve: shred -z key.bin
+solve: shred -u old.key
+clock: 150
+round: truncate -s
+fight: Void got the sizes wrong. ``swap.img`` must exist as exactly 1M of zeros.
+fight: ``notes.txt`` is far too long: keep only its first 20 bytes. ``pad.bin`` must
+fight: grow to 4096 bytes, its first ten bytes kept and the rest all zero.
+break: printf 'abcdefghijklmnopqrstuvwxyz0123456789\n' > notes.txt; printf '0123456789' > pad.bin
+fixed: size:swap.img:1048576
+fixed: zeros:swap.img
+fixed: prints:cat notes.txt:abcdefghijklmnopqrst
+fixed: size:notes.txt:20
+fixed: size:pad.bin:4096
+fixed: prints:head -c 10 pad.bin:0123456789
+fixed: prints:tail -c +11 pad.bin | tr -d '\000' | wc -c | tr -d ' ':0
+solve: truncate -s 1M swap.img
+solve: truncate -s 20 notes.txt
+solve: truncate -s 4096 pad.bin
+clock: 180
+round: od -A -t -j -N
+fight: Void packed ``rec.bin`` with fixed fields and told nobody. The four bytes at
+fight: offset 12 go in ``id.txt`` and the four bytes at offset 20 in ``tail.txt``,
+fight: each as eight lowercase hex digits on one line, no spaces.
+break: printf 'RECORD-V1.0.\336\255\276\357wxyz\312\376\272\276' > rec.bin
+fixed: size:rec.bin:24
+fixed: match:id.txt:^deadbeef$
+fixed: match:tail.txt:^cafebabe$
+solve: od -A n -t x1 -j 12 -N 4 rec.bin | tr -d ' \n' > id.txt
+solve: od -A n -t x1 -j 20 -N 4 rec.bin | tr -d ' \n' > tail.txt
+clock: 180
 syntax: /dev/zero, /dev/urandom
 brief: Text tools stop at the first byte that is not text. `hexdump` and `od` show
 brief: what is really there. `dd` moves raw blocks with no interpretation, so it can

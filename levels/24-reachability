@@ -23,6 +23,72 @@ fixed: prints:sh why.sh t4:dns
 fixed: prints:sh why.sh t5:ok
 solve: printf '#!/bin/sh\ncd "$1" || exit 2\ngrep -q "state UP" link || { echo link; exit; }\ngrep -q inet addr || { echo addr; exit; }\ngrep -q "^default" route || { echo route; exit; }\ngrep -q nameserver dns || { echo dns; exit; }\necho ok\n' > why.sh
 clock: 210
+round: -c -w -q
+fight: Portbreaker's ``probe.sh`` pings forever and never comes back. Line 1 must
+fight: send exactly three pings to ``10.0.0.1``. Line 2 must give up on the dead
+fight: ``10.0.0.9`` after 4 seconds, whatever happens. Line 3 sends three pings
+fight: to ``10.0.0.2`` and prints only the summary.
+break: printf '#!/bin/sh\nping 10.0.0.1\nping 10.0.0.9\nping 10.0.0.2\n' > probe.sh
+fixed: match:probe.sh:^ping( -[a-zA-Z] ?[0-9.]+| -[a-zA-Z])* -c ?3( -[a-zA-Z] ?[0-9.]+| -[a-zA-Z])* 10\.0\.0\.1$
+fixed: match:probe.sh:^ping( -[a-zA-Z] ?[0-9.]+| -[a-zA-Z])* -w ?4( -[a-zA-Z] ?[0-9.]+| -[a-zA-Z])* 10\.0\.0\.9$
+fixed: match:probe.sh:^ping( -[a-zA-Z] ?[0-9.]+| -[a-zA-Z])* -c ?3( -[a-zA-Z] ?[0-9.]+| -[a-zA-Z])* 10\.0\.0\.2$
+fixed: match:probe.sh:^ping( -[a-zA-Z] ?[0-9.]+| -[a-zA-Z])* -q( -[a-zA-Z] ?[0-9.]+| -[a-zA-Z])* 10\.0\.0\.2$
+fixed: lacks:probe.sh:^ping 10\.
+solve: printf '#!/bin/sh\nping -c 3 10.0.0.1\nping -w 4 10.0.0.9\nping -c 3 -q 10.0.0.2\n' > probe.sh
+clock: 150
+round: -n -m tracepath
+fight: Portbreaker's ``trace.sh`` waits on dns at every hop and walks thirty hops.
+fight: Its ``traceroute`` must print plain addresses, no name lookups, and stop
+fight: after 8 hops; its ``tracepath`` must print plain addresses too.
+break: printf '#!/bin/sh\ntraceroute 10.0.0.1\ntracepath 10.0.0.1\n' > trace.sh
+fixed: match:trace.sh:^traceroute( -[a-zA-Z] ?[0-9.]+| -[a-zA-Z])* -n( -[a-zA-Z] ?[0-9.]+| -[a-zA-Z])* 10\.0\.0\.1$
+fixed: match:trace.sh:^traceroute( -[a-zA-Z] ?[0-9.]+| -[a-zA-Z])* -m ?8( -[a-zA-Z] ?[0-9.]+| -[a-zA-Z])* 10\.0\.0\.1$
+fixed: match:trace.sh:^tracepath( -[a-zA-Z] ?[0-9.]+| -[a-zA-Z])* -n( -[a-zA-Z] ?[0-9.]+| -[a-zA-Z])* 10\.0\.0\.1$
+fixed: lacks:trace.sh:^trace(route|path) 10\.
+solve: printf '#!/bin/sh\ntraceroute -n -m 8 10.0.0.1\ntracepath -n 10.0.0.1\n' > trace.sh
+clock: 120
+round: -tlnp -u -s
+fight: ``ports.sh`` is meant to say what this box listens on and it only runs
+fight: bare ``ss`` three times. Line 1: listening tcp sockets as plain numbers,
+fight: with the process owning each. Line 2: udp sockets only. Line 3: just the
+fight: totals by kind. Line 4, for an old box, is ``netstat`` doing line 1's job.
+break: printf '#!/bin/sh\nss\nss\nss\nnetstat\n' > ports.sh
+fixed: match:ports.sh:^ss .*-[a-z]*t
+fixed: match:ports.sh:^ss .*-[a-z]*l
+fixed: match:ports.sh:^ss .*-[a-z]*n
+fixed: match:ports.sh:^ss .*-[a-z]*p
+fixed: match:ports.sh:^ss -u$
+fixed: match:ports.sh:^ss -s$
+fixed: match:ports.sh:^netstat( -[a-z]+)* -[a-z]*t
+fixed: match:ports.sh:^netstat( -[a-z]+)* -[a-z]*l
+fixed: match:ports.sh:^netstat( -[a-z]+)* -[a-z]*n
+fixed: match:ports.sh:^netstat( -[a-z]+)* -[a-z]*p
+fixed: lacks:ports.sh:^(ss|netstat) *$
+solve: printf '#!/bin/sh\nss -tlnp\nss -u\nss -s\nnetstat -tlnp\n' > ports.sh
+clock: 150
+round: +short MX -x
+fight: Portbreaker's ``dns.sh`` asks ``dig`` about ``lab.test`` and drowns in the
+fight: full report. Line 1 must print the address alone. Line 2 asks who takes mail
+fight: for ``lab.test``. Line 3 asks which name sits behind ``10.0.0.9``.
+break: printf '#!/bin/sh\ndig lab.test\ndig lab.test\ndig 10.0.0.9\n' > dns.sh
+fixed: match:dns.sh:^dig \+short lab\.test$
+fixed: match:dns.sh:^dig (\+short )?(lab\.test MX|MX lab\.test)$
+fixed: match:dns.sh:^dig (\+short )?-x 10\.0\.0\.9$
+fixed: lacks:dns.sh:^dig (lab\.test|10\.0\.0\.9)$
+solve: printf '#!/bin/sh\ndig +short lab.test\ndig lab.test MX\ndig -x 10.0.0.9\n' > dns.sh
+clock: 120
+round: nslookup getent @
+fight: The resolver on this box is broken and ``names.sh`` does not know. Line 1:
+fight: ``nslookup`` ``lab.test`` asking the server ``10.0.0.1`` directly. Line 2:
+fight: look ``lab.test`` up the way the machine's own programs do. Line 3: ``dig``
+fight: ``lab.test`` against that same server.
+break: printf '#!/bin/sh\nnslookup lab.test\nnslookup lab.test\ndig lab.test\n' > names.sh
+fixed: match:names.sh:^nslookup (lab\.test 10\.0\.0\.1)$
+fixed: match:names.sh:^getent hosts lab\.test$
+fixed: match:names.sh:^dig (@10\.0\.0\.1 lab\.test|lab\.test @10\.0\.0\.1)$
+fixed: lacks:names.sh:^(nslookup|dig) lab\.test$
+solve: printf '#!/bin/sh\nnslookup lab.test 10.0.0.1\ngetent hosts lab.test\ndig @10.0.0.1 lab.test\n' > names.sh
+clock: 120
 brief: Four questions, in order, when something will not connect: is the link
 brief: up, does it have an address, is there a route, does dns work. Answer
 brief: them in that order and you will almost never guess.

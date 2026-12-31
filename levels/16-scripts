@@ -13,6 +13,56 @@ needs: exec
 solve: printf '#!/bin/sh\necho "$(ls in | wc -l) files"\n' > tally.sh
 solve: chmod +x tally.sh
 clock: 120
+round: trap
+fight: SIGEXIT left a mess: ``sh job.sh`` writes ``scratch.tmp`` and quits early
+fight: whenever ``fail`` exists. However it ends, ``scratch.tmp`` must be gone
+fight: afterwards, and the ``result.txt`` of a normal run must still appear.
+break: printf 'echo work > scratch.tmp\n[ -e fail ] && exit 3\necho done > result.txt\n' > job.sh
+fixed: prints:rm -f fail scratch.tmp; sh job.sh; ls scratch.tmp 2>/dev/null | wc -l:0
+fixed: prints:touch fail; sh job.sh; echo $? $(ls scratch.tmp 2>/dev/null | wc -l); rm -f fail:3 0
+fixed: prints:rm -f fail result.txt; sh job.sh; cat result.txt:done
+solve: printf 'trap "rm -f scratch.tmp" EXIT\necho work > scratch.tmp\n[ -e fail ] && exit 3\necho done > result.txt\n' > job.sh
+round: getopts
+fight: SIGEXIT gutted ``greet.sh``: it ignores its options and always says
+fight: ``hello``. ``-n bob`` must make it say ``hello bob``, ``-s`` makes it
+fight: shout (``-s -n bob``, in either order, says ``HELLO BOB``); no options
+fight: still says ``hello``.
+break: printf 'echo hello\n' > greet.sh
+fixed: prints:sh greet.sh:hello
+fixed: prints:sh greet.sh -n bob:hello bob
+fixed: prints:sh greet.sh -s -n amy:HELLO AMY
+fixed: prints:sh greet.sh -n bob -s:HELLO BOB
+solve: printf 'name=\nshout=0\nwhile getopts n:s o; do\n  case $o in\n    n) name=" $OPTARG" ;;\n    s) shout=1 ;;\n  esac\ndone\nmsg="hello$name"\n[ "$shout" = 1 ] && msg=$(echo "$msg" | tr a-z A-Z)\necho "$msg"\n' > greet.sh
+clock: 150
+round: shift $((
+fight: SIGEXIT clipped ``add.sh``: it only ever adds its first two numbers.
+fight: ``sh add.sh 4 5 6 7`` must print ``22``, however many numbers come, and
+fight: ``sh add.sh`` with none at all must print ``0``.
+break: printf 'echo $(($1 + $2))\n' > add.sh
+fixed: prints:sh add.sh 4 5 6 7:22
+fixed: prints:sh add.sh:0
+fixed: prints:sh add.sh 10:10
+fixed: prints:sh add.sh 1 2 3:6
+solve: printf 't=0\nwhile [ $# -gt 0 ]; do\n  t=$((t + $1))\n  shift\ndone\necho $t\n' > add.sh
+round: .
+fight: SIGEXIT runs ``lib.sh`` as a stranger: ``sh main.sh bob`` cannot find
+fight: ``shout``. ``lib.sh`` sets ``greeting`` and defines ``shout``; ``main.sh``
+fight: must still get them from ``lib.sh`` and print ``HELLO BOB``.
+break: printf 'greeting=hello\nshout() { echo "$1" | tr a-z A-Z; }\n' > lib.sh
+break: printf 'sh ./lib.sh\nshout "$greeting $1"\n' > main.sh
+fixed: prints:sh main.sh bob:HELLO BOB
+fixed: match:main.sh:lib\.sh
+fixed: match:lib.sh:shout
+solve: printf '. ./lib.sh\nshout "$greeting $1"\n' > main.sh
+round: local
+fight: SIGEXIT's ``loop.sh`` calls a helper that reuses the name ``i`` and wrecks
+fight: the loop that called it: it prints ``3`` three times. It must print ``a``,
+fight: ``b``, ``c`` -- one per line -- with the helper still doing its own loop.
+break: printf 'bump() { for i in 1 2 3; do :; done; }\nfor i in a b c; do\n  bump\n  echo $i\ndone\n' > loop.sh
+fixed: prints:sh loop.sh | tr '\n' ,:a,b,c,
+fixed: match:loop.sh:bump
+fixed: match:loop.sh:1 2 3
+solve: printf 'bump() {\n  local i\n  for i in 1 2 3; do :; done\n}\nfor i in a b c; do\n  bump\n  echo $i\ndone\n' > loop.sh
 brief: Everything so far was a line you typed. A script is the same lines saved
 brief: in a file, read by the shell instead of you. `sh name` runs one; `./name`
 brief: does too once it may be run (the shell never looks here unless you say `./`).

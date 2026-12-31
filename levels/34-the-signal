@@ -29,6 +29,71 @@ fixed: prints:rm -f job.lock; r=$(timeout -s INT 1 sh job.sh 2>&1); [ -e job.loc
 fixed: prints:rm -f job.lock; r=$(sh job.sh 0 2>&1); [ -e job.lock ] && l=left || l=clean; echo "$r/$l":/clean
 solve: printf '%s\n' '#!/bin/sh' 'trap "kill \$pid 2>/dev/null; rm -f job.lock; echo bye; exit 0" TERM INT' 'trap "rm -f job.lock" EXIT' 'touch job.lock' 'sleep ${1:-30} &' 'pid=$!' 'wait $pid' > job.sh
 clock: 180
+round: trap '' TERM INT
+fight: Reaper keeps killing ``guard.sh`` partway: it is sent a TERM and then an
+fight: INT, and dies before ``alive``. ``guard.sh`` sources ``prelude.sh`` first,
+fight: which is empty. Fill it so neither signal touches the script, and so a line
+fight: ``done`` is added to ``guard.log`` whenever the script ends. Leave
+fight: ``guard.sh`` as it is.
+break: printf '. ./prelude.sh\ntouch guard.lock\necho start\nkill -15 $$\nkill -2 $$\necho alive\nrm -f guard.lock\n' > guard.sh
+break: : > prelude.sh
+break: cp guard.sh ../.fw-orig
+fixed: same:guard.sh:../.fw-orig
+fixed: prints:rm -f guard.log guard.lock; r=$(sh guard.sh 2>&1); echo $r/$(cat guard.log)/$([ -e guard.lock ] && echo left || echo clean):start alive/done/clean
+solve: printf '%s\n' "trap '' TERM INT" "trap 'echo done >> guard.log' EXIT" > prelude.sh
+clock: 120
+round: trap - TERM
+fight: Reaper armed INT and TERM with one handler in ``base.sh`` -- leave that file
+fight: alone. Write ``arm.sh``: it pulls ``base.sh`` in first, then puts TERM back
+fight: to its normal behaviour and lists what is still trapped. Run it, with the
+fight: listing going into ``traps.txt``: INT trapped, TERM not.
+break: printf "trap 'echo caught' INT TERM\n" > base.sh
+break: cp base.sh ../.fw-orig
+fixed: same:base.sh:../.fw-orig
+fixed: match:arm.sh:base\.sh
+fixed: match:arm.sh:trap +- +(TERM|SIGTERM|15)
+fixed: match:traps.txt:INT
+fixed: lacks:traps.txt:TERM
+solve: printf '%s\n' '. ./base.sh' 'trap - TERM' 'trap' > arm.sh
+solve: sh arm.sh > traps.txt
+clock: 120
+round: trap 'echo term >> signals.log' TERM
+fight: Reaper sends ``sim.sh`` three TERMs in a row and it dies at the first.
+fight: ``sim.sh`` sources ``traps.sh`` first, which is empty. Fill it so each TERM
+fight: adds a line ``term`` to ``signals.log`` and the script lives on to print
+fight: ``done``, then a final line ``bye`` is added as it ends. Leave ``sim.sh``.
+break: printf '. ./traps.sh\nkill -15 $$\nkill -15 $$\nkill -15 $$\necho done\n' > sim.sh
+break: : > traps.sh
+break: cp sim.sh ../.fw-orig
+fixed: same:sim.sh:../.fw-orig
+fixed: prints:rm -f signals.log; r=$(sh sim.sh 2>&1); echo "$r/$(paste -sd, signals.log)":done/term,term,term,bye
+solve: printf '%s\n' "trap 'echo term >> signals.log' TERM" "trap 'echo bye >> signals.log' EXIT" > traps.sh
+clock: 120
+round: trap EXIT exit
+fight: Reaper makes ``check.sh`` leave ``run.lock`` behind: it exits ``3`` early
+fight: when ``app.cfg`` is missing. However it ends, ``run.lock`` must be gone and
+fight: the script must print ``bye`` last -- and the status it exits with, ``3`` or
+fight: ``0``, must stay what it was. Rewrite ``check.sh``; ``app.cfg`` is not yours
+fight: to create.
+break: printf '#!/bin/sh\ntouch run.lock\n[ -f app.cfg ] || exit 3\necho ok\nrm -f run.lock\n' > check.sh
+fixed: prints:rm -f app.cfg run.lock; r=$(sh check.sh); c=$?; [ -e run.lock ] && l=left || l=clean; echo "$r/$c/$l":bye/3/clean
+fixed: prints:touch app.cfg; rm -f run.lock; r=$(sh check.sh); c=$?; rm -f app.cfg; [ -e run.lock ] && l=left || l=clean; echo $r/$c/$l:ok bye/0/clean
+solve: printf '%s\n' '#!/bin/sh' "trap 'rm -f run.lock; echo bye' EXIT" 'touch run.lock' '[ -f app.cfg ] || exit 3' 'echo ok' > check.sh
+clock: 120
+round: trap EXIT TERM exit
+fight: Reaper wants the cleanup in ``job.sh`` to run once, never twice, and to run
+fight: whether it ends normally or is sent TERM. It sources ``prelude.sh``, empty
+fight: now. Fill it so ``a.tmp`` is removed and one line ``cleanup`` is added to
+fight: ``cleanup.log`` on either ending, and a TERM stops the script at once with
+fight: exit status 143, before ``finished``. Leave ``job.sh``.
+break: printf '. ./prelude.sh\ntouch a.tmp\n[ "$1" = kill ] && kill -15 $$\necho finished\n' > job.sh
+break: : > prelude.sh
+break: cp job.sh ../.fw-orig
+fixed: same:job.sh:../.fw-orig
+fixed: prints:rm -f a.tmp cleanup.log; r=$(sh job.sh kill 2>&1); c=$?; echo "$r/$c/$(cat cleanup.log | wc -l | tr -d ' ')/$(ls a.tmp 2>/dev/null | wc -l | tr -d ' ')":/143/1/0
+fixed: prints:rm -f a.tmp cleanup.log; r=$(sh job.sh 2>&1); c=$?; echo "$r/$c/$(cat cleanup.log | wc -l | tr -d ' ')/$(ls a.tmp 2>/dev/null | wc -l | tr -d ' ')":finished/0/1/0
+solve: printf '%s\n' "trap 'rm -f a.tmp; echo cleanup >> cleanup.log' EXIT" "trap 'exit 143' TERM" > prelude.sh
+clock: 120
 ---
 setup: a script wants the chance to clean up before it actually stops, even when told to stop: the handler is `echo caught`, and once the signal is dealt with the script goes on to `echo after`
 q: {catch `TERM` with `trap` before it can end the shell, then send the shell `TERM`|`trap` `TERM` to a handler, `kill -15` this shell to prove it's ``caught``|make `TERM` run a handler via `trap`, then `kill -15` yourself to test it}

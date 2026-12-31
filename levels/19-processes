@@ -35,6 +35,61 @@ fixed: prints:sh stop.sh:not running
 fixed: match:start.sh:sleep 300
 solve: printf '#!/bin/sh\n[ -f svc.pid ] || { echo not running; exit 0; }\npid=$(cat svc.pid)\nkill "$pid" $(pgrep -P "$pid")\nrm -f svc.pid\n' > stop.sh
 clock: 210
+round: kill -9
+fight: Daemon's service shrugs off the polite stop. ``sh start.sh`` launches
+fight: ``sh svc.sh`` and records its pid in ``svc.pid``; ``sh stop.sh`` fails to
+fight: stop it. Fix it: the service really ends, ``svc.pid`` goes, it prints
+fight: ``stopped``; with nothing started it prints ``not running`` instead.
+break: printf 'trap "" TERM\ni=0\nwhile [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done\n' > svc.sh
+break: printf 'sh svc.sh &\necho $! > svc.pid\n' > start.sh
+break: printf 'kill "$(cat svc.pid)"\n' > stop.sh
+fixed: prints:up() { case $(cut -d' ' -f3 /proc/$1/stat 2>/dev/null) in [RSD]) echo up ;; *) echo down ;; esac; }; sh start.sh; sleep 0.3; p=$(cat svc.pid); o=$(sh stop.sh 2>&1); sleep 0.3; echo $o $(up $p) $(ls svc.pid 2>/dev/null | wc -l); kill -9 $p 2>/dev/null:stopped down 0
+fixed: prints:rm -f svc.pid; sh stop.sh:not running
+fixed: match:svc.sh:trap
+solve: printf '#!/bin/sh\n[ -f svc.pid ] || { echo not running; exit 0; }\nkill -9 "$(cat svc.pid)"\nrm -f svc.pid\necho stopped\n' > stop.sh
+clock: 150
+round: pkill -f
+fight: Daemon's ``start.sh`` launches three ``sh crunch.sh`` workers, no pid file.
+fight: ``keeper.sh`` is somebody else's job and must keep running. Fix
+fight: ``stop.sh``: afterwards no cruncher runs, and the keeper still does.
+break: printf 'i=0\nwhile [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done\n' > crunch.sh
+break: cp crunch.sh keeper.sh
+break: printf 'sh crunch.sh 1 &\nsh crunch.sh 2 &\nsh crunch.sh 3 &\n' > start.sh
+break: printf 'pkill crunch.sh\n' > stop.sh
+fixed: prints:up() { case $(cut -d' ' -f3 /proc/$1/stat 2>/dev/null) in [RSD]) echo up ;; *) echo down ;; esac; }; n() { pgrep -f "$1" | wc -l; }; sh keeper.sh & k=$!; sh start.sh; sleep 0.4; sh stop.sh >/dev/null 2>&1; sleep 0.4; echo $(n 'crunch[.]sh') $(up $k); kill $k 2>/dev/null:0 up
+fixed: match:start.sh:crunch\.sh
+solve: printf 'pkill -f crunch.sh\n' > stop.sh
+clock: 120
+round: fuser -k
+fight: Daemon's ``hold.sh`` keeps ``data.lock`` open for as long as it runs. Fix
+fight: ``release.sh``: it must end whatever has ``data.lock`` open, and then
+fight: remove the file -- it only removes the file now.
+break: printf 'i=0\nwhile [ $i -lt 20 ]; do sleep 1; i=$((i+1)); done > data.lock\n' > hold.sh
+break: printf 'rm -f data.lock\n' > release.sh
+fixed: prints:up() { case $(cut -d' ' -f3 /proc/$1/stat 2>/dev/null) in [RSD]) echo up ;; *) echo down ;; esac; }; sh hold.sh & p=$!; sleep 0.3; sh release.sh >/dev/null 2>&1; sleep 0.3; echo $(up $p) $(ls data.lock 2>/dev/null | wc -l); kill $p 2>/dev/null:down 0
+fixed: match:hold.sh:data\.lock
+solve: printf 'fuser -k data.lock\nrm -f data.lock\n' > release.sh
+clock: 120
+round: pkill -o -f
+fight: Daemon's ``start.sh`` launches three ``sh job.sh`` workers, a moment apart.
+fight: Fix ``trim.sh`` so it ends only the OLDEST of them -- the other two keep
+fight: running. (It ends all three now.)
+break: printf 'i=0\nwhile [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done\n' > job.sh
+break: printf 'sh job.sh a &\nsleep 0.2\nsh job.sh b &\nsleep 0.2\nsh job.sh c &\n' > start.sh
+break: printf 'pkill -f job.sh\n' > trim.sh
+fixed: prints:cnt() { pgrep -f "job[.]sh $1" | wc -l; }; sh start.sh; sleep 0.8; sh trim.sh >/dev/null 2>&1; sleep 0.4; echo $(cnt a) $(cnt b) $(cnt c); pkill -f 'job[.]sh' 2>/dev/null:0 1 1
+fixed: match:start.sh:job\.sh
+solve: printf 'pkill -o -f job.sh\n' > trim.sh
+clock: 120
+round: kill -l
+fight: Daemon scribbled signal numbers in ``sigs.txt``, one per line. Write
+fight: ``names.txt`` from it: one line per number as ``number=NAME``, in the same
+fight: order (so ``15`` becomes ``15=TERM``). ``sigs.txt`` itself stays.
+break: printf '1\n15\n9\n2\n3\n' > sigs.txt
+fixed: prints:echo $(cat names.txt):1=HUP 15=TERM 9=KILL 2=INT 3=QUIT
+fixed: match:sigs.txt:^15$
+solve: for n in $(cat sigs.txt); do echo "$n=$(kill -l $n)"; done > names.txt
+clock: 100
 ---
 q: %list% the processes running right now
 a: ps

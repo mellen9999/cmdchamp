@@ -19,6 +19,56 @@ break: printf 'code=7421\n' | zstd -q -c > $pick.bin
 fixed: match:code.txt:^code=7421$
 solve: zstd -dc $(file *.bin | awk -F: '/Zstandard/ { print $1 }') > code.txt
 clock: 90
+round: jq -r
+fight: Masquerade stuffed a scan into ``scan.json``. Put each host in its ``hosts``
+fight: list on its own line in ``hosts.txt``, and the ``owner`` value in
+fight: ``owner.txt`` -- bare words, no quotes, nothing else in either file.
+break: printf '{"owner":"mallory","hosts":["alpha","bravo","charlie"],"count":3}\n' > scan.json
+fixed: match:hosts.txt:^alpha$
+fixed: match:hosts.txt:^bravo$
+fixed: match:hosts.txt:^charlie$
+fixed: lacks:hosts.txt:["\[\],{]
+fixed: match:owner.txt:^mallory$
+fixed: lacks:owner.txt:"
+solve: jq -r '.hosts[]' scan.json > hosts.txt
+solve: jq -r '.owner' scan.json > owner.txt
+round: rg -n
+fight: Masquerade scattered a leaked ``AKIA`` key through ``src``. Save every line
+fight: that holds it into ``hits.txt``, each with the name of its file and its
+fight: line number in front; clean files stay out of it.
+break: mkdir -p src/lib src/web
+break: printf 'a\nkey=AKIA111\nb\n' > src/lib/c.txt; printf 'AKIA222\n' > src/web/s.txt; printf 'clean\n' > src/web/ok.txt
+fixed: match:hits.txt:^src/lib/c\.txt:2:key=AKIA111$
+fixed: match:hits.txt:^src/web/s\.txt:1:AKIA222$
+fixed: lacks:hits.txt:ok\.txt
+solve: rg -n AKIA src > hits.txt
+round: rg -l
+fight: Masquerade hid ``password`` lines in a few files under ``src``. Write just
+fight: the names of the files that mention it, one per line and sorted, into
+fight: ``names.txt`` -- no line numbers, no text from inside the files.
+break: mkdir -p src/db src/web
+break: printf 'x\npassword=hunter2\n' > src/db/conf.txt; printf 'password: none\n' > src/web/env.txt; printf 'nothing\n' > src/web/page.txt
+fixed: first:names.txt:src/db/conf.txt
+fixed: match:names.txt:^src/web/env\.txt$
+fixed: lacks:names.txt:page|:|password
+solve: rg -l password src | sort > names.txt
+round: zstd -d
+fight: Masquerade packed ``notes`` and ``log`` into ``.zst`` files. Unpack both so
+fight: the plain files sit beside them, and keep the packed ones where they are.
+break: printf 'alpha notes\n' | zstd -q -c > notes.zst; printf 'beta log\n' | zstd -q -c > log.zst
+fixed: match:notes:^alpha notes$
+fixed: match:log:^beta log$
+fixed: exists:notes.zst
+fixed: exists:log.zst
+solve: zstd -d notes.zst log.zst
+round: man -l
+fight: Masquerade left ``tool.1`` as raw manual markup. Render it as the readable
+fight: page it really is, and keep that page in ``page.txt``.
+break: printf '.TH TOOL 1\n.SH NAME\ntool \\- opens doors\n.SH DESCRIPTION\nIt opens doors.\n' > tool.1
+fixed: match:page.txt:TOOL\(1\)
+fixed: match:page.txt:opens doors
+fixed: lacks:page.txt:^\.TH
+solve: man -l tool.1 > page.txt
 ---
 setup: a download finished and its name tells you nothing -- find out what it actually is before you open it
 q: {a file just showed up named|you found a blob called} @bin@ -- find out what it actually is, with `file`

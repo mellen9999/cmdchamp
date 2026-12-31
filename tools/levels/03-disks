@@ -24,6 +24,48 @@ solve: strace -f -e trace=openat sh app.sh 2>&1 | grep ENOENT
 solve: echo mode=on > app.conf
 solve: sh app.sh
 clock: 120
+round: lsof -p
+fight: Coroner's ``watcher.sh`` holds open a file it already deleted, so ``ls``
+fight: never shows it. Run it, find that ghost's name, and write the name alone
+fight: into ``holder.txt``. It lives only as long as the line that starts it.
+break: printf 'exec 3> ghost-$$.tmp; rm ghost-$$.tmp; sleep 30\n' > watcher.sh
+fixed: match:holder.txt:^ghost-[0-9]+\.tmp$
+solve: sh watcher.sh & sleep 1; lsof -p $! | grep -o 'ghost-[0-9]*\.tmp' | sort -u > holder.txt
+round: ddrescue
+fight: Coroner says ``disk.img`` is failing. ``good.img`` already waits, holding
+fight: stale bytes; those are to be replaced.
+fight: Pull every readable byte of the disk into it, and keep the log of what was
+fight: read in ``good.map``, so a later pass could pick up where this one stopped.
+break: { echo lost-and-found; head -c 4000 /dev/zero | tr '\0' x; } > disk.img; echo stale > good.img
+fixed: same:disk.img:good.img
+fixed: match:good.map:^# Mapfile. Created by GNU ddrescue
+fixed: match:good.map:^0x
+solve: ddrescue -f disk.img good.img good.map
+round: strace -f -e trace=open,openat
+fight: Coroner's ``run.sh`` hands a helper a config to read, and three decoys sit
+fight: beside it: ``ls`` cannot say which. Find the ``cfg-N.cfg`` the helper really
+fight: opens and write that name alone into ``wanted.txt``.
+break: printf 'sh helper.sh\n' > run.sh; printf 'abcdefg' > seed.dat
+break: printf 'cat cfg-$(wc -c < seed.dat | tr -d " ").cfg > /dev/null\n' > helper.sh
+break: for n in 3 5 7; do printf 'x\n' > cfg-$n.cfg; done
+fixed: match:wanted.txt:^cfg-7\.cfg$
+fixed: lacks:wanted.txt:cfg-3|cfg-5
+solve: strace -f -e trace=open,openat sh run.sh 2>&1 | grep -o 'cfg-[0-9]*\.cfg' | sort -u > wanted.txt
+round: lsof -p $$
+fight: Coroner wants proof that your own shell can hold a file open. Hold
+fight: ``ledger.txt`` open for reading on descriptor 7, and keep the line the shell
+fight: lists for it in ``proof.txt``. The shell lives only as long as the line.
+break: printf 'books\n' > ledger.txt
+fixed: match:proof.txt:ledger\.txt
+fixed: match:proof.txt:[[:space:]]7r[[:space:]]
+solve: exec 7< ledger.txt; lsof -p $$ | grep ledger > proof.txt
+round: lsof -p
+fight: Coroner's ``logger.sh`` holds two files open: one it reads, one it writes.
+fight: Run it, find the one it is WRITING, and put that file's name alone into
+fight: ``writer.txt``. It lives only as long as the line that starts it.
+break: printf 'old\n' > in-4471.dat; printf 'exec 3< in-4471.dat; exec 4> out-9902.log; sleep 30\n' > logger.sh
+fixed: match:writer.txt:^out-9902\.log$
+solve: sh logger.sh & sleep 1; lsof -p $! | awk '$4 ~ /w$/ && $NF ~ /out-/ { n = split($NF, a, "/"); print a[n] }' > writer.txt
 ---
 setup: something is holding a file open and you want to know what -- the shell you are typing in is a program too, so ask about it
 q: {list every file the shell you are in is holding open|show what files and sockets your current shell has open|see all the open files of the running shell}, with `lsof`

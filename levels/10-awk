@@ -9,6 +9,46 @@ break: awk -F, '$3 == "down" { s += $4 } END { print s }' @csv@ > ../.fw-down
 fixed: same:down.txt:../.fw-down
 solve: awk -F, '$3 == "down" { s += $4 } END { print s }' @csv@ > down.txt
 clock: 120
+round: !seen
+fight: Indexer logged the same hosts over and over in ``hosts.log`` (host, state,
+fight: number). Write the FIRST line of each host into ``firsts.txt`` -- one
+fight: line per host, in the order they first appeared.
+break: printf 'web up 10\ndb down 3\nweb down 4\ncache up 8\ndb up 9\nweb up 2\n' > hosts.log
+break: printf 'web up 10\ndb down 3\ncache up 8\n' > ../.fw-firsts
+fixed: same:firsts.txt:../.fw-firsts
+solve: awk '!seen[$1]++' hosts.log > firsts.txt
+round: -v OFS
+fight: Indexer wants ``servers.csv`` flattened. Skip its header and write each
+fight: row's name and status joined by a single colon, like ``name:status``,
+fight: one per line, into ``pairs.txt``.
+break: printf 'name,id,status,count\ngateway,1,up,42\nrouter,2,down,7\nswitch,3,up,19\nnas,4,down,3\n' > servers.csv
+break: printf 'gateway:up\nrouter:down\nswitch:up\nnas:down\n' > ../.fw-pairs
+fixed: same:pairs.txt:../.fw-pairs
+solve: awk -F, -v OFS=: 'NR > 1 {print $1, $3}' servers.csv > pairs.txt
+round: $4 > m
+fight: Indexer hid the busiest server in ``servers.csv`` (name,id,status,count).
+fight: Skip the header, find the row with the biggest count, and write its name
+fight: and that count, one space apart, into ``busiest.txt``.
+break: printf 'name,id,status,count\ngateway,1,up,42\nrouter,2,down,7\nswitch,3,up,310\nnas,4,down,19\n' > servers.csv
+break: printf 'switch 310\n' > ../.fw-busiest
+fixed: same:busiest.txt:../.fw-busiest
+solve: awk -F, 'NR > 1 && $4 > m {m = $4; n = $1} END {print n, m}' servers.csv > busiest.txt
+round: c[$3]++
+fight: Indexer lost count of ``svc.log`` (date, time, severity, message). Write
+fight: each severity and how many lines carry it into ``tally.txt`` -- like
+fight: ``WARN 2``, one per line, sorted.
+break: printf '2024-03-01 00:00:01 INFO boot ok\n2024-03-01 00:00:02 WARN disk 91\n2024-03-01 00:00:03 INFO login\n2024-03-01 00:00:04 ERROR fan stuck\n2024-03-01 00:00:05 INFO halt\n2024-03-01 00:00:06 WARN temp\n' > svc.log
+break: printf 'ERROR 1\nINFO 3\nWARN 2\n' > ../.fw-tally
+fixed: same:tally.txt:../.fw-tally
+solve: awk '{c[$3]++} END {for (k in c) print k, c[k]}' svc.log | sort > tally.txt
+round: ~
+fight: Indexer filled ``hits.log`` (time, id, severity, message) with noise. Write
+fight: every line whose SEVERITY starts with ``ERR`` into ``errs.txt`` -- lines
+fight: that only mention an error in their message do not count.
+break: printf '10:01 a ERROR disk gone\n10:02 b INFO saw ERROR in disk\n10:03 c ERR fan\n10:04 d WARN ERRatic\n10:05 e INFO ok\n10:06 f ERROR net\n' > hits.log
+break: printf '10:01 a ERROR disk gone\n10:03 c ERR fan\n10:06 f ERROR net\n' > ../.fw-errs
+fixed: same:errs.txt:../.fw-errs
+solve: awk '$3 ~ /^ERR/' hits.log > errs.txt
 brief: Think of each line as a spreadsheet row: `awk` splits it into fields
 brief: (columns) and runs your program on each row. `$1` is the first field, `$NF`
 brief: the last, `$0` the whole line, `NR` the line number. That is most of it.

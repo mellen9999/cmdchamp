@@ -64,6 +64,69 @@ solve: chmod 700 srv/etc/keys
 solve: chmod 600 srv/etc/keys/id
 solve: chmod 1777 srv/tmp
 clock: 240
+round: awk -F
+fight: ROOT scrambled the account audit. ``etc/shadow`` holds each account's hash;
+fight: ``etc/passwd`` holds its uid. Write ``locked.txt``: the accounts whose hash
+fight: is exactly ``!``, and ``uid0.txt``: the accounts whose uid is ``0``. Names
+fight: only, one per line, in file order.
+break: mkdir etc
+break: printf 'root:x:0:0:r:/root:/bin/sh\ndaemon:x:1:1::/:/usr/sbin/nologin\nbob:x:1000:1000::/home/bob:/bin/sh\ntoor:x:0:0::/:/bin/sh\nsvc:x:998:998::/srv:/bin/false\neli:x:1001:1001::/home/eli:/bin/sh\n' > etc/passwd
+break: printf 'root:$6$h:19000::::::\ndaemon:!:19000::::::\nbob:$6$k:19000::::::\ntoor:$6$z:19000::::::\nsvc:!:19000::::::\neli:!$6$q:19000::::::\n' > etc/shadow
+break: printf 'daemon\nsvc\n' > ../.fw-locked; printf 'root\ntoor\n' > ../.fw-uid0
+fixed: same:locked.txt:../.fw-locked
+fixed: same:uid0.txt:../.fw-uid0
+solve: awk -F: '$2 == "!" {print $1}' etc/shadow > locked.txt
+solve: awk -F: '$3 == 0 {print $1}' etc/passwd > uid0.txt
+clock: 120
+round: grep -vE -E cut -d: -f1
+fight: ROOT mixed up who may log in. ``etc/passwd`` lists every account and its
+fight: shell. Write ``login.txt``: the accounts with a real shell -- not
+fight: ``nologin`` and not ``false`` -- and ``nologin.txt``: those without one.
+fight: Names only, one per line, in file order. An account that merely has
+fight: ``false`` in its name still logs in.
+break: mkdir etc
+break: printf 'root:x:0:0:r:/root:/bin/sh\ndaemon:x:1:1::/:/usr/sbin/nologin\nfalsey:x:1000:1000::/home/f:/bin/sh\nsync:x:4:65534::/bin:/bin/sync\nsvc:x:998:998::/srv:/bin/false\nwww:x:33:33::/var/www:/sbin/nologin\n' > etc/passwd
+break: printf 'root\nfalsey\nsync\n' > ../.fw-login; printf 'daemon\nsvc\nwww\n' > ../.fw-nologin
+fixed: same:login.txt:../.fw-login
+fixed: same:nologin.txt:../.fw-nologin
+solve: grep -vE 'nologin|false$' etc/passwd | cut -d: -f1 > login.txt
+solve: grep -E 'nologin|false$' etc/passwd | cut -d: -f1 > nologin.txt
+clock: 120
+round: -perm sed sort
+fight: ROOT hid setuid programs all through ``usr``. Write ``setuid.txt``: the NAME
+fight: of every setuid file under it -- just the name, no directories -- sorted,
+fight: one per line, and ``count.txt``: how many there are, the number alone.
+fight: Setgid-only files and plain ones do not count.
+break: mkdir -p usr/bin usr/sbin usr/lib/helper
+break: for f in usr/bin/su usr/bin/mount usr/sbin/passwd usr/lib/helper/pkexec; do echo x > $f; chmod 4755 $f; done
+break: echo x > usr/bin/wall; chmod 2755 usr/bin/wall; echo x > usr/bin/ls; chmod 755 usr/bin/ls; echo x > usr/lib/helper/setuid-note; chmod 644 usr/lib/helper/setuid-note
+break: printf 'mount\npasswd\npkexec\nsu\n' > ../.fw-names
+fixed: same:setuid.txt:../.fw-names
+fixed: match:count.txt:^ *4$
+solve: find usr -type f -perm -4000 | sed 's|.*/||' | sort > setuid.txt
+solve: wc -l < setuid.txt | tr -d ' ' > count.txt
+clock: 120
+round: stat -c ls -l awk
+fight: ROOT forgot who holds which key. ``vault`` has four files. Write
+fight: ``audit.txt``: one line per file, in name order -- the file name, the
+fight: account that owns it, then its permissions as an octal number, all separated
+fight: by single spaces.
+break: mkdir vault; for f in cert key note tool; do echo x > vault/$f; done
+break: chmod 644 vault/cert; chmod 600 vault/key; chmod 664 vault/note; chmod 4755 vault/tool
+break: for f in vault/*; do printf '%s %s %s\n' "${f#vault/}" "$(stat -c %U "$f")" "$(stat -c %a "$f")"; done > ../.fw-want
+fixed: same:audit.txt:../.fw-want
+fixed: exists:vault/key
+solve: for f in vault/*; do echo "${f#vault/} $(ls -l $f | awk '{print $3}') $(stat -c %a $f)"; done > audit.txt
+clock: 100
+round: /proc/mounts -o -e /dev/mem -u
+fight: ROOT has not told you what you are standing on. Write ``posture.txt``, three
+fight: lines: ``root`` then whether ``/`` is mounted ``ro`` or ``rw`` (read it from
+fight: the kernel's mount list), ``devmem`` then ``present`` or ``absent`` for
+fight: ``/dev/mem``, and ``uid0`` then ``yes`` if you are root, else ``no``.
+break: printf 'root ?\n' > posture.txt
+fixed: prints:[ "$(sed -n 1p posture.txt)" = "root $(awk '$2=="/" {print $4}' /proc/mounts | cut -c1-2)" ] && [ "$(sed -n 2p posture.txt)" = "devmem $([ -e /dev/mem ] && echo present || echo absent)" ] && [ "$(sed -n 3p posture.txt)" = "uid0 $([ "$(id -u)" = 0 ] && echo yes || echo no)" ] && [ "$(wc -l < posture.txt | tr -d ' ')" = 3 ] && echo ok:ok
+solve: { echo "root $(awk '$2=="/" {print $4}' /proc/mounts | grep -o '^r[ow]')"; echo "devmem $([ -e /dev/mem ] && echo present || echo absent)"; echo "uid0 $([ "$(id -u)" = 0 ] && echo yes || echo no)"; } > posture.txt
+clock: 150
 ---
 setup: Start with who you are. Every question about power begins with the
 setup: account that is asking, and a machine tells you straight.

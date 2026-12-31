@@ -35,6 +35,58 @@ fixed: prints:sh worker.sh z 0; cat out/z:z
 fixed: match:worker.sh:^sleep "\$2"$
 solve: printf '#!/bin/sh\nrm -rf out; mkdir out\ntimeout 2 sh worker.sh a 1 &\npa=$!\ntimeout 2 sh worker.sh b 1 &\npb=$!\ntimeout 2 sh worker.sh c 30 &\npc=$!\nwait $pa; wait $pb\nwait $pc; rc=$?\necho "finished: $(ls out | wc -l)"\n[ "$rc" = 0 ] || { echo "timed out: c"; exit 1; }\n' > jobs.sh
 clock: 210
+round: timeout -k
+fight: BackgroundNoise's ``run.sh`` runs ``stubborn.sh``, which shrugs off the
+fight: polite stop signal and keeps ticking for ten seconds. ``sh run.sh`` must
+fight: give up on it after 1 second, be done well inside 5, and leave it dead.
+break: printf 'trap "" TERM\ni=0\nwhile [ $i -lt 100 ]; do echo tick >> beat; sleep 0.1; i=$((i+1)); done\n' > stubborn.sh
+break: printf 'sh stubborn.sh\n' > run.sh
+fixed: prints:rm -f beat; sh run.sh >/dev/null 2>&1; a=$(wc -c < beat); sleep 0.5; b=$(wc -c < beat); [ $a = $b ] && echo dead || echo ticking:dead
+fixed: match:stubborn.sh:trap
+solve: printf 'timeout -k 1 1 sh stubborn.sh\n' > run.sh
+clock: 120
+round: nohup
+fight: BackgroundNoise's ``start.sh`` launches ``svc.sh`` in the background and
+fight: records its pid in ``svc.pid`` -- but the service dies the moment its
+fight: terminal hangs up. After ``sh start.sh`` it must survive a hangup.
+break: printf 'i=0\nwhile [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done\n' > svc.sh
+break: printf 'sh svc.sh &\necho $! > svc.pid\n' > start.sh
+fixed: prints:up() { case $(cut -d' ' -f3 /proc/$1/stat 2>/dev/null) in [RSD]) echo up ;; *) echo down ;; esac; }; sh start.sh >/dev/null 2>&1; sleep 0.3; p=$(cat svc.pid); kill -1 $p; sleep 0.3; echo $(up $p); kill $p 2>/dev/null:up
+fixed: match:start.sh:svc\.sh
+solve: printf 'nohup sh svc.sh &\necho $! > svc.pid\n' > start.sh
+clock: 120
+round: kill -1
+fight: BackgroundNoise's ``svc.sh`` reloads when it hears hangup; ``reload.sh`` is
+fight: meant to tell it (pid in ``svc.pid``) but kills it outright. Fix it: the
+fight: service stays up and logs ``reloaded``; a dead pid prints only
+fight: ``not running`` and exits 1.
+break: printf 'trap "echo reloaded >> svc.log" HUP\ni=0\nwhile [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done\n' > svc.sh
+break: printf 'kill "$(cat svc.pid)"\n' > reload.sh
+fixed: prints:up() { case $(cut -d' ' -f3 /proc/$1/stat 2>/dev/null) in [RSD]) echo up ;; *) echo down ;; esac; }; rm -f svc.log; sh svc.sh & p=$!; echo $p > svc.pid; sleep 0.3; sh reload.sh >/dev/null 2>&1; sleep 0.4; echo $(cat svc.log 2>&1) $(up $p); kill $p 2>/dev/null:reloaded up
+fixed: prints:echo 9999999 > svc.pid; o=$(sh reload.sh 2>&1); echo $o $?:not running 1
+solve: printf 'kill -1 "$(cat svc.pid)" 2>/dev/null || { echo not running; exit 1; }\n' > reload.sh
+clock: 150
+round: tmux -d -s
+fight: BackgroundNoise's ``launch.sh`` runs ``serve.sh`` right in front of you and
+fight: never gives the prompt back. Make ``sh launch.sh`` start it inside a
+fight: detached tmux session called ``svc`` and return at once.
+break: printf 'i=0\nwhile [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done\n' > serve.sh
+break: printf 'unset TMUX\nsh serve.sh\n' > launch.sh
+fixed: prints:unset TMUX; sh launch.sh >/dev/null 2>&1; sleep 0.5; tmux ls -F '#{session_name}' 2>&1; tmux kill-server 2>/dev/null:svc
+fixed: match:launch.sh:serve\.sh
+solve: printf "unset TMUX\ntmux new -d -s svc 'sh serve.sh'\n" > launch.sh
+clock: 120
+round: ulimit -f
+fight: BackgroundNoise's ``cap.sh`` runs ``gen.sh``, which pours about 200k into
+fight: ``big.dat``. Fix ``cap.sh`` so that file can never grow past a few
+fight: kilobytes (but is still written). ``gen.sh`` itself stays as it is.
+break: printf 'head -c 200000 /dev/zero > big.dat\n' > gen.sh
+break: printf 'sh gen.sh\n' > cap.sh
+fixed: prints:rm -f big.dat; sh cap.sh >/dev/null 2>&1; s=$(wc -c < big.dat); [ $s -gt 0 ] && [ $s -lt 20000 ] && echo capped || echo grew:capped
+fixed: match:gen.sh:200000
+fixed: match:cap.sh:gen\.sh
+solve: printf 'ulimit -f 4\nsh gen.sh\n' > cap.sh
+clock: 90
 ---
 q: {run `sleep` ``20`` in the background|background a `sleep` ``20`` command|start `sleep` ``20`` without blocking your prompt}
 a: sleep 20 &

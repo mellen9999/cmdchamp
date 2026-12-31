@@ -53,6 +53,73 @@ solve: find gate/public -type d -exec chmod 755 {} \;
 solve: find gate/public -type f -exec chmod 644 {} \;
 solve: chmod o-w gate/notes.txt
 clock: 180
+round: umask
+fight: Gatekeeper's ``mk.sh`` makes ``a.txt``, a folder ``d`` and ``d/b.txt``, and
+fight: everyone can read all three. Whoever runs ``mk.sh``, they must come out
+fight: private: files ``600``, the folder ``700``. No chmod-ing them one by one.
+break: printf 'touch a.txt\nmkdir d\ntouch d/b.txt\n' > mk.sh
+fixed: prints:rm -rf a.txt d; sh mk.sh; echo $(stat -c %a a.txt d d/b.txt):600 700 600
+fixed: lacks:mk.sh:chmod
+fixed: match:mk.sh:mkdir
+solve: printf 'umask 077\ntouch a.txt\nmkdir d\ntouch d/b.txt\n' > mk.sh
+clock: 90
+round: touch -d -r
+fight: Gatekeeper stamped everything with today's date. ``old.log`` and
+fight: ``older.log`` must look last touched on ``2024-03-01``, and ``copy.cfg``
+fight: must carry exactly the timestamp of ``master.cfg``, which stays as it is.
+break: touch -t 202006150830 master.cfg; touch old.log older.log copy.cfg
+fixed: stamp:old.log:2024-03-01
+fixed: stamp:older.log:2024-03-01
+fixed: stamp:master.cfg:2020-06-15
+fixed: sametime:master.cfg:copy.cfg
+solve: touch -d 2024-03-01 old.log older.log
+solve: touch -r master.cfg copy.cfg
+clock: 90
+round: -R a+rX
+fight: Gatekeeper locked ``share`` down to its owner. Open the whole tree: every
+fight: file readable by everyone, every folder enterable by everyone -- and
+fight: ``share/bin/run``, the one program, stays the only thing that can run.
+break: mkdir -p share/bin share/docs/old
+break: echo a > share/a.txt; echo b > share/docs/b.txt; echo c > share/docs/old/c.txt
+break: printf '#!/bin/sh\necho run\n' > share/bin/run
+break: chmod 600 share/a.txt share/docs/b.txt share/docs/old/c.txt; chmod 700 share/bin/run share/bin share/docs/old share/docs share
+fixed: mode:share/a.txt:644
+fixed: mode:share/docs/b.txt:644
+fixed: mode:share/docs/old/c.txt:644
+fixed: mode:share/bin/run:755
+fixed: mode:share/bin:755
+fixed: mode:share/docs:755
+fixed: mode:share/docs/old:755
+fixed: mode:share:755
+solve: chmod -R a+rX share
+clock: 100
+round: -perm -4000 u-s
+fight: Gatekeeper sprinkled the setuid bit on programs all through ``bins``, at
+fight: every depth. Take it off every file that has it and change nothing else:
+fight: each keeps its other bits, and the files without it are left as they are.
+break: mkdir -p bins/a/b bins/c
+break: for f in bins/t1 bins/a/t2 bins/a/b/t3 bins/c/plain bins/ok; do echo x > $f; done
+break: chmod 4755 bins/t1; chmod 4711 bins/a/t2; chmod 4700 bins/a/b/t3; chmod 644 bins/c/plain; chmod 755 bins/ok
+fixed: mode:bins/t1:755
+fixed: mode:bins/a/t2:711
+fixed: mode:bins/a/b/t3:700
+fixed: mode:bins/c/plain:644
+fixed: mode:bins/ok:755
+fixed: prints:find bins -perm -4000 | wc -l:0
+solve: find bins -perm -4000 -exec chmod u-s {} \;
+clock: 100
+round: g+w,o=
+fight: Gatekeeper left the files in ``team`` in four different states. On each
+fight: one, the group must gain write (keeping whatever else it had), everyone
+fight: outside loses all access, and the owner's bits stay exactly as they were.
+break: mkdir team; for f in a b c d; do echo $f > team/$f.txt; done
+break: chmod 644 team/a.txt; chmod 600 team/b.txt; chmod 755 team/c.txt; chmod 640 team/d.txt
+fixed: mode:team/a.txt:660
+fixed: mode:team/b.txt:620
+fixed: mode:team/c.txt:770
+fixed: mode:team/d.txt:660
+solve: chmod g+w,o= team/*.txt
+clock: 90
 ---
 setup: you just wrote @script@ and ./@script@ says permission denied
 q: {make @script@ executable|add the execute bit to @script@|@script@ should be runnable}, with `chmod`

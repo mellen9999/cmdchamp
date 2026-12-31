@@ -26,6 +26,71 @@ solve: chmod 600 id
 solve: sed -i -e 's/^  User .*/  User deploy/' -e 's/^  Port .*/  Port 2222/' -e 's#^  IdentityFile .*#  IdentityFile ./id#' config
 solve: sed -i '/^box /d' known_hosts
 clock: 240
+round: dgst -sha256 -hmac
+fight: Handshake forged the seals on ``msg.txt``. ``sum.txt`` must hold its plain
+fight: sha256 digest and ``sig.txt`` its sha256 signature under the secret ``s3cret``:
+fight: each just the 64 hex digits on one line, nothing else.
+break: printf 'pay the bearer ten coins\n' > msg.txt
+break: echo forged > sum.txt; echo forged > sig.txt
+fixed: match:sum.txt:^41395c2cb79fc22696ea4a6bea21f566055f406701c92199d499eaa9d579a65c$
+fixed: match:sig.txt:^7d4cdf89e897b4ec193cb40fc1d1fa2874be7336a33d98ad03df6c7fe7d48d71$
+fixed: prints:cat sum.txt sig.txt | wc -l | tr -d ' ':2
+solve: openssl dgst -sha256 msg.txt | awk '{print $NF}' > sum.txt
+solve: openssl dgst -sha256 -hmac s3cret msg.txt | awk '{print $NF}' > sig.txt
+clock: 170
+round: rand -hex -base64
+fight: Handshake left placeholders in ``env``. ``SESSION`` needs 16 random bytes as
+fight: hex, ``API`` needs 24 random bytes as base64, both fresh from a real random
+fight: source. The ``USER`` line and the line count stay.
+break: printf 'USER=ada\nSESSION=changeme\nAPI=changeme\n' > env
+fixed: match:env:^USER=ada$
+fixed: match:env:^SESSION=[0-9a-f]{32}$
+fixed: match:env:^API=[A-Za-z0-9+/]{32}$
+fixed: match:env:^API=.*[g-zG-Z+/]
+fixed: lacks:env:changeme
+fixed: prints:wc -l < env | tr -d ' ':3
+solve: sed -i "s|^SESSION=.*|SESSION=$(openssl rand -hex 16)|" env
+solve: sed -i "s|^API=.*|API=$(openssl rand -base64 24)|" env
+clock: 150
+round: ssh-keygen -t -f -N -l
+fight: Handshake wants a fresh ``ecdsa`` key pair for the relay: private ``relay``,
+fight: public ``relay.pub``, no passphrase. Then ``print.txt`` must hold the new
+fight: public key's fingerprint line, just as ssh-keygen shows it for a key file.
+break: echo none > print.txt
+fixed: match:relay.pub:^ecdsa-sha2-nistp256 
+fixed: prints:ssh-keygen -y -P '' -f relay > /dev/null 2>&1 && echo ok:ok
+fixed: prints:ssh-keygen -l -f relay.pub | cmp - print.txt && echo ok:ok
+solve: ssh-keygen -q -t ecdsa -f relay -N ''
+solve: ssh-keygen -l -f relay.pub > print.txt
+clock: 150
+round: ssh-keygen -y
+fight: Handshake lost ``id.pub``, but ``id`` is still your private key. Make the
+fight: public half again as ``id.pub``, then add it to ``authorized_keys`` as a new
+fight: last line. The line already in ``authorized_keys`` stays exactly as it is.
+break: ssh-keygen -q -t ed25519 -N '' -f id; rm -f id.pub
+break: printf 'ssh-ed25519 AAAAotherkeyzzz other@box\n' > authorized_keys
+fixed: exists:id.pub
+fixed: prints:[ "$(cut -d' ' -f1,2 id.pub)" = "$(ssh-keygen -y -f id | cut -d' ' -f1,2)" ] && echo ok:ok
+fixed: prints:[ "$(tail -n 1 authorized_keys | cut -d' ' -f1,2)" = "$(cut -d' ' -f1,2 id.pub)" ] && echo ok:ok
+fixed: match:authorized_keys:^ssh-ed25519 AAAAotherkeyzzz other@box$
+fixed: prints:wc -l < authorized_keys | tr -d ' ':2
+solve: ssh-keygen -y -f id > id.pub
+solve: cat id.pub >> authorized_keys
+clock: 150
+round: -x509 -newkey -nodes -subj -days -noout -subject
+fight: Handshake's cert ran out. Self-sign a fresh ``ed25519`` cert for
+fight: ``/CN=relay.example``, good for 90 days: ``cert.pem`` and its key ``key.pem``
+fight: (no passphrase). And ``subject.txt`` holds the cert's subject line alone.
+break: echo expired > cert.pem; echo expired > key.pem; echo none > subject.txt
+fixed: prints:openssl x509 -in cert.pem -noout -subject | grep -c relay.example:1
+fixed: prints:openssl x509 -in cert.pem -noout -checkend 7000000 > /dev/null && echo ok:ok
+fixed: prints:openssl x509 -in cert.pem -noout -text | grep -c 'Public Key Algorithm. ED25519':1
+fixed: match:key.pem:^-----BEGIN PRIVATE KEY-----$
+fixed: prints:[ "$(openssl pkey -in key.pem -pubout)" = "$(openssl x509 -in cert.pem -noout -pubkey)" ] && echo ok:ok
+fixed: prints:openssl x509 -in cert.pem -noout -subject | cmp - subject.txt && echo ok:ok
+solve: openssl req -x509 -newkey ed25519 -nodes -keyout key.pem -out cert.pem -subj /CN=relay.example -days 90
+solve: openssl x509 -in cert.pem -noout -subject > subject.txt
+clock: 220
 syntax: -
 brief: Everything `nc` carries is plaintext -- readable and editable by anyone on
 brief: the path. Sealing a connection takes two things: proof of who answered,

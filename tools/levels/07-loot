@@ -21,6 +21,57 @@ fixed: match:verify.txt:[Vv]erified
 solve: cp backup/release.txt release.txt
 solve: minisign -V -p key.pub -x release.sig -m release.txt > verify.txt 2>&1
 clock: 120
+round: minisign -G -W
+fight: Signet burned the whole keyring -- ``key.pub`` and ``key.sec`` are gone.
+fight: Stand up a fresh pair, sign ``note.txt`` with it, and prove that
+fight: signature holds by saving the verify result into ``verify.txt``.
+break: rm -f key.pub key.sec; printf 'manifest v2\n' > note.txt
+fixed: exists:key.pub
+fixed: exists:key.sec
+fixed: match:verify.txt:[Vv]erified
+solve: minisign -G -W -p key.pub -s key.sec
+solve: minisign -S -s key.sec -x note.sig -m note.txt
+solve: minisign -V -p key.pub -x note.sig -m note.txt > verify.txt 2>&1
+round: minisign -S
+fight: ``announce.txt`` went out with no signature at all -- Signet never put
+fight: one on it. Sign it with ``key.sec`` as ``announce.sig``, and save the
+fight: verify result into ``verify.txt``.
+break: minisign -G -W -p key.pub -s key.sec >/dev/null 2>&1
+break: printf 'the strongroom reopens friday\n' > announce.txt
+fixed: exists:announce.sig
+fixed: match:verify.txt:[Vv]erified
+solve: minisign -S -s key.sec -x announce.sig -m announce.txt
+solve: minisign -V -p key.pub -x announce.sig -m announce.txt > verify.txt 2>&1
+round: manifest.sig
+fight: Signet forged ``manifest.txt`` after it was signed, and this time there is
+fight: no backup to restore from. Leave the file exactly as Signet left it, and
+fight: save what the signature check actually says into ``verify.txt``.
+break: minisign -G -W -p key.pub -s key.sec >/dev/null 2>&1
+break: printf 'count: 40\n' > manifest.txt
+break: minisign -S -s key.sec -x manifest.sig -m manifest.txt >/dev/null 2>&1
+break: printf 'count: 4000\n' > manifest.txt
+fixed: match:manifest.txt:^count: 4000$
+fixed: match:verify.txt:[Ff]ail
+solve: minisign -V -p key.pub -x manifest.sig -m manifest.txt > verify.txt 2>&1
+round: rsync -a
+fight: ``archive/`` lost its timestamps and permissions when Signet copied it
+fight: sloppily. Redo the copy from ``loot/`` properly, keeping everything --
+fight: contents, timestamps, modes -- intact this time.
+break: mkdir -p loot archive
+break: printf 'deed\n' > loot/deed.txt; touch -d '1999-05-01 08:00:00' loot/deed.txt; chmod 640 loot/deed.txt
+fixed: sametime:loot/deed.txt:archive/deed.txt
+fixed: same:loot/deed.txt:archive/deed.txt
+fixed: mode:archive/deed.txt:640
+solve: rsync -a loot/ archive/
+round: rsync -a --delete
+fight: ``mirror/`` still carries loot that was cleared out of ``vault/`` long ago.
+fight: Bring ``mirror/`` exactly in line with ``vault/`` -- nothing extra left
+fight: behind.
+break: mkdir -p vault mirror
+break: printf 'a\n' > vault/a.txt; printf 'a\n' > mirror/a.txt; printf 'b\n' > mirror/gone.txt
+fixed: exists:mirror/a.txt
+fixed: gone:mirror/gone.txt
+solve: rsync -a --delete vault/ mirror/
 ---
 setup: you're about to sign things and need a keypair -- a public half others check with, a secret half you keep
 q: {you need a fresh keypair to sign with|put together a signing keypair|make a public/secret keypair for signing} -- public ``key.pub``, secret ``key.sec`` -- with `minisign`, no password

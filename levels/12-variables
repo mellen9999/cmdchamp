@@ -11,6 +11,55 @@ fixed: match:backup.sh:\$\{?DEST
 fixed: match:backup.sh:\$\{?KIND
 solve: printf '#!/bin/sh\nDEST=/backups\nKIND=daily\necho "saving to $DEST/$KIND"\n' > backup.sh
 clock: 150
+round: export
+fight: $VARIABLE broke ``run.sh``: it sets ``OWNER`` and starts ``child.sh``, and the
+fight: child prints ``owner:`` and nothing after it. Make ``sh run.sh`` print
+fight: ``owner: ada``. Fix ``run.sh`` -- ``child.sh`` stays exactly as it is.
+break: printf '#!/bin/sh\necho "owner: $OWNER"\n' > child.sh
+break: printf '#!/bin/sh\nOWNER=ada\nsh child.sh\n' > run.sh
+fixed: prints:sh run.sh:owner: ada
+fixed: match:run.sh:OWNER=ada
+fixed: match:child.sh:\$OWNER
+solve: printf '#!/bin/sh\nexport OWNER=ada\nsh child.sh\n' > run.sh
+round: :-
+fight: $VARIABLE gutted ``serve.sh``: with nothing set it prints ``serving :``. Bare,
+fight: it must print ``serving example:8080``; whatever ``SITE`` and ``PORT`` hold
+fight: wins, so ``SITE=blog PORT=9`` prints ``serving blog:9``.
+break: printf '#!/bin/sh\necho "serving $SITE:$PORT"\n' > serve.sh
+fixed: prints:sh serve.sh:serving example:8080
+fixed: prints:SITE=blog PORT=9 sh serve.sh:serving blog:9
+fixed: prints:SITE=blog sh serve.sh:serving blog:8080
+solve: printf '#!/bin/sh\necho "serving ${SITE:-example}:${PORT:-8080}"\n' > serve.sh
+round: ##*. %%.*
+fight: $VARIABLE broke ``parts.sh``. Handed a file name it must print the part
+fight: before the first dot and the part after the last, so ``a.tar.gz`` gives
+fight: ``a gz`` and ``my.report.v2.csv`` gives ``my csv``. Right now it prints it twice.
+break: printf '#!/bin/sh\nf=$1\necho "$f $f"\n' > parts.sh
+fixed: prints:sh parts.sh a.tar.gz:a gz
+fixed: prints:sh parts.sh my.report.v2.csv:my csv
+fixed: prints:sh parts.sh notes.txt:notes txt
+solve: printf '%s\n' '#!/bin/sh' 'f=$1' 'echo "${f%%.*} ${f##*.}"' > parts.sh
+round: $(wc
+fight: $VARIABLE broke ``count.sh``: it should print ``lines: 6``, the number of lines
+fight: in ``data.txt`` -- and keep counting right if ``data.txt`` grows. The
+fight: number never makes it into the variable.
+break: printf 'a\nb\nc\nd\ne\nf\n' > data.txt
+break: printf '#!/bin/sh\nn=wc -l < data.txt\necho "lines: $n"\n' > count.sh
+fixed: prints:sh count.sh:lines: 6
+fixed: prints:cp data.txt d.bak; echo x >> data.txt; sh count.sh; mv d.bak data.txt:lines: 7
+solve: printf '%s\n' '#!/bin/sh' 'n=$(wc -l < data.txt)' 'echo "lines: $n"' > count.sh
+round: "$f"
+fight: $VARIABLE broke ``show.sh``: it should print what ``my notes.txt`` holds, and
+fight: it prints something else, because the name has a space in it. Fix the
+fight: script, which must still go through ``$f``; the other files stay.
+break: printf 'hello from notes\n' > 'my notes.txt'
+break: echo wrong > my; echo wrong > notes.txt
+break: printf '#!/bin/sh\nf="my notes.txt"\ncat $f\n' > show.sh
+fixed: prints:sh show.sh:hello from notes
+fixed: match:show.sh:\$\{?f
+fixed: match:my:^wrong$
+fixed: match:notes.txt:^wrong$
+solve: printf '%s\n' '#!/bin/sh' 'f="my notes.txt"' 'cat "$f"' > show.sh
 syntax: ;, NAME=, ${#NAME}, ${NAME:-WORD}, ${NAME#%}, ${NAME}, $(CMD), `CMD`, "..."
 brief: A variable is `NAME=VALUE`, no spaces around the `=`. Read it back with `$NAME`.
 brief: `$(CMD)` runs a command and becomes its output -- how you get a number out of

@@ -37,6 +37,61 @@ solve: find litter -type f -name '*.tmp' ! -path 'litter/pin/*' -print0 | xargs 
 solve: find litter -type f | sort > manifest.txt
 solve: find litter -type f -print0 | xargs -0 chmod a-w
 clock: 210
+round: -I {}
+fight: Swarm piled ``.txt`` files into ``in``. Put a copy of each one in ``out``
+fight: with ``.bak`` added to its name (``a.txt`` becomes ``out/a.txt.bak``).
+fight: Only the ``.txt`` files, and ``in`` itself stays as it is.
+break: mkdir -p in out; for f in a b c d; do echo "$f" > in/$f.txt; done; echo keep > in/notes.md
+fixed: match:out/a.txt.bak:^a$
+fixed: match:out/b.txt.bak:^b$
+fixed: match:out/c.txt.bak:^c$
+fixed: match:out/d.txt.bak:^d$
+fixed: gone:out/notes.md.bak
+fixed: exists:in/a.txt
+fixed: exists:in/notes.md
+solve: ls in | grep '\.txt$' | xargs -I {} cp in/{} out/{}.bak
+clock: 100
+round: -P
+fight: Swarm's ``slow.sh`` runs ``job.sh`` once for each of 1 to 5, one after the
+fight: other, and each job takes two seconds. ``sh slow.sh`` must finish all five
+fight: (``done/1`` to ``done/5``) in under five seconds, still through ``job.sh``.
+break: printf 'sleep 2\n: > done/$1\n' > job.sh
+break: printf 'rm -rf done; mkdir done\nprintf "1\\n2\\n3\\n4\\n5\\n" | xargs -n 1 sh job.sh\n' > slow.sh
+fixed: prints:sh slow.sh >/dev/null 2>&1; ls done | wc -l:5
+fixed: match:job.sh:sleep 2
+fixed: match:slow.sh:job\.sh
+solve: printf 'rm -rf done; mkdir done\nprintf "1\\n2\\n3\\n4\\n5\\n" | xargs -P 5 -n 1 sh job.sh\n' > slow.sh
+clock: 100
+round: -r
+fight: Swarm's ``arm.sh`` makes every ``.sh`` file in ``bin`` runnable -- and blows
+fight: up with an error when ``bin`` holds none. Fix it: with none it says nothing
+fight: and exits ``0``; with some it still makes them (and only them) runnable.
+break: mkdir bin; echo x > bin/readme.txt
+break: printf "find bin -name '*.sh' | xargs chmod +x\n" > arm.sh
+fixed: prints:rm -rf bin; mkdir bin; e=$(sh arm.sh 2>&1; echo $?); touch bin/a.sh bin/b.sh bin/c.txt; sh arm.sh; echo $e $([ -x bin/a.sh ] && [ -x bin/b.sh ] && echo x) $([ -x bin/c.txt ] && echo bad):0 x
+solve: printf "find bin -name '*.sh' | xargs -r chmod +x\n" > arm.sh
+clock: 90
+round: basename -a -s
+fight: Swarm hid reports all over ``reports``. Write ``names.txt``: the name of
+fight: every ``.csv`` report, one per line, sorted, with the folders and the
+fight: ``.csv`` cut off (``reports/q1/jan.csv`` is just ``jan``). They stay put.
+break: mkdir -p reports/q1 reports/q2 reports/old
+break: for f in q1/jan.csv q1/feb.csv q2/mar.csv q2/notes.txt old/dec.csv.bak summary.csv; do echo x > reports/$f; done
+fixed: prints:echo $(cat names.txt):feb jan mar summary
+fixed: exists:reports/q1/jan.csv
+fixed: exists:reports/old/dec.csv.bak
+solve: find reports -name '*.csv' | xargs basename -a -s .csv | sort > names.txt
+clock: 100
+round: readlink -f
+fight: Swarm chained some links: ``bin/tool`` leads to ``lib/tool``, which leads to
+fight: ``lib/tool-2.0``. Write the full path of the real file into ``real.txt``,
+fight: alone on one line. The links stay as they are.
+break: mkdir bin lib; echo v2 > lib/tool-2.0; ln -s tool-2.0 lib/tool; ln -s ../lib/tool bin/tool
+fixed: prints:[ "$(cat real.txt)" = "$(cd lib && pwd -P)/tool-2.0" ] && echo yes || echo no:yes
+fixed: link:bin/tool
+fixed: link:lib/tool
+solve: readlink -f bin/tool > real.txt
+clock: 90
 ---
 setup: a pile of .log files has built up and you want line counts for all of them
 q: %find% every .log file and count its lines, with `xargs`

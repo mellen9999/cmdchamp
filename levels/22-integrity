@@ -45,6 +45,77 @@ solve: ( cd pkgs && sha256sum -c SHA256SUMS 2>/dev/null | grep -v ': OK$' | cut 
 solve: cp mirror1/beta.txt mirror1/eps.txt pkgs/
 solve: base64 -d mirror2/gamma.bin.b64 > pkgs/gamma.bin
 clock: 240
+round: -U -w
+fight: Clobber reformatted ``srv.new`` (tabs and spaces moved around) and changed
+fight: one real setting. Write ``change.patch``: the unified diff of ``srv.old``
+fight: against it, one line of context each side, the spacing noise left out.
+break: printf '# srv\nhost = example.org\nuser = web\nport = 80\nmode = fast\nlog = on\n# end\n' > srv.old
+break: printf '# srv\nhost\t=  example.org\nuser = web\nport = 8080\nmode   =\tfast\nlog = on\n# end\n' > srv.new
+fixed: match:change.patch:^@@ 
+fixed: match:change.patch:^-port = 80$
+fixed: match:change.patch:^\+port = 8080$
+fixed: lacks:change.patch:host|^[-+]mode|^[-+]user
+fixed: lacks:change.patch:^ # 
+fixed: exists:srv.old
+fixed: exists:srv.new
+solve: diff -U 1 -w srv.old srv.new > change.patch
+clock: 120
+round: -r -q
+fight: Clobber let ``blue`` and ``green`` drift apart, subfolders and all. Write
+fight: ``drift.txt``: one line per difference, only naming what differs or sits
+fight: in one tree alone, no content. ``drift.count`` holds how many lines that is.
+break: mkdir -p blue/lib green/lib
+break: echo same > blue/keep.txt; echo same > green/keep.txt; echo util > blue/lib/util.c; echo util > green/lib/util.c
+break: echo v1 > blue/lib/core.c; echo v2 > green/lib/core.c; echo gone > blue/old.txt; echo fresh > green/extra.c
+fixed: match:drift.txt:^Files blue/lib/core\.c and green/lib/core\.c differ$
+fixed: match:drift.txt:^Only in blue: old\.txt$
+fixed: match:drift.txt:^Only in green: extra\.c$
+fixed: lacks:drift.txt:keep|util|^[-+<>@]
+fixed: match:drift.count:^ *3$
+fixed: exists:blue/lib/core.c
+fixed: exists:green/extra.c
+solve: diff -r -q blue green > drift.txt
+solve: wc -l < drift.txt > drift.count
+clock: 150
+round: -n -l -s
+fight: ``a.img`` is the golden firmware; ``b.img``, ``c.img`` and ``d.img`` are
+fight: builds of it. ``same.txt`` names every build whose first 8 bytes (its
+fight: header) agree with ``a.img``'s, one per line. ``flips.txt`` holds how many
+fight: byte positions ``b.img`` differs from ``a.img`` at, as one number.
+break: printf 'HEADER01payload-AAAA\n' > a.img; printf 'HEADER01payload-ABAB\n' > b.img
+break: printf 'HEXDER01payload-AAAA\n' > c.img; printf 'HEADER01other----AAAA\n' > d.img
+fixed: prints:cat same.txt | tr '\n' ',':b.img,d.img,
+fixed: match:flips.txt:^ *2$
+fixed: exists:a.img
+fixed: exists:c.img
+solve: for f in b.img c.img d.img; do cmp -s -n 8 a.img $f && echo $f; done > same.txt
+solve: cmp -l a.img b.img | wc -l > flips.txt
+clock: 150
+round: sha512sum md5sum
+fight: ``dl`` holds four downloads and two vendor lists, ``x.lst`` and ``y.lst``,
+fight: that never say which hash they use. Write ``bad.txt`` in this folder:
+fight: every download in either list that fails its check or is gone, sorted.
+break: mkdir dl; cd dl; echo one > one.bin; echo two > two.bin; echo three > three.bin; echo four > four.bin
+break: sha512sum one.bin two.bin > x.lst; md5sum three.bin four.bin > y.lst
+break: echo tampered > two.bin; rm three.bin; cd ..
+fixed: prints:cat bad.txt | tr '\n' ',':three.bin,two.bin,
+fixed: exists:dl/x.lst
+fixed: exists:dl/y.lst
+fixed: match:dl/two.bin:^tampered$
+solve: ( cd dl && { sha512sum -c x.lst; md5sum -c y.lst; } 2>/dev/null ) | grep -v ': OK$' | cut -d: -f1 | sort > bad.txt
+clock: 180
+round: -w cksum
+fight: ``blob.bin`` must cross a pipe that breaks lines at 20 columns: ``blob.b64``
+fight: is its base64 text, no line longer than that. ``blob.cks`` holds its old
+fight: unix checksum, byte count and name on one line, as that tool prints them.
+break: printf 'a long payload for the wire, written to be sixty bytes: 012345\n' > blob.bin
+fixed: lacks:blob.b64:.{21}
+fixed: prints:base64 -d blob.b64 | cmp - blob.bin && echo ok:ok
+fixed: match:blob.cks:^2709151898 63 blob\.bin$
+fixed: exists:blob.bin
+solve: base64 -w 20 blob.bin > blob.b64
+solve: cksum blob.bin > blob.cks
+clock: 90
 ---
 q: {check @txt@ against a published hash -- get its sha256 first|hash @txt@ with sha256 to compare against what was published|run `sha256sum` on @txt@ to see its current hash}
 a: sha256sum @txt@

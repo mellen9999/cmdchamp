@@ -10,6 +10,54 @@ fixed: prints:sh health.sh; echo $?:1
 fixed: prints:touch service.pid; sh health.sh; echo $?; rm -f service.pid:0
 solve: printf '#!/bin/sh\n[ -e service.pid ]\n' > health.sh
 clock: 150
+round: -q && ||
+fight: AndOr made ``check.sh`` noisy. Given a log it must print ``dirty`` when the
+fight: log has ``ERROR`` in it and ``clean`` when it does not -- that one word and
+fight: nothing else. Right now it dumps the matching lines as well.
+break: printf 'ok\nERROR disk\nok\n' > bad.log; printf 'ok\nall fine\n' > good.log
+break: printf '#!/bin/sh\ngrep ERROR "$1" && echo dirty || echo clean\n' > check.sh
+fixed: prints:sh check.sh bad.log:dirty
+fixed: prints:sh check.sh good.log:clean
+fixed: match:check.sh:ERROR
+solve: printf '%s\n' '#!/bin/sh' 'grep -q ERROR "$1" && echo dirty || echo clean' > check.sh
+round: set -e
+fight: AndOr lets ``deploy.sh`` carry on past a failure: its ``cp`` fails, and it
+fight: still writes ``deployed`` into ``run.log``. Run, it must stop dead at that
+fight: step -- ``run.log`` says ``building`` only, and the script exits nonzero.
+break: printf '#!/bin/sh\necho building >> run.log\ncp nosuch.cfg out.cfg\necho deployed >> run.log\n' > deploy.sh
+fixed: prints:rm -f run.log; sh deploy.sh >/dev/null 2>&1; cat run.log:building
+fixed: prints:rm -f run.log; sh deploy.sh >/dev/null 2>&1 || echo failed:failed
+fixed: match:deploy.sh:cp nosuch\.cfg
+solve: printf '%s\n' '#!/bin/sh' 'set -e' 'echo building >> run.log' 'cp nosuch.cfg out.cfg' 'echo deployed >> run.log' > deploy.sh
+round: exit
+fight: AndOr made ``probe.sh`` always report success. For ``data.csv`` it must exit
+fight: 2 when the file is missing, 3 when it is there but empty, and 0 when it
+fight: holds anything. It prints nothing; only the exit number matters.
+break: printf '#!/bin/sh\nexit 0\n' > probe.sh
+fixed: prints:rm -rf .t; mkdir .t; cp probe.sh .t; cd .t; sh probe.sh; echo $?; cd ..; rm -rf .t:2
+fixed: prints:rm -rf .t; mkdir .t; cp probe.sh .t; cd .t; touch data.csv; sh probe.sh; echo $?; cd ..; rm -rf .t:3
+fixed: prints:rm -rf .t; mkdir .t; cp probe.sh .t; cd .t; echo x > data.csv; sh probe.sh; echo $?; cd ..; rm -rf .t:0
+solve: printf '%s\n' '#!/bin/sh' '[ -e data.csv ] || exit 2' '[ -s data.csv ] || exit 3' > probe.sh
+round: $# "$@"
+fight: AndOr mangled ``args.sh``: it must print ``args: N`` for the number of
+fight: arguments, then each argument on a line of its own, so ``sh args.sh "a b" c``
+fight: prints ``args: 2``, ``a b``, ``c``. A word with a space in it stays whole.
+break: printf '%s\n' '#!/bin/sh' 'echo "args: $*"' 'printf "%s\n" $*' > args.sh
+fixed: prints:sh args.sh "a b" c | head -1:args: 2
+fixed: prints:sh args.sh "a b" c | sed -n 2p:a b
+fixed: prints:sh args.sh "a b" c | wc -l:3
+fixed: prints:sh args.sh | head -1:args: 0
+solve: printf '%s\n' '#!/bin/sh' 'echo "args: $#"' 'printf "%s\n" "$@"' > args.sh
+round: set -u
+fight: AndOr lets ``ship.sh`` ship to nowhere: with ``TARGET`` or ``VERSION`` unset
+fight: it prints a line with a hole in it. Unset, it must stop with an error and
+fight: print nothing; ``VERSION=2 TARGET=prod`` still prints ``shipping 2 to prod``.
+break: printf '#!/bin/sh\necho "shipping $VERSION to $TARGET"\n' > ship.sh
+fixed: prints:VERSION=2 TARGET=prod sh ship.sh:shipping 2 to prod
+fixed: prints:TARGET=prod sh ship.sh 2>/dev/null:
+fixed: prints:VERSION=2 sh ship.sh 2>/dev/null:
+fixed: prints:sh ship.sh >/dev/null 2>&1 || echo failed:failed
+solve: printf '%s\n' '#!/bin/sh' 'set -u' 'echo "shipping $VERSION to $TARGET"' > ship.sh
 syntax: ||, $?, $$, $!, &, $#, $@, $*, $0, $1..$9, --, ( ), { }, \
 brief: Every command ends with a number: 0 means it worked (a thumbs up),
 brief: anything else means it failed (a thumbs down). `$?` holds the last one.

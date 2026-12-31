@@ -23,6 +23,79 @@ solve: printf 'GET /index.html HTTP/1.0\r\nHost: plain.example\r\n\r\n' > req.tx
 solve: tr -d '\r' < reply.txt | sed '1,/^$/d' > body.html
 solve: sed -i 's/hunter2/********/g' session.log
 clock: 240
+round: rsync -a
+fight: Plaintext copied ``site`` out sloppily and ``mirror`` came out wrong. Make
+fight: ``mirror`` hold what is inside ``site`` (no ``mirror/site``): the same times,
+fight: ``deploy.sh`` still runnable, and ``latest`` still a link, not a copy.
+break: mkdir -p site/css mirror/css
+break: echo '<h1>plain</h1>' > site/index.html; echo 'body{}' > site/css/main.css
+break: printf '#!/bin/sh\necho up\n' > site/deploy.sh; chmod 755 site/deploy.sh; ln -s index.html site/latest
+break: touch -t 201901020304 site/index.html site/css/main.css site/deploy.sh
+break: echo '<h1>plain</h1>' > mirror/index.html; echo 'body{}' > mirror/css/main.css
+fixed: exists:mirror/css/main.css
+fixed: sametime:site/index.html:mirror/index.html
+fixed: sametime:site/css/main.css:mirror/css/main.css
+fixed: sametime:site/deploy.sh:mirror/deploy.sh
+fixed: mode:mirror/deploy.sh:755
+fixed: linkto:mirror/latest:mirror/index.html
+fixed: gone:mirror/site
+solve: rsync -a site/ mirror/
+clock: 150
+round: rsync -avn
+fight: Plaintext says ``mirror`` has fallen behind ``site``. Don't sync it yet: put
+fight: the names a sync would send, and only those, in ``send.txt``. ``mirror`` must
+fight: come out of this exactly as it went in.
+break: mkdir -p site mirror
+break: printf 'same\n' > site/a.txt; printf 'same\n' > mirror/a.txt
+break: printf 'same too\n' > site/b.txt; printf 'same too\n' > mirror/b.txt
+break: printf 'new and longer\n' > site/c.txt; printf 'old\n' > mirror/c.txt
+break: printf 'only here\n' > site/d.txt
+break: printf 'same bytes\n' > site/e.txt; printf 'same bytes\n' > mirror/e.txt
+break: touch -t 201901010000 site/a.txt mirror/a.txt site/b.txt mirror/b.txt site/c.txt mirror/c.txt site/d.txt site/e.txt
+break: touch -t 202001010000 mirror/e.txt
+fixed: match:send.txt:(^| )c\.txt$
+fixed: match:send.txt:(^| )d\.txt$
+fixed: match:send.txt:(^| )e\.txt$
+fixed: lacks:send.txt:(^| )[ab]\.txt$
+fixed: gone:mirror/d.txt
+fixed: match:mirror/c.txt:^old$
+solve: rsync -avn site/ mirror/ > send.txt
+clock: 150
+round: -C
+fight: Plaintext cut your pull of ``ledger.txt`` short: ``got/ledger.txt`` is only
+fight: the first bytes of ``shelf/ledger.txt``. Finish the file without starting
+fight: over -- the bytes you already have stay as they are; only the rest comes.
+break: mkdir -p shelf got
+break: printf 'ledger line one\nledger line two\nledger line three\n' > shelf/ledger.txt
+break: printf 'LEDGER line one\nled' > got/ledger.txt
+fixed: prints:printf 'LEDGER line one\nledger line two\nledger line three\n' | cmp - got/ledger.txt && echo ok:ok
+fixed: exists:shelf/ledger.txt
+solve: curl -s -C - -o got/ledger.txt "file://$PWD/shelf/ledger.txt"
+clock: 120
+round: POST Content-Length X-Token
+fight: Plaintext is posting by hand. ``req.txt`` must be a raw http request: the
+fight: line ``POST /submit HTTP/1.0``, ``Host: plain.example``, ``X-Token: abc``, a
+fight: right ``Content-Length``, every line CR LF, an empty line, then ``form.txt``
+fight: itself as the body, untouched.
+break: printf 'a=1&b=22' > form.txt
+break: printf 'GET /submit HTTP/1.0\nHost: plain.example\n' > req.txt
+fixed: prints:printf 'POST /submit HTTP/1.0\r\nHost\072 plain.example\r\nX-Token\072 abc\r\nContent-Length\072 8\r\n\r\na=1&b=22' | cmp - req.txt && echo ok:ok
+fixed: prints:cat form.txt:a=1&b=22
+solve: { printf 'POST /submit HTTP/1.0\r\nHost: plain.example\r\nX-Token: abc\r\nContent-Length: %s\r\n\r\n' "$(wc -c < form.txt | tr -d ' ')"; cat form.txt; } > req.txt
+clock: 180
+round: Location
+fight: Plaintext answered with a redirect. ``start.txt`` is the saved reply, and its
+fight: ``Location:`` line sends you on -- more than once. Chase it to the real page
+fight: and put that page's body alone (no headers, no CRs) in ``final.html``.
+break: mkdir -p hop end
+break: printf 'HTTP/1.0 301 Moved Permanently\r\nLocation: hop/mid.txt\r\n\r\n' > start.txt
+break: printf 'HTTP/1.0 302 Found\r\nLocation: end/page.txt\r\n\r\n' > hop/mid.txt
+break: printf 'HTTP/1.0 200 OK\r\nContent-Type: text/html\r\n\r\n<h1>found you</h1>\n<p>at last</p>\n' > end/page.txt
+break: printf 'HTTP/1.0 200 OK\r\n\r\n<h1>wrong page</h1>\n' > end/old.txt
+fixed: prints:printf '<h1>found you</h1>\n<p>at last</p>\n' | cmp - final.html && echo ok:ok
+fixed: exists:end/page.txt
+solve: f=start.txt; while h=$(tr -d '\r' < "$f" | sed -n 's/^Location: //p'); [ -n "$h" ]; do f=$h; done; tr -d '\r' < "$f" | sed '1,/^$/d' > final.html
+clock: 210
 syntax: -
 brief: `curl` and `wget` fetch over http; curl also speaks ftp and tftp. `nc` opens a
 brief: raw tcp connection and hands it to you as stdin and stdout, which is how
