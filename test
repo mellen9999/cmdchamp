@@ -63,8 +63,17 @@ calls() {
 	done
 	return $bad
 }
+# a redirect fails before a 2> after it applies, so `read x < /proc/f 2>/dev/null`
+# still prints the refusal (android refuses an app /proc/loadavg), and a failed
+# redirect on `:` ends dash outright. a system file is read braced, `{ ...; } 2>`
+quiet_reads() {
+	hits=$(cd "$src" && grep -nE '<[[:space:]]*/(proc|sys|dev)/[^[:space:];)]+[[:space:]]+[0-9]*>|(^|[;&|!{(]|then|do|else)[[:space:]]*:[[:space:]]*[0-9]*<' \
+		learn tools/learn lib/* tools/lib/* hook.sh install.sh push wrapper | grep -v '< */dev/null')
+	[ -z "$hits" ] || { printf 'FAIL a system read that is not braced\n%s\n' "$hits"; return 1; }
+}
 step "shell syntax"      sh -n "$L"
 step "every call defined" calls
+step "quiet reads"       quiet_reads
 if command -v shellcheck >/dev/null 2>&1; then
 	# the engine at error level (shellcheck has no ash dialect, so `local` and
 	# `read -s` read as warnings there); the small entry scripts at warning
