@@ -55,6 +55,14 @@ calls() {
 	all=$(defs learn tools/learn lib/* tools/lib/*); bad=0
 	for e in learn tools/learn; do
 		files=$(loads "$e"); have=$(defs $files)
+		# one name defined in two files of one lib folder: the later one wins
+		# without a word, and the earlier file's callers run the wrong body.
+		# tools/lib overriding the shared lib/ on purpose (fightx) is the
+		# shadow design, so only a clash inside one folder counts
+		dup=$(for x in $files; do defs "$x" | sed "s|\$| $x|"; done \
+			| awk '{ d = $2; sub(/\/[^\/]*$/, "", d); k = $1 " " d; n[k]++; w[k] = w[k] " " $2 }
+				END { for (k in n) if (n[k] > 1) print k ":" w[k] }')
+		[ -z "$dup" ] || { printf 'FAIL %s loads two definitions of one name\n%s\n' "$e" "$dup"; bad=1; }
 		for f in $(printf '%s\n' "$all" | grep -vxF "$have"); do
 			hits=$(code $files | grep -E "(^[^:]*:[0-9]+:[[:space:]]*|[;&|({][[:space:]]*|(then|do|else|!)[[:space:]]+|\\\$\\()$f([[:space:]]|;|\\)|$)" \
 				| grep -vE "^[^:]*:[0-9]+:[[:space:]]*$f\\)|command -v $f")
