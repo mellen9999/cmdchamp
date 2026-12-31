@@ -66,6 +66,25 @@ UNSAFE_PATHS='
 		if (t ~ /^\$\{HOME\}/)      return 1
 		return 0
 	}
+	# a redirect, however it is spelled: >f, > f, 2>>f, &>f, >|f, or glued to
+	# a word (hi>f). its target may be the bit bucket or a stdio channel,
+	# which reach nothing, and nothing else absolute. 3 the target
+	# leaves the tree; 2 a bare operator, its target the next word, owed no
+	# other check (cp a b > /dev/null copies nowhere outside); 1 the word is
+	# the whole redirect; 0 no redirect, or one glued to a word still to judge
+	function sink(t) {
+		gsub(/["\047]/, "", t); sub(/[;&|)]+$/, "", t)
+		return t ~ /^\/dev\/(null|stdout|stderr|fd\/[0-9]+)$/
+	}
+	function redir(t, nx,   p, w, r, fd) {
+		if (t ~ /^["\047]/ || !(p = index(t, ">"))) return 0
+		w = substr(t, 1, p - 1); r = substr(t, p + 1)
+		sub(/^>?\|?/, "", r)
+		fd = (w == "" || w ~ /^([0-9]+|&)$/)
+		if (r == "") { if (!sink(nx) && esc(nx)) return 3; return fd ? 2 : 0 }
+		if (r !~ /^&/ && !sink(r) && esc(r)) return 3
+		return fd ? 1 : 0
+	}
 	function walk(t, d,   c, k, i) {
 		gsub(/["\047\\]/, "", t)
 		if (index(t, "=")) t = substr(t, match(t, /=[^=]*$/) + 1)
@@ -89,6 +108,8 @@ UNSAFE_PATHS='
 			if (c == "\\") { o = o c substr(s, i + 1, 1); i++; continue }
 			if (c == "\047" || c == "\"") q = c
 			if (c == ";") { o = o " ; "; continue }
+			# >| is a redirect that clobbers, not a pipe
+			if (c == "|" && substr(s, i - 1, 1) == ">") { o = o c; continue }
 			if (c == "|" || (c == "&" && substr(s, i + 1, 1) == "&")) {
 				if (substr(s, i + 1, 1) == c) { o = o " " c c " "; i++ } else o = o " | "
 				continue
