@@ -181,18 +181,37 @@ if [ "$_unk" = 1 ] && [ -t 0 ] && [ -t 1 ]; then
 	unset _stty _cpr _c
 fi
 
-# page FILE -- a screen taller than the terminal goes through less, with the
-# keys on its first line; a short one, or no less, or no terminal, just prints.
-# PAGED=1 when less had it: q already took you back, so no pause after.
+# page FILE -- a screen taller than the terminal, a screen at a time: enter
+# shows the next, q skips the rest. the last screen leaves room for the
+# caller's pause_card, so enter always moves on. this was less, and in a small
+# window less stopped at (END) for every enter after the last line -- only q
+# got out, and the next card never came. PAGED=1 when q skipped: no pause after.
 PAGED=0
 page() {
+	local _l
 	PAGED=0
-	if [ -t 1 ] && [ "$(wc -l < "$1")" -ge "${TERM_LINES:-24}" ] && command -v less >/dev/null 2>&1; then
-		{ printf '  %sspace%s more  %s/word%s find  %sq%s back\n' "$C$B" "$N" "$C$B" "$N" "$C$B" "$N"; cat "$1"; } | less -R
-		PAGED=1
-	else
-		cat "$1"
-	fi
+	if ! [ -t 0 ] || ! [ -t 1 ]; then cat "$1"; return 0; fi
+	page_split "${TERM_COLS:-80}" $(( ${TERM_LINES:-24} - 2 )) < "$1" > "$TMP/page.$$"
+	{ while IFS= read -r _l; do
+		if [ "$_l" != "$E_FF" ]; then printf '%s\n' "$_l"; continue; fi
+		printf '\n  %s[enter]%s more  %sq%s skip ' "$C$B" "$N" "$C$B" "$N"
+		_pc_key <&3
+		case "$_pc" in q|Q|quit|"$EOT") PAGED=1; break ;; esac
+		cls
+	done < "$TMP/page.$$"; } 3<&0
+	rm -f "$TMP/page.$$"
+	return 0
+}
+
+# page_split WIDTH ROWS -- stdin with a lone form feed wherever a screen of ROWS
+# rows is full. a line wider than the terminal takes the rows it wraps to.
+page_split() {
+	LC_ALL=C awk -v w="$1" -v h="$2" -v ff="$(printf '\014')" -v esc="$(printf '\033')" '
+		BEGIN { if (w < 1) w = 80; if (h < 1) h = 1 }
+		{ t = $0; gsub(esc "\\[[0-9;?]*[A-Za-z]", "", t)
+		  r = int((length(t) + w - 1) / w); if (r < 1) r = 1
+		  if (n > 0 && n + r > h) { print ff; n = 0 }
+		  n += r; print }'
 }
 
 # scrub -- what a command printed, made safe to put on this screen: escape
@@ -1282,6 +1301,13 @@ key_read() {
 pause_card() {
 	[ -t 0 ] || return 0
 	printf '\n  %s[enter]%s next ' "$C$B" "$N"
+	_pc_key
+	case "$_pc" in q|Q|quit|"$EOT") return 2 ;; esac
+	return 0
+}
+
+# _pc_key -- one key into _pc, raw where the terminal allows; end of input is q
+_pc_key() {
 	_pc_tty=$(stty -g 2>/dev/null) || _pc_tty=
 	if [ -n "$_pc_tty" ] && stty -icanon -echo 2>/dev/null; then
 		IFS= read -r -n 1 _pc 2>/dev/null || _pc=q
@@ -1294,6 +1320,4 @@ pause_card() {
 		IFS= read -r _pc 2>/dev/null || _pc=q
 	fi
 	unset _pc_tty
-	case "$_pc" in q|Q|quit|"$EOT") return 2 ;; esac
-	return 0
 }

@@ -1651,6 +1651,41 @@ two'; ED_PANEL_ROWS=2
 	  exit 0 ) \
 		|| { echo "FAIL read_line: a deadline is ignored without a terminal" >&2; bad=$((bad+1)); }
 
+	# a page a screen at a time: no screen holds more rows than it has, a
+	# line wider than the terminal counts the rows it wraps to, a colour is
+	# no width, and every line comes out once, in order
+	( FF=$(printf '\014')
+	  _o=$(seq 30 | page_split 40 8)
+	  [ "$(printf '%s\n' "$_o" | grep -vxF "$FF" | tr '\n' ' ')" = "$(seq 30 | tr '\n' ' ')" ] || exit 1
+	  printf '%s\n' "$_o" | awk -v ff="$FF" '$0 == ff { if (n > 8) bad = 1; n = 0; next } { n++ } END { exit bad || n > 8 }' || exit 1
+	  _w=$(awk 'BEGIN { while (i++ < 100) printf "x"; print "" }')
+	  [ "$(printf 'a\nb\nc\nd\ne\n%s\n' "$_w" | page_split 40 7 | grep -cxF "$FF")" = 1 ] || exit 1
+	  [ "$(printf '%s[1mab%s[0m\n' "$ESC" "$ESC" | page_split 2 1 | grep -cxF "$FF")" = 0 ] || exit 1
+	  exit 0 ) \
+		|| { echo "FAIL page_split: a screen overflows, a line is lost, or a colour counts as width" >&2; bad=$((bad+1)); }
+
+	# and in a real small window, enter alone gets from the brief to the first
+	# card. less stopped at (END) there and every enter after it did nothing
+	if has_cmd tmux; then
+		_tm="tmux -L learn-page.$$"
+		_ts=$TMP/pagehome; rm -rf "$_ts"; mkdir -p "$_ts"
+		$_tm -f /dev/null new-session -d -x 40 -y 10 \
+			"HOME='$_ts' XDG_STATE_HOME='$_ts/st' NO_COLOR=1 sh '$ROOT/learn' 2; echo PAGE-GONE; sleep 30" 2>/dev/null
+		_n=0 _got=
+		while [ "$_n" -lt 40 ]; do
+			sleep 0.25
+			case "$($_tm capture-pane -p 2>/dev/null)" in
+				*'type the command'*) _got=1; break ;;
+				*PAGE-GONE*) break ;;
+			esac
+			$_tm send-keys Enter 2>/dev/null; _n=$((_n + 1))
+		done
+		$_tm kill-server 2>/dev/null
+		rm -rf "$_ts"
+		[ -n "$_got" ] \
+			|| { echo "FAIL page: forty enters in a 40x10 window never reached level 2's first card" >&2; bad=$((bad+1)); }
+	fi
+
 	# no prompt may wrap an 80-column terminal at its widest rendering: it
 	# would cost the reference panel a row and read as prose, not an order.
 	_wide=$(qwidth_over 76)
