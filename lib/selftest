@@ -407,6 +407,34 @@ selftest() {
 		typed_kept "$a" && { echo "FAIL typed_kept: keeps an answer from the grade: $a" >&2; bad=$((bad+1)); }
 	done
 
+	# with no pid namespace, what a run leaves behind dies with it -- even a
+	# loop that ignores TERM, which outlived the polite TERM this used to send
+	# and ticked on behind every later check (boss 18 could not be fixed)
+	if has_cmd setsid; then
+		( _w="$TMP/pgwall"; rm -rf "$_w"; mkdir -p "$_w" && cd "$_w" || exit 1
+		  WALL_KIND=none WALL_PG=1 DROP=""
+		  timeout --foreground 1 true 2>/dev/null && TO_FG=--foreground
+		  _o=$(walled "" 5 'trap "" TERM; (trap "" TERM; i=0; while [ $i -lt 40 ]; do echo t >> beat; sleep 0.1; i=$((i+1)); done) & sleep 0.3; exit 7'); _r=$?
+		  [ "$_o$_r" = 7 ] || exit 1
+		  _a=$(wc -c < beat); sleep 0.5; [ "$(wc -c < beat)" = "$_a" ] || exit 1
+		  [ "$(printf 'in\n' | walled "" 5 cat)" = in ] || exit 1
+		  walled "" 5 'pwd >&3' 3> fd3 && [ "$(cat fd3)" = "$PWD" ] || exit 1 ) \
+			|| { echo "FAIL walled: with no pid namespace a TERM-proof leftover outlives the run, or its status, stdin or fd 3 is lost" >&2; bad=$((bad+1)); }
+		rm -rf "$TMP/pgwall"
+	fi
+
+	# and a boss round that sends a signal runs only inside a pid namespace:
+	# pkill -f 'job[.]sh' on a bare machine is every job.sh on it
+	for id in $(level_ids); do
+		fight_has "$id" || fight_lost "$id" || continue
+		( WALL_KIND=none; ! fight_lost "$id" || exit 0
+		  fight_load "$id" >/dev/null 2>&1
+		  for r in $F_HERE; do fight_safe "$r" || { echo "$id round $r"; exit 1; }; done
+		  exit 0 ) || { echo "FAIL fight: a round that sends signals is drawn with no pid namespace ($id)" >&2; bad=$((bad+1)); }
+	done
+	( WALL_KIND=none; fight_lost 19-processes ) \
+		|| { echo "FAIL fight: 19's rounds all send signals, and with no pid namespace it is not the quiz" >&2; bad=$((bad+1)); }
+
 	# the grader must build its own sandbox: it used to test a flag only this
 	# selftest ever set, so in play tier 2 never ran. a fresh process with no
 	# build behind it must accept an unlisted-but-correct answer.

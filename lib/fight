@@ -29,10 +29,30 @@
 
 fight_has() { [ -n "$(level_field "$1" fixed)" ] && ! fight_lost "$1"; }
 # fight_lost ID -- the level has a fight this machine cannot hold: one that
-# runs a program from the tree (needs: exec), where the tree is noexec
+# runs a program from the tree (needs: exec), where the tree is noexec, or one
+# whose every round sends signals, where no wall gives it a pid namespace
 fight_lost() {
-	case "$(level_field "$1" needs)" in *exec*) ! tree_exec ;; *) return 1 ;; esac
+	case "$(level_field "$1" needs)" in *exec*) tree_exec || return 0 ;; esac
+	fight_pidns && return 1
+	awk '/^---$/ { exit }
+	     /^round:/ { if (!bad) ok = 1; bad = 0; next }
+	     /^(break|fixed|solve):/ { if (_fight_sig($0)) bad = 1 }
+	     END { if (!bad) ok = 1; exit !ok }'"$FIGHT_SIG_AWK" "$(level_path "$1")" && return 1
+	return 0
 }
+
+# fight_pidns -- the wall gives what runs in it a pid namespace of its own, so
+# a kill, pkill or killall in a round (its break, its fix, or the check that it
+# is fixed) can reach nothing but the round's own processes. nowhere else does
+# a round that sends signals run: pkill -f 'job[.]sh' on a bare machine is
+# every job.sh on it. the nobody wall does not count -- nobody owns daemons too
+fight_pidns() { [ "${WALL_KIND:-none}" = bwrap ]; }
+FIGHT_SIG_AWK='
+	function _fight_sig(l,    n, w, i) {
+		gsub(/\\[nt]/, " ", l); n = split(l, w, /[^A-Za-z0-9_.+-]+/)
+		for (i = 1; i <= n; i++) if (w[i] ~ /^(kill|pkill|killall)$/) return 1
+		return 0
+	}'
 
 # fight_load ID -- the pool split into $TMP/fight.p<N>.<field>, F_POOL rounds
 # in it, F_PICKS the three drawn (in the order they come), F_CLOCK their clocks
@@ -55,6 +75,11 @@ fight_load() {
 	# program that is not installed would be a boss nobody here can beat
 	F_HERE=
 	r=0; while [ "$r" -lt "$F_POOL" ]; do r=$((r + 1)); ! fight_here "$r" || F_HERE="$F_HERE $r"; done
+	# none fixable here: the first round this machine may run at all (fight_lost
+	# has made sure there is one)
+	if [ -z "$F_HERE" ]; then
+		r=0; while [ "$r" -lt "$F_POOL" ]; do r=$((r + 1)); fight_safe "$r" && { F_HERE=$r; break; }; done
+	fi
 	[ -n "$F_HERE" ] || F_HERE=1
 	F_PICKS=${LEARN_FIGHT_PICKS:-$(printf '%s\n' $F_HERE | awk -v s="$F_SEED" '{ a[++n] = $1 } END {
 		srand(s)
@@ -74,12 +99,21 @@ fight_load() {
 # command. a word that only looks like one drops a round it need not -- the
 # safe way round, where the other is a boss nobody on this machine can beat
 fight_here() {
+	fight_safe "$1" || return 1
 	{ _fight_part "$1" break; _fight_part "$1" solve; _fight_part "$1" fixed; } \
 		| sed 's/\\[nt]/ /g' | tr -c 'A-Za-z0-9_.+-' '\n' | sort -u | {
 		while IFS= read -r _c; do
 			[ -n "$_c" ] && [ -f "$REF/$_c" ] || continue
 			has_cmd "$_c" || exit 1
 		done; }
+}
+
+# fight_safe N -- round N may run here: it sends no signal, or the wall holds
+# every signal in (fight_pidns)
+fight_safe() {
+	fight_pidns && return 0
+	! { _fight_part "$1" break; _fight_part "$1" solve; _fight_part "$1" fixed; } \
+		| awk '_fight_sig($0) { bad = 1; exit } END { exit !bad }'"$FIGHT_SIG_AWK"
 }
 
 # fight_clock N -- round N's own clock: its clock:, else the first round's, else 120
@@ -363,7 +397,10 @@ fight_check() {
 	while [ "$r" -lt "$F_POOL" ]; do
 		r=$((r + 1)); p="$id"; [ "$F_POOL" = 1 ] || p="$id round $r"
 		# a round this machine lacks a program for is proved where it has it
-		case " $F_HERE " in *" $r "*) ;; *) echo "note $p: not run here -- its fix needs a program this machine lacks"; continue ;; esac
+		case " $F_HERE " in *" $r "*) ;; *)
+			if fight_safe "$r"; then echo "note $p: not run here -- its fix needs a program this machine lacks"
+			else echo "note $p: not run here -- it sends signals, and no wall here gives it a pid namespace"; fi
+			continue ;; esac
 		fight_take "$r"
 		# a round says what it tests, and its own fix uses it
 		_fight_part "$r" label | tr ' ' '\n' | while IFS= read -r l; do
