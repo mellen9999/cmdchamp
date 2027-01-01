@@ -104,7 +104,7 @@ wall_carry() {
 # bwrap ends all a run left in the background with its pid namespace. a wall
 # with none of its own (nobody, none) would let it live on, holding a $() open
 # until it ends -- a loop that never does. there the run is a process group
-# of its own: its status is kept, then the rest of the group is sent away.
+# of its own: its status is kept, then the rest of the group is killed.
 # GNU timeout moves its child out of the group unless told --foreground;
 # busybox's never does.
 WALL_PG= TO_FG=
@@ -125,8 +125,15 @@ $_s"
 	# their own /tmp)
 	[ "$WALL_KIND" != none ] || { unset TMUX; TMUX_TMPDIR=${TMPDIR:-/tmp}; export TMUX_TMPDIR; }
 	if [ -n "$WALL_PG" ]; then
+		# the run is a group of its own (the inner setsid: a background child is
+		# no group leader, so it does not fork and $! is the group), and when it
+		# ends whatever it left in that group is killed, not asked: a TERM let a
+		# `trap "" TERM` loop tick on behind every later check. busybox's kill
+		# takes no --, dash's needs it before a group
 		$_d setsid "$SHELLBIN" -c \
-			'f=$1 t=$2; shift 2; timeout $f "$t" "$0" "$@"; r=$?; trap "" TERM; kill -TERM 0 2>/dev/null; exit $r' \
+			'f=$1 t=$2; shift 2; exec 9<&0
+			 setsid timeout $f "$t" "$0" "$@" <&9 9<&- & p=$!
+			 wait $p; r=$?; kill -9 -- -$p 2>/dev/null || kill -9 -$p 2>/dev/null; exit $r' \
 			"$SHELLBIN" "$TO_FG" "$_t" -c "$_s" "$@"
 	else
 		timeout "$_t" $_d "$SHELLBIN" -c "$_s" "$@"
