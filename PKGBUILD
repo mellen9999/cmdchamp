@@ -1,5 +1,5 @@
 pkgname=cmdchamp
-pkgver=2.0.11
+pkgver=2.0.12
 pkgrel=1
 pkgdesc='learn the shell, C and the big CLI tools by typing real commands'
 arch=('any')
